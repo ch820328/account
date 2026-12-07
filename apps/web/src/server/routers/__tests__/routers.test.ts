@@ -40,7 +40,6 @@ describe("tRPC appRouter auth & input validation", () => {
     const caller = createUnauthCaller();
     await expect(caller.rules.list()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(caller.tags.list()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-    await expect(caller.einvoices.list()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(caller.sinkingFunds.list()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(caller.security.listTokens()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(caller.transactions.listTrash()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
@@ -48,11 +47,6 @@ describe("tRPC appRouter auth & input validation", () => {
 
   it("rejects malformed inputs via Zod & domain validation before touching DB", async () => {
     const caller = createFakeAuthCaller();
-
-    // Invalid Taiwan barcode carrier
-    await expect(
-      caller.einvoices.saveCarrier({ carrierNo: "INVALID" }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
     // Invalid regex rule
     await expect(

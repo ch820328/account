@@ -100,7 +100,6 @@ export const TRANSACTION_SOURCES = [
   "loan",
   "rsu",
   "csv",
-  "einvoice",
   "quick_api",
 ] as const;
 export const RULE_MATCH_TYPES = ["contains", "regex"] as const;
@@ -912,81 +911,6 @@ export type AnnualBudget = typeof annualBudgets.$inferSelect;
 export type NewAnnualBudget = typeof annualBudgets.$inferInsert;
 export type TaxEstimate = typeof taxEstimates.$inferSelect;
 export type NewTaxEstimate = typeof taxEstimates.$inferInsert;
-
-export const einvoiceCarriers = pgTable(
-  "einvoice_carriers",
-  {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    carrierType: varchar("carrier_type", { length: 10 }).notNull().default("3J0002"),
-    carrierNo: varchar("carrier_no", { length: 64 }).notNull(),
-    cardEncrypt: varchar("card_encrypt", { length: 255 }).notNull(),
-    appId: varchar("app_id", { length: 128 }),
-    defaultAccountId: uuid("default_account_id").references(() => accounts.id, {
-      onDelete: "set null",
-    }),
-    defaultExpenseCategoryId: uuid("default_expense_category_id").references(
-      () => categories.id,
-      { onDelete: "set null" }
-    ),
-    autoSync: boolean("auto_sync").notNull().default(true),
-    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => ({
-    userCarrierUnique: unique("einvoice_carriers_user_carrier_unique").on(
-      t.userId,
-      t.carrierNo
-    ),
-  })
-);
-
-export const einvoices = pgTable(
-  "einvoices",
-  {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    carrierId: uuid("carrier_id").references(() => einvoiceCarriers.id, {
-      onDelete: "cascade",
-    }),
-    invNum: varchar("inv_num", { length: 10 }).notNull(),
-    invDate: varchar("inv_date", { length: 10 }).notNull(), // YYYY-MM-DD
-    invTime: varchar("inv_time", { length: 8 }), // HH:mm:ss
-    sellerName: text("seller_name").notNull(),
-    sellerAddress: text("seller_address"),
-    sellerBan: varchar("seller_ban", { length: 10 }),
-    amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
-    invStatus: varchar("inv_status", { length: 20 }).notNull().default("normal"),
-    invPeriod: varchar("inv_period", { length: 10 }),
-    cardType: varchar("card_type", { length: 10 }),
-    cardNo: varchar("card_no", { length: 64 }),
-    details: text("details"), // JSON stringified array of item details
-    transactionId: uuid("transaction_id").references(() => transactions.id, {
-      onDelete: "set null",
-    }),
-    isImported: boolean("is_imported").notNull().default(false),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => ({
-    userInvNumUnique: unique("einvoices_user_inv_num_unique").on(
-      t.userId,
-      t.invNum,
-      t.invDate
-    ),
-    userDateIdx: index("einvoices_user_date_idx").on(t.userId, t.invDate),
-  })
-);
-
-export type EinvoiceCarrier = typeof einvoiceCarriers.$inferSelect;
-export type NewEinvoiceCarrier = typeof einvoiceCarriers.$inferInsert;
-export type Einvoice = typeof einvoices.$inferSelect;
-export type NewEinvoice = typeof einvoices.$inferInsert;
 
 /* ------------------------------------------------------------------ */
 /* Phase 2 Roadmap Tables: Rules, Tags, Splits, Sinking Funds, Tokens */

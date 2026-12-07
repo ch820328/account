@@ -8,12 +8,10 @@ import { useAuthGuard } from "@/lib/use-auth-guard";
 import { trpc } from "@/lib/trpc";
 import { fmtDate } from "@/lib/format";
 import { niceConfirm } from "@/lib/confirm";
-import { EinvoicePanel } from "@/components/attachments/EinvoicePanel";
 
 export default function AttachmentsPage() {
   const { ready } = useAuthGuard();
   const utils = trpc.useUtils();
-  const [activeTab, setActiveTab] = useState<"files" | "einvoices">("files");
 
   const [filter, setFilter] = useState<"all" | "unlinked" | "linked">("all");
   const [search, setSearch] = useState("");
@@ -121,37 +119,14 @@ export default function AttachmentsPage() {
       <TopBar />
       <div style={{ maxWidth: 1200, margin: "0 auto", padding: "24px 20px" }}>
         {/* Header */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap", marginBottom: 24 }}>
-          <div>
-            <h1 style={{ fontSize: 24, fontWeight: 700, margin: "0 0 8px 0" }}>
-              📁 單據、帳單與電子發票
-            </h1>
-            <p style={{ color: "var(--muted)", margin: 0, fontSize: 14 }}>
-              集中管理 PDF/收據單據，以及財政部電子發票載具匯入與自動明細對照。
-            </p>
-          </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button
-              type="button"
-              className={activeTab === "files" ? "btn" : "btn ghost"}
-              onClick={() => setActiveTab("files")}
-            >
-              📎 單據附件
-            </button>
-            <button
-              type="button"
-              className={activeTab === "einvoices" ? "btn" : "btn ghost"}
-              onClick={() => setActiveTab("einvoices")}
-            >
-              🧾 電子發票載具
-            </button>
-          </div>
+        <div style={{ marginBottom: 24 }}>
+          <h1 style={{ fontSize: 24, fontWeight: 700, margin: "0 0 8px 0" }}>
+            📁 單據與帳單管理
+          </h1>
+          <p style={{ color: "var(--muted)", margin: 0, fontSize: 14 }}>
+            集中上傳瓦斯、水電費帳單 PDF、發票或收據，並可隨時串聯至對應的收支交易紀錄。
+          </p>
         </div>
-
-        {activeTab === "einvoices" ? (
-          <EinvoicePanel />
-        ) : (
-        <>
 
         {/* Upload Card */}
         <div
@@ -714,8 +689,6 @@ export default function AttachmentsPage() {
               );
             })}
           </div>
-        )}
-        </>
         )}
       </div>
     </>
