@@ -610,6 +610,27 @@ export function MonthlyReconciliationTab({
             );
           })}
         </div>
+        {/* Reconciliation Lock Shield Banner */}
+        {isCurrentMonthConfirmed && (
+          <div
+            style={{
+              marginTop: 8,
+              padding: "8px 12px",
+              borderRadius: 8,
+              background: "rgba(16, 185, 129, 0.1)",
+              border: "1px solid rgba(16, 185, 129, 0.35)",
+              color: "#6ee7b7",
+              fontSize: 12,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              flexWrap: "wrap",
+            }}
+          >
+            <span>🔒 <strong>{selectedMonth} 已啟用對帳保護鎖</strong>：編輯或刪除本月交易時將跳出二次確認，防止誤動已核對歷史帳本。</span>
+          </div>
+        )}
       </div>
 
       {/* 5 Monthly KPI Cards */}
@@ -1475,7 +1496,14 @@ export function MonthlyReconciliationTab({
                     {/* Edit Button */}
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={async () => {
+                        if (isCurrentMonthConfirmed) {
+                          const ok = await niceConfirm(
+                            "本月已鎖定對帳",
+                            `${selectedMonth} 已標記完成對帳，確定仍要編輯「${displayTitle}」嗎？`,
+                          );
+                          if (!ok) return;
+                        }
                         setEditingTx({
                           id: t.id,
                           type: t.type,
@@ -1494,8 +1522,8 @@ export function MonthlyReconciliationTab({
                           isPaid: t.isPaid,
                           statementMonth: t.statementMonth,
                           attachments: t.attachments,
-                        })
-                      }
+                        });
+                      }}
                       style={{
                         padding: "4px 8px",
                         borderRadius: 6,
@@ -1516,8 +1544,8 @@ export function MonthlyReconciliationTab({
                       disabled={deleteMutation.isPending}
                       onClick={async () => {
                         const ok = await niceConfirm(
-                          "刪除交易",
-                          `確定要刪除 ${formatDate(t.occurredAt)}「${displayTitle}」（${fmt(BigInt(t.amountMinor), t.currency)}）嗎？`,
+                          isCurrentMonthConfirmed ? "🔒 本月已鎖定對帳 — 刪除交易" : "刪除交易",
+                          `${isCurrentMonthConfirmed ? `【提醒】${selectedMonth} 已完成對帳鎖定！\n` : ""}確定要刪除 ${formatDate(t.occurredAt)}「${displayTitle}」（${fmt(BigInt(t.amountMinor), t.currency)}）嗎？（刪除後仍可至設定頁回收桶還原）`,
                           "danger",
                         );
                         if (ok) {

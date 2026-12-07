@@ -11,9 +11,11 @@ import { BudgetModal } from "@/components/forecast/BudgetModal";
 import { MasterBudgetMatrix } from "@/components/forecast/MasterBudgetMatrix";
 import { DailyAmortizedExpenseModal } from "@/components/forecast/DailyAmortizedExpenseModal";
 import { MajorCategoryBudgetsManager } from "@/components/forecast/MajorCategoryBudgetsManager";
+import { SinkingFundsPanel } from "@/components/forecast/SinkingFundsPanel";
+import { StressTestFirePanel } from "@/components/forecast/StressTestFirePanel";
 import type { BudgetItem, ForecastAccount } from "@/components/forecast/types";
 
-const VALID_BUDGET_TABS = ["allocation", "categories", "tax", "matrix"] as const;
+const VALID_BUDGET_TABS = ["allocation", "categories", "tax", "matrix", "funds", "stress"] as const;
 type BudgetTab = (typeof VALID_BUDGET_TABS)[number];
 
 export default function BudgetsPage() {
@@ -401,6 +403,8 @@ export default function BudgetsPage() {
               { id: "categories", label: "🛠️ 年度大類預算設定" },
               { id: "tax", label: "🧾 年度所得稅試算" },
               { id: "matrix", label: `📅 年度固定開銷總表 (${budgetItems.length})` },
+              { id: "funds", label: "🏺 儲蓄罐 / 專款目標" },
+              { id: "stress", label: "🧪 10年壓力測試 / FIRE" },
             ] as const
           ).map((tab) => (
             <button
@@ -469,6 +473,12 @@ export default function BudgetsPage() {
             }}
           />
         )}
+
+        {/* Tab 5: Sinking Funds (Piggy Banks) */}
+        {activeTab === "funds" && <SinkingFundsPanel />}
+
+        {/* Tab 6: 10-Year Multi-Scenario Stress Test & FIRE Simulator */}
+        {activeTab === "stress" && <StressTestFirePanel targetYear={targetYear} />}
       </div>
 
       {/* Budget Modal Editor */}

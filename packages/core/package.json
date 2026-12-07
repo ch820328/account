@@ -10,7 +10,10 @@
     "./rsu-math": "./src/rsu-math.ts",
     "./credit-grouping": "./src/credit-grouping.ts",
     "./credit-parsers": "./src/credit-parsers.ts",
-    "./tax": "./src/tax.ts"
+    "./tax": "./src/tax.ts",
+    "./stress-test": "./src/stress-test.ts",
+    "./rules-and-export": "./src/rules-and-export.ts",
+    "./einvoice-parser": "./src/einvoice-parser.ts"
   },
   "scripts": {
     "test": "vitest run",

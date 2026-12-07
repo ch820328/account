@@ -19,6 +19,7 @@ import { annualBudgetsRouter } from "./annual-budgets";
 import { rulesRouter } from "./rules";
 import { tagsRouter } from "./tags";
 import { einvoicesRouter } from "./einvoices";
+import { sinkingFundsRouter } from "./sinking-funds";
 
 export const appRouter = router({
   accounts: accountsRouter,
@@ -41,6 +42,7 @@ export const appRouter = router({
   rules: rulesRouter,
   tags: tagsRouter,
   einvoices: einvoicesRouter,
+  sinkingFunds: sinkingFundsRouter,
 });
 
 export type AppRouter = typeof appRouter;
