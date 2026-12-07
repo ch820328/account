@@ -157,9 +157,9 @@ export default function NetWorthPage() {
           </div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {([
-              { id: "overview", label: "📊 淨資產總覽" },
-              { id: "holdings", label: "📈 持倉與再平衡" },
-              { id: "dca", label: "🔁 定期定額 (DCA)" },
+              { id: "overview", label: "淨資產總覽" },
+              { id: "holdings", label: "持倉與再平衡" },
+              { id: "dca", label: "定期定額 (DCA)" },
             ] as const).map((tab) => (
               <button
                 key={tab.id}

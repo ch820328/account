@@ -20,8 +20,8 @@ const VALID_SUB_TABS = ["payroll", "rsu"] as const;
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 
 const SUB_TABS: { id: SubTab; label: string }[] = [
-  { id: "payroll", label: "💼 薪資單" },
-  { id: "rsu", label: "📈 GSU 限制型股票" },
+  { id: "payroll", label: "薪資單" },
+  { id: "rsu", label: "GSU 限制型股票" },
 ];
 
 type SettingsDraft = {
@@ -262,7 +262,7 @@ export default function PayrollPage() {
               onClick={() => setJobTab("google_swe")}
               style={{ fontWeight: 700, padding: "7px 16px" }}
             >
-              🏢 Google SWE
+              Google SWE
             </button>
           </div>
         </div>
@@ -304,7 +304,7 @@ export default function PayrollPage() {
                     flexWrap: "wrap",
                   }}
                 >
-                  <span>🏢 Google SWE 薪酬規則設定</span>
+                  <span>Google SWE 薪酬規則設定</span>
                   <span className="muted" style={{ fontSize: 12, fontWeight: 500 }}>
                     考績結算 {form.cutoffMonth}/{form.cutoffDay} · {form.bonusMonth}月獎金 {form.bonusRatePct}% ·{" "}
                     {form.raiseMonth}月調薪 {form.annualRaisePct}% ·{" "}
@@ -338,7 +338,7 @@ export default function PayrollPage() {
                       border: isDirty ? undefined : "1px solid rgba(255, 255, 255, 0.14)",
                     }}
                   >
-                    {saveSettingsMutation.isPending ? "儲存中…" : "💾 儲存職位設定"}
+                    {saveSettingsMutation.isPending ? "儲存中…" : "儲存職位設定"}
                   </button>
                 </div>
               </div>
@@ -364,7 +364,7 @@ export default function PayrollPage() {
                   {/* Hire Date */}
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     <div style={labelStyle}>
-                      <span>📅 入職日期</span>
+                      <span>入職日期</span>
                       {form.hireDate && (
                         <button
                           type="button"
@@ -388,7 +388,7 @@ export default function PayrollPage() {
                   {/* Performance Cutoff Date (Calendar DatePicker storing MM-DD) */}
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     <div style={labelStyle}>
-                      <span>🗓️ 考績結算日（每年）</span>
+                      <span>考績結算日（每年）</span>
                     </div>
                     <DatePicker
                       fullWidth
@@ -430,7 +430,7 @@ export default function PayrollPage() {
                     {/* R1-1: Bonus % + Payout Month */}
                     <div style={tileStyle}>
                       <div style={{ ...labelStyle, color: "#fde68a" }}>
-                        <span>🎁 獎金比例與發放月</span>
+                        <span>獎金比例與發放月</span>
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
                         <input
@@ -460,7 +460,7 @@ export default function PayrollPage() {
                     {/* R1-2: Annual Raise % + Effective Month */}
                     <div style={tileStyle}>
                       <div style={{ ...labelStyle, color: "#6ee7b7" }}>
-                        <span>📈 年度調薪與生效月</span>
+                        <span>年度調薪與生效月</span>
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
                         <input
@@ -500,7 +500,7 @@ export default function PayrollPage() {
                     {/* R2-1: Refresh GSU USD + Payout Month */}
                     <div style={tileStyle}>
                       <div style={{ ...labelStyle, color: "#d8b4fe" }}>
-                        <span>💵 每年 Refresh GSU 與發放月</span>
+                        <span>每年 Refresh GSU 與發放月</span>
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
                         <span className="muted" style={{ fontSize: 12.5, fontWeight: 700 }}>
@@ -533,7 +533,7 @@ export default function PayrollPage() {
                     {/* R2-2: GSU 4-Year Vesting Ratios */}
                     <div style={tileStyle}>
                       <div style={{ ...labelStyle, color: "#d8b4fe" }}>
-                        <span>📊 GSU 4 年歸屬比例（%）</span>
+                        <span>GSU 4 年歸屬比例（%）</span>
                         <span style={{ fontSize: 11.5, color: ratioSum === 100 ? "#34d399" : "#fbbf24" }}>
                           總和 {ratioSum}%
                         </span>
@@ -582,7 +582,7 @@ export default function PayrollPage() {
                 }}
               >
                 {form.hireDate && proration.isProrated
-                  ? `⚡ 入職 ${form.hireDate} ～ 考績結算 ${form.cutoffMonth}/${form.cutoffDay}（在職 ${proration.daysWorked}/${proration.daysInYear} 天 ＝ ${(proration.factor * 100).toFixed(1)}%）→ ${firstProrationYear} 首次「${form.bonusMonth}月獎金」、「${form.raiseMonth}月調薪」、「${form.refreshRsuFirstVestMonth}月 Refresh GSU」皆自動折算為 ${(proration.factor * 100).toFixed(1)}%（${firstProrationYear + 1} 年起恢復 100% 全額）`
+                  ? `入職 ${form.hireDate} ～ 考績結算 ${form.cutoffMonth}/${form.cutoffDay}（在職 ${proration.daysWorked}/${proration.daysInYear} 天 ＝ ${(proration.factor * 100).toFixed(1)}%）→ ${firstProrationYear} 首次「${form.bonusMonth}月獎金」、「${form.raiseMonth}月調薪」、「${form.refreshRsuFirstVestMonth}月 Refresh GSU」皆自動折算為 ${(proration.factor * 100).toFixed(1)}%（${firstProrationYear + 1} 年起恢復 100% 全額）`
                   : form.hireDate
                     ? `入職日 ${form.hireDate} · 考績結算 ${form.cutoffMonth}/${form.cutoffDay}（已滿完整考核週期，100% 全額計算）`
                     : "尚未設定入職日期（設定後系統會依考績結算日自動折算首次獎金、調薪與 Refresh GSU）"}

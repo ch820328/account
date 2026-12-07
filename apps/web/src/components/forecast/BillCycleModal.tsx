@@ -358,7 +358,7 @@ export function BillCycleModal({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: 24 }}>🧾</span>
+            
             <div>
               <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: "#f8fafc" }}>
                 週期性帳單管理與跨月平攤
@@ -510,7 +510,7 @@ export function BillCycleModal({
                       +${(Number(summary.varianceMinor) / 100).toLocaleString()}
                     </div>
                     <div style={{ fontSize: 10.5, color: "#f87171", fontWeight: 600 }}>
-                      ⚠️ 累計超支
+                      ● 累計超支
                     </div>
                   </div>
                 ) : (
@@ -519,7 +519,7 @@ export function BillCycleModal({
                       -${Math.abs(Number(summary.varianceMinor) / 100).toLocaleString()}
                     </div>
                     <div style={{ fontSize: 10.5, color: "#34d399", fontWeight: 600 }}>
-                      🟢 累計省下
+                      ● 累計省下
                     </div>
                   </div>
                 )
@@ -554,7 +554,7 @@ export function BillCycleModal({
               cursor: "pointer",
             }}
           >
-            {editingBillId ? "✏️ 編輯帳單資料" : "➕ 登錄新帳單"}
+            {editingBillId ? "編輯帳單資料" : "＋ 登錄新帳單"}
           </button>
           <button
             type="button"
@@ -573,7 +573,7 @@ export function BillCycleModal({
               gap: 6,
             }}
           >
-            <span>📜 歷史帳單明細</span>
+            <span>歷史帳單明細</span>
             {bills.length > 0 && (
               <span
                 style={{
@@ -648,7 +648,7 @@ export function BillCycleModal({
           }}
         >
           <div style={{ fontSize: 11, color: "var(--muted)" }}>
-            💡 帳單儲存後，主預算矩陣會自動即時重新計算並均攤至對應月份
+            帳單儲存後，主預算矩陣會自動即時重新計算並均攤至對應月份
           </div>
           <button type="button" className="btn ghost" onClick={onClose}>
             關閉

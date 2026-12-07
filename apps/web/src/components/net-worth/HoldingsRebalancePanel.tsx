@@ -158,7 +158,7 @@ export function HoldingsRebalancePanel({ buckets }: { buckets: NetWorthAssetBuck
           }}
         >
           <div style={{ fontWeight: 700, fontSize: 14, color: "#fbbf24", marginBottom: 6 }}>
-            ⚠️ 單一標的集中度風險提醒
+            ● 單一標的集中度風險提醒
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
             {concentrationAlerts.map((a) => (

@@ -29,7 +29,7 @@ export function getCurrencyFlag(currency?: string): string {
     case "TWD":
       return "🇹🇼";
     case "USD":
-      return "🇺🇸";
+      return "";
     case "JPY":
       return "🇯🇵";
     case "EUR":
@@ -51,7 +51,7 @@ export function getCurrencyFlag(currency?: string): string {
     case "CHF":
       return "🇨🇭";
     default:
-      return "🌐";
+      return "";
   }
 }
 
@@ -254,7 +254,7 @@ export function CreditCardSelector({
               flexShrink: 0,
             }}
           >
-            💳
+            
           </div>
           <div>
             <div

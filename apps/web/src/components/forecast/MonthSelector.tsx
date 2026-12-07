@@ -86,7 +86,7 @@ export function MonthSelector({ value, onChange, accentColor = "#f59e0b" }: Mont
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ fontSize: 13, fontWeight: 700, color: "#fbbf24", display: "flex", alignItems: "center", gap: 6 }}>
-            <span>📅</span> 指定扣款月份（直接點選 1~12 月）
+            指定扣款月份（直接點選 1~12 月）
           </span>
           <span
             style={{
@@ -195,10 +195,10 @@ export function MonthSelector({ value, onChange, accentColor = "#f59e0b" }: Mont
       >
         <div>
           {selectedMonths.length === 0 ? (
-            <span style={{ color: "#ef4444" }}>⚠️ 請直接點擊上方月份按鈕進行勾選</span>
+            <span style={{ color: "#ef4444" }}>● 請直接點擊上方月份按鈕進行勾選</span>
           ) : (
             <span>
-              💡 扣款週期判定：
+              扣款週期判定：
               <strong style={{ color: "#fbbf24", margin: "0 4px" }}>
                 {smartLabel}
               </strong>

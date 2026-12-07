@@ -110,7 +110,7 @@ export function MonthlySettlementModal({
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <h3 style={{ margin: 0, fontSize: 19, fontWeight: 800 }}>
-                📑 {month} 月度結算月報 & 帳戶餘額確認
+                {month} 月度結算月報 & 帳戶餘額確認
               </h3>
               {data?.isConfirmed ? (
                 <span
@@ -123,7 +123,7 @@ export function MonthlySettlementModal({
                     fontWeight: 700,
                   }}
                 >
-                  ✅ 本月已確認結算
+                  ● 本月已確認結算
                 </span>
               ) : (
                 <span
@@ -136,7 +136,7 @@ export function MonthlySettlementModal({
                     fontWeight: 700,
                   }}
                 >
-                  ⏳ 待月底確認結算
+                  ○ 待月底確認結算
                 </span>
               )}
             </div>
@@ -242,7 +242,7 @@ export function MonthlySettlementModal({
               }}
             >
               <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 10 }}>
-                🏦 各銀行 / 現金帳戶月底餘額試算與確認
+                各銀行 / 現金帳戶月底餘額試算與確認
               </div>
               <div style={{ overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
@@ -372,7 +372,7 @@ export function MonthlySettlementModal({
                     borderRadius: 8,
                   }}
                 >
-                  {confirmMutation.isPending ? "更新中…" : `✅ 確認 ${month} 月報並更新帳戶餘額`}
+                  {confirmMutation.isPending ? "更新中…" : `確認 ${month} 月報並更新帳戶餘額`}
                 </button>
               </div>
             </div>

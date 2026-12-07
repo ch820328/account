@@ -137,7 +137,7 @@ export function QuickButtonsModal({
         {/* Header */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>⚙️ 管理水電瓦斯 / 快捷按鈕</h3>
+            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>管理水電瓦斯 / 快捷按鈕</h3>
             <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--muted)" }}>
               設定常用的日常定期繳費按鈕，點擊立即帶入記帳，當月記帳後自動轉為灰色完成狀態。
             </p>
@@ -159,7 +159,7 @@ export function QuickButtonsModal({
             }}
           >
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12, color: "#a5b4fc" }}>
-              {isAdding ? "➕ 新增快捷按鈕" : "✏️ 編輯快捷按鈕"}
+              {isAdding ? "＋ 新增快捷按鈕" : "編輯快捷按鈕"}
             </div>
 
             <form
@@ -293,7 +293,7 @@ export function QuickButtonsModal({
                 </div>
               </div>
 
-              {error && <div style={{ color: "var(--expense)", fontSize: 12, marginBottom: 10 }}>⚠️ {error}</div>}
+              {error && <div style={{ color: "var(--expense)", fontSize: 12, marginBottom: 10 }}>● {error}</div>}
 
               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                 <button

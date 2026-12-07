@@ -61,7 +61,7 @@ export function SinkingFundsPanel() {
     if (!name.trim() || !/^\d+(\.\d+)?$/.test(targetAmount.trim())) return;
     createFund.mutate({
       name: name.trim(),
-      icon: icon.trim() || "🎯",
+      icon: icon.trim() || "",
       color,
       targetAmount: targetAmount.trim(),
       allocatedAmount: allocatedAmount.trim() || "0",
@@ -76,14 +76,14 @@ export function SinkingFundsPanel() {
       {/* Free Cash Hero */}
       <div className="grid cols-3" style={{ gap: 12 }}>
         <div className="ff3-card" style={{ padding: 16 }}>
-          <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>🏦 台幣活存＋現金總額</div>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>台幣活存＋現金總額</div>
           <div style={{ fontSize: 22, fontWeight: 800, fontFamily: "monospace" }}>
             <Amount value={data?.liquidCashMinor ?? 0n} currency="TWD" kind="income" />
           </div>
           <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>所有台幣銀行與現金帳戶加總</div>
         </div>
         <div className="ff3-card" style={{ padding: 16, borderLeft: "4px solid #f59e0b" }}>
-          <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 600, marginBottom: 4 }}>🏺 已劃撥至儲蓄罐（專款專用）</div>
+          <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 600, marginBottom: 4 }}>已劃撥至儲蓄罐（專款專用）</div>
           <div style={{ fontSize: 22, fontWeight: 800, fontFamily: "monospace", color: "#fbbf24" }}>
             <Amount value={data?.totalAllocatedMinor ?? 0n} currency="TWD" />
           </div>
@@ -92,7 +92,7 @@ export function SinkingFundsPanel() {
           </div>
         </div>
         <div className="ff3-card" style={{ padding: 16, borderLeft: "4px solid #10b981" }}>
-          <div style={{ fontSize: 12, color: "#34d399", fontWeight: 700, marginBottom: 4 }}>✨ 真正可自由動用現金</div>
+          <div style={{ fontSize: 12, color: "#34d399", fontWeight: 700, marginBottom: 4 }}>○ 真正可自由動用現金</div>
           <div
             style={{
               fontSize: 22,
@@ -113,7 +113,7 @@ export function SinkingFundsPanel() {
       <div className="ff3-card" style={{ padding: 20 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
           <div>
-            <h3 style={{ margin: 0 }}>🏺 儲蓄罐 / 專款目標 (Sinking Funds)</h3>
+            <h3 style={{ margin: 0 }}>儲蓄罐 / 專款目標 (Sinking Funds)</h3>
             <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
               將活存邏輯切分為虛擬水庫（參考 Firefly III Piggy Banks），避免大筆預備金造成「現金很多可以亂花」的錯覺。
             </div>
@@ -231,7 +231,7 @@ export function SinkingFundsPanel() {
                   </div>
                   <div className="muted" style={{ fontSize: 11.5 }}>
                     {remain === 0
-                      ? "🎉 已達標！"
+                      ? "已達標！"
                       : `尚差 ${fmt(BigInt(Math.round(remain * 100)), "TWD")}${monthsLeft ? ` · 按每月 ${fmt(f.monthlyContributionMinor, "TWD")} 約 ${monthsLeft} 個月達標` : ""}`}
                     {f.targetDate ? ` · 目標日 ${f.targetDate}` : ""}
                   </div>

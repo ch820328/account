@@ -55,7 +55,7 @@ export function BudgetModal({
   onDelete,
 }: BudgetModalProps) {
   const [name, setName] = useState("");
-  const [icon, setIcon] = useState("⚡");
+  const [icon, setIcon] = useState("");
   const [annualAmount, setAnnualAmount] = useState("");
   const [perPeriodAmount, setPerPeriodAmount] = useState("");
   const [currency, setCurrency] = useState<string>("TWD");
@@ -86,7 +86,7 @@ export function BudgetModal({
   useEffect(() => {
     if (editingItem) {
       setName(editingItem.name);
-      setIcon(editingItem.icon || "⚡");
+      setIcon(editingItem.icon || "");
       const twdAnnual = String(Number(editingItem.annualAmountMinor) / 100);
       const isFixed = editingItem.allocationType === "fixed_months";
       setAllocationType(isFixed ? "fixed_months" : "rolling");
@@ -149,7 +149,7 @@ export function BudgetModal({
       setFormError(null);
     } else {
       setName("");
-      setIcon("⚡");
+      setIcon("");
       setAnnualAmount("");
       setPerPeriodAmount("");
       setCurrency("TWD");
@@ -305,7 +305,7 @@ export function BudgetModal({
           >
             <div>
               <div style={{ fontWeight: 600, color: "#38bdf8", marginBottom: 2 }}>
-                🔗 此項目由【借貸管理 ➜ 貸款專區】自動計算並同步
+                此項目由【借貸管理 → 貸款專區】自動計算並同步
               </div>
               <div style={{ color: "var(--muted)", fontSize: 12 }}>
                 包含寬限期試算、利息與本金攤還排程。如需調整合約金額、期數或利率，請前往借貸管理。
@@ -400,7 +400,7 @@ export function BudgetModal({
                 }}
               >
                 <div style={{ fontWeight: 700, color: allocationType === "fixed_months" ? "#fbbf24" : "var(--fg)" }}>
-                  📌 固定開銷（指定月份）
+                  固定開銷（指定月份）
                 </div>
                 <div style={{ fontSize: 11, color: "var(--muted)" }}>
                   季繳 (2,5,8,11)、年繳保費、稅金
@@ -426,7 +426,7 @@ export function BudgetModal({
                 }}
               >
                 <div style={{ fontWeight: 700, color: allocationType === "rolling" ? "#a5b4fc" : "var(--fg)" }}>
-                  🔄 日常生活預算（每月固定額度）
+                  日常生活預算（每月固定額度）
                 </div>
                 <div style={{ fontSize: 11, color: "var(--muted)" }}>
                   水電瓦斯、日常開銷固定月額，即時累加累減差額
@@ -541,7 +541,7 @@ export function BudgetModal({
                   fontSize: 12,
                 }}
               >
-                <span style={{ color: "#60a5fa", fontWeight: 700 }}>💱 外幣折算匯率：</span>
+                <span style={{ color: "#60a5fa", fontWeight: 700 }}>外幣折算匯率：</span>
                 <span style={{ color: "var(--fg)" }}>1 {currency} ＝</span>
                 <input
                   type="number"
@@ -623,11 +623,11 @@ export function BudgetModal({
                     }}
                   >
                     <div>
-                      💡 換算結果：每期 <strong>{currency} {Number(perPeriodAmount || 0).toLocaleString()}</strong> × {monthsCount} 期 ({selectedMonthsList.map((m) => `${m}月`).join("、")}) ＝ 全年 <strong>{currency} {Number(annualAmount).toLocaleString()}</strong>
+                      換算結果：每期 <strong>{currency} {Number(perPeriodAmount || 0).toLocaleString()}</strong> × {monthsCount} 期 ({selectedMonthsList.map((m) => `${m}月`).join("、")}) ＝ 全年 <strong>{currency} {Number(annualAmount).toLocaleString()}</strong>
                     </div>
                     {currency !== "TWD" && (
                       <div style={{ color: "#93c5fd", borderTop: "1px dashed rgba(255,255,255,0.1)", paddingTop: 4, marginTop: 2 }}>
-                        💱 折合台幣：約 <strong>NT$ {convertedTwdTotal.toLocaleString()}</strong>（以等值台幣計入年度總預算矩陣與月現金流）
+                        折合台幣：約 <strong>NT$ {convertedTwdTotal.toLocaleString()}</strong>（以等值台幣計入年度總預算矩陣與月現金流）
                       </div>
                     )}
                   </div>
@@ -647,11 +647,11 @@ export function BudgetModal({
                 {Number(annualAmount) > 0 && (
                   <div style={{ fontSize: 12, color: "#a5b4fc", marginTop: 6, display: "flex", flexDirection: "column", gap: 3 }}>
                     <div>
-                      🔄 平均每月基準額度：{currency} {Math.round((Number(annualAmount) / 12) * 100) / 100} / 月
+                      平均每月基準額度：{currency} {Math.round((Number(annualAmount) / 12) * 100) / 100} / 月
                     </div>
                     {currency !== "TWD" && (
                       <div style={{ color: "#93c5fd" }}>
-                        💱 折合台幣：約 NT$ {Math.round(convertedTwdTotal / 12).toLocaleString()} / 月（全年約 NT$ {convertedTwdTotal.toLocaleString()}）
+                        折合台幣：約 NT$ {Math.round(convertedTwdTotal / 12).toLocaleString()} / 月（全年約 NT$ {convertedTwdTotal.toLocaleString()}）
                       </div>
                     )}
                   </div>
@@ -751,7 +751,7 @@ export function BudgetModal({
                   if (editingItem.isAutoLoan) {
                     await niceConfirm(
                       "無法直接刪除",
-                      "此項目由【排程中心 ➜ 貸款管理】自動同步試算。若需停用或修改，請至排程中心管理貸款合約。",
+                      "此項目由【排程中心 → 貸款管理】自動同步試算。若需停用或修改，請至排程中心管理貸款合約。",
                       "warning"
                     );
                     return;
@@ -782,7 +782,6 @@ export function BudgetModal({
                   padding: "8px 14px",
                 }}
               >
-                <span>🗑️</span>
                 <span>{isDeleting ? "刪除中…" : "刪除此項目"}</span>
               </button>
             )}

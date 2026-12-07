@@ -119,7 +119,7 @@ export default function AttachmentsPage() {
         {/* Header */}
         <div style={{ marginBottom: 24 }}>
           <h1 style={{ fontSize: 24, fontWeight: 700, margin: "0 0 8px 0" }}>
-            📁 單據與帳單管理
+            單據與帳單管理
           </h1>
           <p style={{ color: "var(--muted)", margin: 0, fontSize: 14 }}>
             集中上傳瓦斯、水電費帳單 PDF、發票或收據，並可隨時串聯至對應的收支交易紀錄。
@@ -137,7 +137,7 @@ export default function AttachmentsPage() {
           }}
         >
           <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 14, display: "flex", alignItems: "center", gap: 8 }}>
-            <span>📤 上傳新檔案</span>
+            <span>上傳新檔案</span>
             <span style={{ fontSize: 12, fontWeight: 400, color: "var(--muted)" }}>
               (支援 PDF、JPG、PNG、WEBP 等單據格式，上限 25MB)
             </span>
@@ -197,7 +197,7 @@ export default function AttachmentsPage() {
                       e.currentTarget.style.background = "rgba(255, 255, 255, 0.02)";
                     }}
                   >
-                    <span style={{ fontSize: 18 }}>📎</span>
+                    
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--accent)" }}>
                         點擊選取檔案 或 拖曳至此
@@ -217,7 +217,7 @@ export default function AttachmentsPage() {
                       gap: 8,
                     }}
                   >
-                    <span style={{ fontSize: 16 }}>📄</span>
+                    
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div
                         style={{
@@ -307,7 +307,7 @@ export default function AttachmentsPage() {
 
             {uploadError && (
               <div style={{ color: "var(--expense)", fontSize: 13, marginBottom: 12 }}>
-                ⚠️ {uploadError}
+                ● {uploadError}
               </div>
             )}
 
@@ -362,7 +362,7 @@ export default function AttachmentsPage() {
           <div style={{ minWidth: 220 }}>
             <input
               type="text"
-              placeholder="🔍 搜尋檔名或備註…"
+              placeholder="搜尋檔名或備註…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               style={{
@@ -389,7 +389,7 @@ export default function AttachmentsPage() {
               color: "var(--muted)",
             }}
           >
-            <div style={{ fontSize: 40, marginBottom: 12 }}>📑</div>
+            
             <div style={{ fontSize: 16, fontWeight: 600, color: "var(--fg)", marginBottom: 4 }}>
               目前沒有符合條件的單據
             </div>
@@ -476,9 +476,9 @@ export default function AttachmentsPage() {
                         </a>
 
                         <div style={{ fontSize: 12, color: "var(--muted)", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                          <span>📦 {sizeFormatted}</span>
-                          <span>• 📅 {fmtDate(att.createdAt)}</span>
-                          {att.note && <span style={{ color: "var(--fg)" }}>• 📝 {att.note}</span>}
+                          <span>{sizeFormatted}</span>
+                          <span>• {fmtDate(att.createdAt)}</span>
+                          {att.note && <span style={{ color: "var(--fg)" }}>• {att.note}</span>}
                         </div>
                       </div>
                     </div>
@@ -541,10 +541,10 @@ export default function AttachmentsPage() {
                             fontWeight: 600,
                           }}
                         >
-                          🔗 已串聯交易
+                          已串聯交易
                         </span>
-                        <span>📅 {att.txOccurredAt ? fmtDate(att.txOccurredAt) : ""}</span>
-                        {att.txAccountName && <span>🏦 {att.txAccountName}</span>}
+                        <span>{att.txOccurredAt ? fmtDate(att.txOccurredAt) : ""}</span>
+                        {att.txAccountName && <span>{att.txAccountName}</span>}
                         {att.txAmountMinor !== null && att.txAmountMinor !== undefined && (
                           <span style={{ fontWeight: 600 }}>
                             <Amount
@@ -559,7 +559,7 @@ export default function AttachmentsPage() {
                       </div>
                     ) : (
                       <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#eab308" }}>
-                        <span>⚠️ 尚未串聯任何交易紀錄</span>
+                        <span>● 尚未串聯任何交易紀錄</span>
                       </div>
                     )}
 
@@ -596,7 +596,7 @@ export default function AttachmentsPage() {
                             setTxSearchTerm("");
                           }}
                         >
-                          {isLinkingThis ? "收合選單" : "🔗 選擇交易串聯"}
+                          {isLinkingThis ? "收合選單" : "選擇交易串聯"}
                         </button>
                       )}
                     </div>

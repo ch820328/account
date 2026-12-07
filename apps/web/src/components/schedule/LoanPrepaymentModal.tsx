@@ -87,7 +87,7 @@ export function LoanPrepaymentModal({
         date,
         note: note || `[大額提前還本] ${scheduleName} (${modeText})`,
       });
-      await niceToast("🎉 提前還本沖銷成功！已更新負債本金與排程", "success");
+      await niceToast("提前還本沖銷成功！已更新負債本金與排程", "success");
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -135,7 +135,7 @@ export function LoanPrepaymentModal({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "16px" }}>
           <div>
             <h3 style={{ margin: "0 0 4px", fontSize: "18px", fontWeight: "bold" }}>
-              💰 {scheduleName} — 大額提前還本試算與沖銷
+              {scheduleName} — 大額提前還本試算與沖銷
             </h3>
             <p className="muted" style={{ margin: 0, fontSize: "13px" }}>
               台灣標準銀行購屋貸款提前還本模型：對比「減額」與「縮期」之節省利息與現金流影響。
@@ -331,7 +331,7 @@ export function LoanPrepaymentModal({
           }}
         >
           <h4 style={{ margin: "0 0 12px", fontSize: "14px", fontWeight: "bold" }}>
-            ⚡ 確認並執行大額還款沖銷
+            確認並執行大額還款沖銷
           </h4>
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "12px" }}>

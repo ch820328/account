@@ -29,7 +29,7 @@ export function MatrixHeader({
       <div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--fg)" }}>
-            📅 年度固定開銷與預算全景總表 ({targetYear} 年度)
+            年度固定開銷與預算全景總表 ({targetYear} 年度)
           </h3>
           <span
             style={{

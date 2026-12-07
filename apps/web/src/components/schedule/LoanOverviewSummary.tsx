@@ -374,7 +374,7 @@ export function LoanOverviewSummary({
       >
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <span style={{ fontSize: "18px" }}>📊</span>
+            
             <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 700, letterSpacing: "-0.01em" }}>
               房貸月付總額與各階段還款概況
             </h3>
@@ -419,7 +419,7 @@ export function LoanOverviewSummary({
             }}
             onClick={() => setViewMode("phases")}
           >
-            📌 階段合併簡表 ({mergedPhases.length} 階段)
+            階段合併簡表 ({mergedPhases.length} 階段)
           </button>
           <button
             type="button"
@@ -435,7 +435,7 @@ export function LoanOverviewSummary({
             }}
             onClick={() => setViewMode("months12")}
           >
-            📅 未來 12 個月明細 (1 ~ 12 期)
+            未來 12 個月明細 (1 ~ 12 期)
           </button>
         </div>
       </div>
@@ -458,7 +458,7 @@ export function LoanOverviewSummary({
           }}
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
-            <span style={{ fontSize: "12px", color: "var(--muted)" }}>💳 當前每月還款總額</span>
+            <span style={{ fontSize: "12px", color: "var(--muted)" }}>當前每月還款總額</span>
             {isCurrentAllGrace ? (
               <span
                 className="badge"
@@ -502,7 +502,7 @@ export function LoanOverviewSummary({
             padding: "12px 14px",
           }}
         >
-          <div style={{ fontSize: "12px", color: "var(--muted)", marginBottom: "4px" }}>📅 下次預計扣款</div>
+          <div style={{ fontSize: "12px", color: "var(--muted)", marginBottom: "4px" }}>下次預計扣款</div>
           <div style={{ fontSize: "20px", fontWeight: 700, color: "var(--foreground, #fff)" }}>
             {formatTwd(currentMonthlyTotal)}
           </div>
@@ -520,7 +520,7 @@ export function LoanOverviewSummary({
             padding: "12px 14px",
           }}
         >
-          <div style={{ fontSize: "12px", color: "var(--muted)", marginBottom: "4px" }}>🛡️ 寬限期剩餘時間</div>
+          <div style={{ fontSize: "12px", color: "var(--muted)", marginBottom: "4px" }}>寬限期剩餘時間</div>
           {graceRemainingInfo.hasGrace ? (
             <>
               <div style={{ fontSize: "20px", fontWeight: 700, color: "var(--income, #51cf66)" }}>
@@ -546,7 +546,7 @@ export function LoanOverviewSummary({
             padding: "12px 14px",
           }}
         >
-          <div style={{ fontSize: "12px", color: "var(--muted)", marginBottom: "4px" }}>🏦 全期預估剩餘總還款</div>
+          <div style={{ fontSize: "12px", color: "var(--muted)", marginBottom: "4px" }}>全期預估剩餘總還款</div>
           <div style={{ fontSize: "20px", fontWeight: 700, color: "var(--primary, #4dabf7)" }}>
             {formatTwd(totalRemainingRepayment)}
           </div>

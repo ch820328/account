@@ -14,7 +14,7 @@ import {
 
 export const CURRENCY_FLAGS: Record<string, string> = {
   TWD: "🇹🇼",
-  USD: "🇺🇸",
+  USD: "",
 };
 
 export const ASSET_SUBTYPES: { value: string; label: string }[] = [
@@ -336,12 +336,12 @@ export function AccountGroupCard({
 
   const getCurrencyTitle = (a: AccountRow) => {
     if (a.type === "rsu") return a.name;
-    if (a.type === "cash") return `${CURRENCY_FLAGS[a.currency] || "💵"} ${a.currency === "USD" ? "美金現金 (USD)" : "台幣現金 (TWD)"}`;
-    if (a.type === "wallet") return `${CURRENCY_FLAGS[a.currency] || "👛"} ${a.name}`;
-    if (a.type === "broker") return `📈 ${a.name} (${a.currency})`;
-    if (a.currency === "USD") return "🇺🇸 美金活存 (USD)";
+    if (a.type === "cash") return `${CURRENCY_FLAGS[a.currency] || ""} ${a.currency === "USD" ? "美金現金 (USD)" : "台幣現金 (TWD)"}`;
+    if (a.type === "wallet") return `${CURRENCY_FLAGS[a.currency] || ""} ${a.name}`;
+    if (a.type === "broker") return `${a.name} (${a.currency})`;
+    if (a.currency === "USD") return "美金活存 (USD)";
     if (a.currency === "TWD") return "🇹🇼 台幣活存 (TWD)";
-    return `${CURRENCY_FLAGS[a.currency] || "🏦"} ${a.currency}`;
+    return `${CURRENCY_FLAGS[a.currency] || ""} ${a.currency}`;
   };
 
   return (
@@ -408,7 +408,7 @@ export function AccountGroupCard({
                 gap: 6,
               }}
             >
-              <span style={{ fontSize: 11, color: "var(--muted)" }}>🇺🇸 美金活存</span>
+              <span style={{ fontSize: 11, color: "var(--muted)" }}>美金活存</span>
               <span style={{ fontSize: 15, fontWeight: 800, fontFamily: "monospace", color: "#60a5fa" }}>
                 <Amount value={usdSummary.assetBalanceMinor} currency="USD" kind="neutral" variant="inline" />
               </span>
@@ -432,7 +432,7 @@ export function AccountGroupCard({
                 gap: 6,
               }}
             >
-              <span style={{ fontSize: 11, color: "var(--muted)" }}>💳 刷卡未繳</span>
+              <span style={{ fontSize: 11, color: "var(--muted)" }}>刷卡未繳</span>
               <span style={{ fontSize: 15, fontWeight: 800, fontFamily: "monospace", color: "var(--expense)" }}>
                 -$ {fmtInt(twdSummary.creditBalanceMinor)}
               </span>
@@ -586,7 +586,7 @@ export function AccountGroupCard({
                             signed={a.isLiability}
                             variant="inline"
                           />
-                          {a.type !== "rsu" && <span style={{ fontSize: 10.5, opacity: 0.55 }}>✏️</span>}
+                          {a.type !== "rsu" && <span style={{ fontSize: 10.5, opacity: 0.55 }}>編輯</span>}
                         </span>
                         {a.balanceBaseMinor !== undefined && a.baseCurrency && a.currency !== a.baseCurrency ? (
                           <span className="muted" style={{ fontSize: 11, fontFamily: "monospace" }}>

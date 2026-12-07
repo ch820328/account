@@ -32,7 +32,7 @@ export function TagsManagerPanel() {
 
   return (
     <div className="card">
-      <h3 style={{ marginTop: 0, marginBottom: 4 }}>🏷️ 標籤與專案管理 (Tags)</h3>
+      <h3 style={{ marginTop: 0, marginBottom: 4 }}>標籤與專案管理 (Tags)</h3>
       <div className="muted" style={{ fontSize: 12, marginBottom: 14 }}>
         跨分類追蹤旅遊（例如 #2026東京）、裝潢專案或公司代墊報帳，並可在交易頁依標籤篩選與批次套用。
       </div>

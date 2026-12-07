@@ -138,7 +138,7 @@ export function BillEntryTab({
                   }}
                   title={`從 ${nextStartDate} 延續 2 個月雙月期`}
                 >
-                  ⚡ 延續雙月 (+2月)
+                  延續雙月 (+2月)
                 </button>
                 <button
                   type="button"
@@ -158,7 +158,7 @@ export function BillEntryTab({
                   }}
                   title={`從 ${nextStartDate} 延續 1 個月`}
                 >
-                  ⚡ 延續單月 (+1月)
+                  延續單月 (+1月)
                 </button>
               </>
             )}
@@ -232,7 +232,7 @@ export function BillEntryTab({
             }}
           >
             <span>
-              ✨ 已自動帶入上一期結束日（{latestEndDate}）之次日：<strong>{nextStartDate}</strong> 作為起點
+              ○ 已自動帶入上一期結束日（{latestEndDate}）之次日：<strong>{nextStartDate}</strong> 作為起點
             </span>
             <span style={{ fontSize: 10.5, opacity: 0.85 }}>
               無需重複輸入，接續填寫結束日即可！
@@ -291,7 +291,7 @@ export function BillEntryTab({
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: "#34d399", display: "flex", alignItems: "center", gap: 6 }}>
-              <span>📊 即時跨月平攤試算</span>
+              <span>即時跨月平攤試算</span>
               <span style={{ fontSize: 11, fontWeight: "normal", color: "var(--muted)" }}>
                 （共 {liveProration.totalDays} 天 · 每日平均 ${liveProration.dailyRate}）
               </span>
@@ -400,7 +400,7 @@ export function BillEntryTab({
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span style={{ fontSize: 18, color: "#a5b4fc" }}>📎</span>
+              
               <div>
                 <div style={{ fontSize: 12.5, fontWeight: 500, color: "#e2e8f0" }}>
                   上傳帳單電子檔或拍照照片
@@ -437,7 +437,7 @@ export function BillEntryTab({
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8, overflow: "hidden" }}>
-              <span style={{ fontSize: 15 }}>📄</span>
+              
               <div style={{ overflow: "hidden" }}>
                 <div
                   style={{
@@ -484,7 +484,7 @@ export function BillEntryTab({
 
       {formError && (
         <div style={{ color: "var(--expense)", fontSize: 12.5, marginBottom: 14 }}>
-          ⚠️ {formError}
+          ● {formError}
         </div>
       )}
 

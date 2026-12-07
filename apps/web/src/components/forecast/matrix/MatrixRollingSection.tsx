@@ -52,7 +52,7 @@ export function MatrixRollingSection({
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span>🔄 日常生活預算（固定月額 · 累加累減結餘）</span>
+              <span>日常生活預算（固定月額 · 累加累減結餘）</span>
               <button
                 type="button"
                 onClick={() => {
@@ -73,7 +73,7 @@ export function MatrixRollingSection({
                 }}
                 title="登記與檢視水電瓦斯等延續性週期帳單，支援精準按日跨月均攤"
               >
-                🧾 週期帳單管理與均攤
+                週期帳單管理與均攤
               </button>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: "normal" }}>
@@ -92,7 +92,7 @@ export function MatrixRollingSection({
                 }}
                 title="依金額由大到小排序"
               >
-                💰 金額大小
+                金額大小
               </button>
               <button
                 type="button"
@@ -108,7 +108,7 @@ export function MatrixRollingSection({
                 }}
                 title="依名稱字首排序"
               >
-                🔤 名稱
+                名稱
               </button>
             </div>
           </div>
@@ -319,7 +319,7 @@ export function MatrixRollingSection({
                     }}
                     title={
                       isUnpaidCredit
-                        ? `💳 信用卡已出帳待繳 $${val.toLocaleString()}${m.txDateNote ? ` (${m.txDateNote})` : ""} · 尚未自銀行扣款付清 (點擊可標記為已繳款)`
+                        ? `信用卡已出帳待繳 $${val.toLocaleString()}${m.txDateNote ? ` (${m.txDateNote})` : ""} · 尚未自銀行扣款付清 (點擊可標記為已繳款)`
                         : isCreditCell
                         ? `✓ 信用卡已繳清 $${val.toLocaleString()}${m.txDateNote ? ` (${m.txDateNote})` : ""} (點擊可還原為待繳)`
                         : `✓ 已扣款付清 $${val.toLocaleString()} (預算 $${Math.round(baseMonthly).toLocaleString()}，${
@@ -337,7 +337,7 @@ export function MatrixRollingSection({
                         fontSize: 11.5,
                       }}
                     >
-                      <span style={{ fontSize: 10 }}>{isUnpaidCredit ? "💳" : "✓"}</span>
+                      <span style={{ fontSize: 10 }}>{isUnpaidCredit ? "" : "✓"}</span>
                       <span>${val.toLocaleString()}</span>
                     </div>
                     <div
@@ -402,7 +402,7 @@ export function MatrixRollingSection({
                   onClick={() => onOpenBillModal(b)}
                   title="登錄與檢視此項目的帳單明細（支援按日跨月均攤）"
                 >
-                  🧾 帳單
+                  帳單
                 </button>
                 {onStartEdit && (
                   <button
@@ -412,7 +412,7 @@ export function MatrixRollingSection({
                     onClick={() => onStartEdit(b)}
                     title="調整此項目之預算額度"
                   >
-                    ✏️
+                    編輯
                   </button>
                 )}
                 {onDelete && (
@@ -432,7 +432,7 @@ export function MatrixRollingSection({
                     }}
                     title="刪除此項目"
                   >
-                    🗑️
+                    刪除
                   </button>
                 )}
               </div>

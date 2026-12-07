@@ -35,7 +35,7 @@ export function LoanTaxReportModal({
 
     try {
       await navigator.clipboard.writeText(text);
-      await niceToast("📋 已複製申報數據至剪貼簿！", "success");
+      await niceToast("已複製申報數據至剪貼簿！", "success");
     } catch {
       await niceToast("複製失敗，請手動選取複製", "warning");
     }
@@ -79,7 +79,7 @@ export function LoanTaxReportModal({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "16px" }}>
           <div>
             <h3 style={{ margin: "0 0 4px", fontSize: "18px", fontWeight: "bold" }}>
-              🧾 房貸利息所得稅列舉扣除額報表（每年 5 月申報專用）
+              房貸利息所得稅列舉扣除額報表（每年 5 月申報專用）
             </h3>
             <p className="muted" style={{ margin: 0, fontSize: "13px" }}>
               所得稅法第 17 條：納稅義務人自用住宅購屋借款利息，每戶每年最高可列舉扣除 30 萬元。
@@ -132,7 +132,7 @@ export function LoanTaxReportModal({
             disabled={!data || data.transactions.length === 0}
             style={{ display: "flex", alignItems: "center", gap: "6px" }}
           >
-            📋 一鍵複製申報數據
+            一鍵複製申報數據
           </button>
         </div>
 
@@ -207,7 +207,7 @@ export function LoanTaxReportModal({
             {data.byLoan.length > 0 ? (
               <div style={{ marginBottom: "24px" }}>
                 <h4 style={{ margin: "0 0 8px", fontSize: "14px", fontWeight: "bold" }}>
-                  🏦 各房貸計畫利息支出明細
+                  各房貸計畫利息支出明細
                 </h4>
                 <table style={{ width: "100%", fontSize: "13px", borderCollapse: "collapse" }}>
                   <thead>
@@ -247,7 +247,7 @@ export function LoanTaxReportModal({
             {data.byMonth.some((m) => Number(m.amountMinor) > 0) && (
               <div style={{ marginBottom: "20px" }}>
                 <h4 style={{ margin: "0 0 8px", fontSize: "14px", fontWeight: "bold" }}>
-                  📅 1 ~ 12 月每月利息支出分佈
+                  1 ~ 12 月每月利息支出分佈
                 </h4>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: "8px" }}>
                   {data.byMonth.map((m) => (
@@ -283,7 +283,7 @@ export function LoanTaxReportModal({
                 borderLeft: "3px solid var(--primary)",
               }}
             >
-              💡 <strong>所得稅申報小叮嚀</strong>：
+              <strong>所得稅申報小叮嚀</strong>：
               申報購屋借款利息列舉扣除時，房屋登記所有權人需為納稅義務人、配偶或受扶養親屬，且辦竣戶籍登記無出租供營業使用者為限。此外，依稅法規定，列舉扣除金額須先扣除「儲蓄投資特別扣除額（金融機構存款利息所得）」。
             </div>
           </>

@@ -245,7 +245,7 @@ export default function AccountsPage() {
     }
     if (key === "cash") return "實體貨幣與現金";
     if (key === "wallet") return "電子支付與錢包";
-    if (key.startsWith("broker_")) return "📈 證券帳戶";
+    if (key.startsWith("broker_")) return "證券帳戶";
     if (key.startsWith("account_")) {
       const accId = key.replace("account_", "");
       const acc = assetAccounts.find((a) => a.accountId === accId);
@@ -523,14 +523,14 @@ export default function AccountsPage() {
           {(subtype === "credit" || subtype === "loan" || subtype === "mortgage") && (
             <div className="grid cols-1" style={{ marginTop: 12 }}>
               <label style={{ color: "var(--accent)", fontWeight: "600" }}>
-                🔗 對應主扣款 / 開戶銀行（指定這張信用卡/貸款掛在哪個銀行下）
+                對應主扣款 / 開戶銀行（指定這張信用卡/貸款掛在哪個銀行下）
                 <select value={parentId} onChange={(e) => setParentId(e.target.value)} style={{ marginTop: 4 }}>
                   <option value="">(自動依名稱配對 / 獨立帳戶)</option>
                   {(accounts.data ?? [])
                     .filter((a) => a.type === "bank" && !a.archived)
                     .map((b) => (
                       <option key={b.id} value={b.id}>
-                        🏦 {b.name} ({b.currency})
+                        {b.name} ({b.currency})
                       </option>
                     ))}
                 </select>
@@ -627,7 +627,7 @@ export default function AccountsPage() {
               animation: "toast-in 0.25s ease-out forwards",
             }}
           >
-            <span>⚠️ {error}</span>
+            <span>● {error}</span>
             <button
               onClick={() => setError(null)}
               style={{

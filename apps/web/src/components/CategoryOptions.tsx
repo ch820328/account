@@ -31,7 +31,7 @@ export function CategoryOptions({
         for (const item1 of l1) {
           const l2 = childrenByParent.get(item1.id) ?? [];
           if (l2.length > 0) {
-            options.push({ id: item1.id, label: `📁 ${item1.name}`, isSubGroup: true });
+            options.push({ id: item1.id, label: `${item1.name}`, isSubGroup: true });
             for (const item2 of l2) {
               options.push({ id: item2.id, label: `\u00A0\u00A0\u00A0\u00A0↳ ${item2.name}`, isLeaf: true });
             }

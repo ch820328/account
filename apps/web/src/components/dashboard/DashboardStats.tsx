@@ -107,8 +107,7 @@ export function DashboardStats({
             >
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700, color: "#f87171" }}>
-                  <span>🔴</span> 本月總支出預估
-                  <span style={{ fontSize: 10, opacity: 0.6 }}>🔍</span>
+                  <span style={{ color: "#ef4444" }}>●</span> 本月總支出預估
                 </div>
                 <span
                   style={{
@@ -170,7 +169,6 @@ export function DashboardStats({
               >
                 <span style={{ color: "var(--fg)", display: "flex", alignItems: "center", gap: 4 }}>
                   <span style={{ color: "#ef4444" }}>●</span> 已經發生的開銷:
-                  <span style={{ fontSize: 10, opacity: 0.6 }}>🔍</span>
                 </span>
                 <span style={{ fontWeight: 700, fontFamily: "monospace", color: "var(--fg)" }}>
                   <Amount value={actualExpenseMinor} currency={baseCurrency} />
@@ -197,7 +195,6 @@ export function DashboardStats({
               >
                 <span style={{ color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
                   <span style={{ color: "#f59e0b" }}>○</span> 預期發生的開銷:
-                  <span style={{ fontSize: 10, opacity: 0.6 }}>🔍</span>
                 </span>
                 <span style={{ fontWeight: 700, fontFamily: "monospace", color: "#fbbf24" }}>
                   <Amount value={expectedExpenseMinor} currency={baseCurrency} />
@@ -227,8 +224,7 @@ export function DashboardStats({
                   title="點擊查看本月非預定開銷明細（已排除固定排程、房貸與所得稅）"
                 >
                   <span style={{ color: "#d8b4fe", display: "flex", alignItems: "center", gap: 4 }}>
-                    <span>✨</span> 非預定開銷:
-                    <span style={{ fontSize: 10, opacity: 0.7 }}>🔍</span>
+                    <span style={{ color: "#c084fc" }}>○</span> 非預定開銷:
                   </span>
                   <span style={{ fontWeight: 700, fontFamily: "monospace", color: "#e9d5ff" }}>
                     <Amount value={unscheduledExpenseMinor} currency={baseCurrency} />
@@ -302,8 +298,7 @@ export function DashboardStats({
             >
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700, color: "#34d399" }}>
-                  <span>🟢</span> 本月總收入預估
-                  <span style={{ fontSize: 10, opacity: 0.6 }}>🔍</span>
+                  <span style={{ color: "#10b981" }}>●</span> 本月總收入預估
                 </div>
                 <span
                   style={{
@@ -391,7 +386,6 @@ export function DashboardStats({
               >
                 <span style={{ color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
                   <span style={{ color: "#60a5fa" }}>○</span> 預期發生的收入:
-                  <span style={{ fontSize: 10, opacity: 0.6 }}>🔍</span>
                 </span>
                 <span style={{ fontWeight: 700, fontFamily: "monospace", color: expectedIncomeMinor > 0n ? "#60a5fa" : "var(--muted)" }}>
                   <Amount value={expectedIncomeMinor} currency={baseCurrency} />
@@ -464,8 +458,7 @@ export function DashboardStats({
             >
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700, color: "#60a5fa" }}>
-                  <span>🔵</span> 本月預估結餘
-                  <span style={{ fontSize: 10, opacity: 0.6 }}>🔍</span>
+                  <span style={{ color: "#60a5fa" }}>●</span> 本月預估結餘
                 </div>
                 <span
                   style={{
@@ -525,7 +518,9 @@ export function DashboardStats({
                 onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
                 title="點擊查看收支現金流結餘"
               >
-                <span style={{ color: "var(--muted)" }}>目前實現淨額 (收 - 支):</span>
+                <span style={{ color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
+                  <span style={{ color: "#60a5fa" }}>●</span> 目前實現淨額 (收 - 支):
+                </span>
                 <span style={{ fontWeight: 700, fontFamily: "monospace", color: actualNetChange >= 0n ? "#34d399" : "#f87171" }}>
                   <Amount value={actualNetChange} currency={baseCurrency} signed={true} />
                 </span>
@@ -550,8 +545,7 @@ export function DashboardStats({
                 title="點擊查看個人總淨資產結構明細"
               >
                 <span style={{ color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
-                  <span>💎 總淨資產 (Net Worth):</span>
-                  <span style={{ fontSize: 10, opacity: 0.6 }}>🔍</span>
+                  <span style={{ color: "#c084fc" }}>○</span> 總淨資產 (Net Worth):
                 </span>
                 <span style={{ fontWeight: 700, fontFamily: "monospace", color: "var(--fg)" }}>
                   <Amount value={netWorthTotal} currency={baseCurrency} />

@@ -31,7 +31,7 @@ function EntryInner() {
   return (
     <>
       <div className="container" style={{ maxWidth: 560, paddingBottom: 88 }}>
-        <h2 style={{ marginTop: 0, marginBottom: 6 }}>⚡ 3 秒快速記帳</h2>
+        <h2 style={{ marginTop: 0, marginBottom: 6 }}>3 秒快速記帳</h2>
         {(presetAmount || presetNote) && (
           <div
             className="card"

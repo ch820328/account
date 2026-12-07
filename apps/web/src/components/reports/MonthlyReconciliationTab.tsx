@@ -506,7 +506,7 @@ export function MonthlyReconciliationTab({
                   : "1px solid rgba(245, 158, 11, 0.35)",
               }}
             >
-              {isCurrentMonthConfirmed ? "✅ 已完成對帳確認" : "⏳ 尚未標記對帳完成"}
+              {isCurrentMonthConfirmed ? "● 已完成對帳確認" : "○ 尚未標記對帳完成"}
             </span>
           </div>
 
@@ -539,7 +539,7 @@ export function MonthlyReconciliationTab({
               ? "更新中…"
               : isCurrentMonthConfirmed
                 ? "↩️ 取消對帳確認"
-                : "✅ 標記本月已完成對帳"}
+                : "標記本月已完成對帳"}
           </button>
         </div>
 
@@ -613,7 +613,7 @@ export function MonthlyReconciliationTab({
               flexWrap: "wrap",
             }}
           >
-            <span>🔒 <strong>{selectedMonth} 已啟用對帳保護鎖</strong>：編輯或刪除本月交易時將跳出二次確認，防止誤動已核對歷史帳本。</span>
+            <span>● <strong>{selectedMonth} 已啟用對帳保護鎖</strong>：編輯或刪除本月交易時將跳出二次確認，防止誤動已核對歷史帳本。</span>
           </div>
         )}
       </div>
@@ -655,7 +655,7 @@ export function MonthlyReconciliationTab({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontSize: 17 }}>🌊</span>
+            <span style={{ color: "#38bdf8", fontSize: 12 }}>●</span>
             <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: "var(--fg)" }}>
               {selectedMonth} 交易流向與月預算總額對照
             </h3>
@@ -763,7 +763,7 @@ export function MonthlyReconciliationTab({
             }}
           >
             <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--fg)" }}>
-              🏦 各帳戶／信用卡本月對帳小計（點卡片直接篩選下方明細）
+              <span style={{ color: "#60a5fa" }}>●</span> 各帳戶／信用卡本月對帳小計（點卡片直接篩選下方明細）
             </div>
             {selectedAccountId && (
               <button
@@ -845,7 +845,7 @@ export function MonthlyReconciliationTab({
                   )}
                   {acc.uncatCount > 0 && (
                     <div style={{ fontSize: 10.5, color: "#fca5a5", marginTop: 4 }}>
-                      ⚠️ {acc.uncatCount} 筆未分類
+                      ● {acc.uncatCount} 筆未分類
                     </div>
                   )}
                 </div>
@@ -875,7 +875,7 @@ export function MonthlyReconciliationTab({
             }}
           >
             <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--fg)" }}>
-              🎯 本月各大類「預算 vs 實支」（點大類篩選明細）
+              <span style={{ color: "#818cf8" }}>●</span> 本月各大類「預算 vs 實支」（點大類篩選明細）
             </div>
             {selectedParentCatName && (
               <button
@@ -968,7 +968,7 @@ export function MonthlyReconciliationTab({
         >
           <div>
             <div style={{ fontSize: 15, fontWeight: 700, color: "var(--fg)" }}>
-              🧾 {selectedMonth} 單筆交易對帳明細（支援即時編輯、改分類、刪除）
+              <span style={{ color: "#38bdf8" }}>●</span> {selectedMonth} 單筆交易對帳明細（支援即時編輯、改分類、刪除）
             </div>
             <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 2 }}>
               目前篩選：<strong>{filteredItems.length} 筆</strong>
@@ -1024,11 +1024,11 @@ export function MonthlyReconciliationTab({
           {(
             [
               { key: "all", label: "全部明細" },
-              { key: "expense", label: "🔴 支出" },
-              { key: "income", label: "🟢 收入" },
-              { key: "transfer", label: "🔁 轉帳 / 還款" },
-              { key: "unscheduled", label: `✨ 非預定 (${unscheduledMonthCount})` },
-              { key: "uncategorized", label: `⚠️ 未分類 (${uncategorizedCount})` },
+              { key: "expense", label: "● 支出" },
+              { key: "income", label: "● 收入" },
+              { key: "transfer", label: "○ 轉帳 / 還款" },
+              { key: "unscheduled", label: `○ 非預定 (${unscheduledMonthCount})` },
+              { key: "uncategorized", label: `● 未分類 (${uncategorizedCount})` },
             ] as const
           ).map((tab) => {
             const active = typeFilter === tab.key;
@@ -1137,8 +1137,8 @@ export function MonthlyReconciliationTab({
                         }}
                       >
                         {loanPair
-                          ? `🏦 ${loanPair.sourceAccountName} ➔ ${accountIcon(t.accountType)} ${t.accountName}`
-                          : `${accountIcon(t.accountType)} ${t.accountName}${t.type === "transfer" && t.transferAccountName ? ` ➔ ${t.transferAccountName}` : ""}`}
+                          ? `${loanPair.sourceAccountName} → ${t.accountName}`
+                          : `${t.accountName}${t.type === "transfer" && t.transferAccountName ? ` → ${t.transferAccountName}` : ""}`}
                       </span>
                       {loanPair && (
                         <span
@@ -1164,7 +1164,7 @@ export function MonthlyReconciliationTab({
                             color: "#a5b4fc",
                           }}
                         >
-                          🗓️ {t.statementMonth} 帳單
+                          {t.statementMonth} 帳單
                         </span>
                       )}
                       {srcLabel && (
@@ -1190,7 +1190,7 @@ export function MonthlyReconciliationTab({
                             color: "#e9d5ff",
                           }}
                         >
-                          ✨ 非預定
+                          ○ 非預定
                         </span>
                       )}
                       {isRefundedPair && (
@@ -1234,7 +1234,7 @@ export function MonthlyReconciliationTab({
                     </div>
                     {t.note && t.statementSummary && (
                       <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
-                        📄 帳單摘要：{t.statementSummary}
+                        帳單摘要：{t.statementSummary}
                       </div>
                     )}
                     {t.attachments && t.attachments.length > 0 && (
@@ -1256,7 +1256,7 @@ export function MonthlyReconciliationTab({
                               textDecoration: "none",
                             }}
                           >
-                            📎 {att.filename}
+                            {att.filename}
                           </a>
                         ))}
                       </div>
@@ -1291,8 +1291,7 @@ export function MonthlyReconciliationTab({
                         }}
                         title="點擊快速修改分類"
                       >
-                        <span>🏷️ {isUncat ? "未分類" : fullCat}</span>
-                        <span style={{ fontSize: 9, opacity: 0.7 }}>✏️</span>
+                        <span>{isUncat ? "未分類" : fullCat}</span>
                       </button>
                     ) : (
                       <span
@@ -1304,7 +1303,7 @@ export function MonthlyReconciliationTab({
                           color: "#93c5fd",
                         }}
                       >
-                        🔁 內部轉帳
+                        內部轉帳
                       </span>
                     )}
 
@@ -1376,7 +1375,7 @@ export function MonthlyReconciliationTab({
                       }}
                       title="編輯交易（備註、金額、日期、帳戶、分類、帳單期數）"
                     >
-                      ✏️ 編輯
+                      編輯
                     </button>
 
                     {/* Delete Button */}
@@ -1385,7 +1384,7 @@ export function MonthlyReconciliationTab({
                       disabled={deleteMutation.isPending}
                       onClick={async () => {
                         const ok = await niceConfirm(
-                          isCurrentMonthConfirmed ? "🔒 本月已鎖定對帳 — 刪除交易" : "刪除交易",
+                          isCurrentMonthConfirmed ? "本月已鎖定對帳 — 刪除交易" : "刪除交易",
                           `${isCurrentMonthConfirmed ? `【提醒】${selectedMonth} 已完成對帳鎖定！\n` : ""}確定要刪除 ${formatDate(t.occurredAt)}「${displayTitle}」（${fmt(BigInt(t.amountMinor), t.currency)}）嗎？（刪除後仍可至設定頁回收桶還原）`,
                           "danger",
                         );
@@ -1404,7 +1403,7 @@ export function MonthlyReconciliationTab({
                       }}
                       title="刪除此筆交易"
                     >
-                      🗑️
+                      刪除
                     </button>
                   </div>
                 </div>

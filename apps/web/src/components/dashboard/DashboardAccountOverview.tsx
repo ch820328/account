@@ -275,7 +275,7 @@ export function DashboardAccountOverview({
           }}
           title="手動修改帳戶確認餘額"
         >
-          ✏️
+          編輯
         </button>
       </div>
     );
@@ -297,7 +297,7 @@ export function DashboardAccountOverview({
         >
           <div>
             <h3 style={{ margin: 0, fontSize: 18, fontWeight: "bold", display: "flex", alignItems: "center", gap: 8 }}>
-              <span>🌳</span> 金融機構與帳戶關聯視圖（僅保留 TWD / USD）
+              <span style={{ color: "#10b981" }}>●</span> 金融機構與帳戶關聯視圖（僅保留 TWD / USD）
             </h3>
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>
               銀行活存顯示<strong>目前確認餘額</strong>（日常記帳不自動直接扣款）；信用卡自動連動<strong>{selectedMonth} 預期帳單與未出帳消費明細</strong>。
@@ -318,7 +318,7 @@ export function DashboardAccountOverview({
                 fontWeight: 800,
               }}
             >
-              📑 {selectedMonth} 月底結算月報 & 確認更新餘額
+              {selectedMonth} 月底結算月報 & 確認更新餘額
             </button>
 
             <Link href="/accounts" style={{ fontSize: 13, color: "var(--accent)", fontWeight: 600 }}>
@@ -360,7 +360,7 @@ export function DashboardAccountOverview({
                     }}
                   >
                     <div style={{ fontSize: 15, fontWeight: "bold", color: "var(--fg)", display: "flex", alignItems: "center", gap: 6 }}>
-                      <span>🏦</span>
+                      <span style={{ color: "#60a5fa", fontSize: 11 }}>●</span>
                       <span>{group.label}</span>
                     </div>
 
@@ -448,7 +448,8 @@ export function DashboardAccountOverview({
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                             <div>
                               <div style={{ fontWeight: 600, fontSize: 13, color: "var(--fg)", display: "flex", alignItems: "center", gap: 5 }}>
-                                <span style={{ color: "var(--muted)" }}>↳ 💳</span>
+                                <span style={{ color: "var(--muted)" }}>↳</span>
+                                <span style={{ color: "#f87171", fontSize: 10 }}>○</span>
                                 <span>{card.name}</span>
                                 {card.cardNumber && (
                                   <span style={{ fontSize: 11, color: "var(--muted)", fontFamily: "monospace" }}>
@@ -528,7 +529,7 @@ export function DashboardAccountOverview({
                         }}
                       >
                         <div style={{ fontWeight: 700, color: "#c084fc" }}>
-                          ➕ 為「{group.label}」新增信用卡
+                          ＋ 為「{group.label}」新增信用卡
                         </div>
                         <div style={{ display: "grid", gridTemplateColumns: "1fr 90px 70px 70px", gap: 6 }}>
                           <input
@@ -598,7 +599,8 @@ export function DashboardAccountOverview({
                       >
                         <div>
                           <div style={{ fontWeight: 600, fontSize: 13.5, display: "flex", alignItems: "center", gap: 6 }}>
-                            <span>🇺🇸 {group.usdBank.name} (美金帳戶)</span>
+                            <span style={{ color: "#38bdf8", fontSize: 10 }}>○</span>
+                            <span>{group.usdBank.name} (USD)</span>
                           </div>
                           <div style={{ fontSize: 11, color: "var(--muted)" }}>外幣活存 • USD（確認餘額）</div>
                         </div>
@@ -649,8 +651,9 @@ export function DashboardAccountOverview({
                         }}
                       >
                         <div>
-                          <div style={{ fontWeight: 600, fontSize: 13, color: "var(--fg)", display: "flex", alignItems: "center", gap: 4 }}>
-                            <span style={{ color: "var(--muted)" }}>↳ 🏠</span>
+                          <div style={{ fontWeight: 600, fontSize: 13, color: "var(--fg)", display: "flex", alignItems: "center", gap: 5 }}>
+                            <span style={{ color: "var(--muted)" }}>↳</span>
+                            <span style={{ color: "#f59e0b", fontSize: 10 }}>○</span>
                             <span>{acc.name}</span>
                           </div>
                           <div style={{ fontSize: 10, color: "var(--muted)", marginLeft: 16 }}>
@@ -673,7 +676,7 @@ export function DashboardAccountOverview({
             <div className="ff3-card">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, paddingBottom: 8, borderBottom: "1px solid var(--border)" }}>
                 <h3 style={{ margin: 0, fontSize: 15, fontWeight: "bold", display: "flex", alignItems: "center", gap: 6 }}>
-                  <span>💵</span> 現金帳戶 ({standaloneAssets.length})
+                  <span style={{ color: "#10b981", fontSize: 11 }}>●</span> 現金帳戶 ({standaloneAssets.length})
                 </h3>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -705,7 +708,7 @@ export function DashboardAccountOverview({
               <div className="ff3-card">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, paddingBottom: 8, borderBottom: "1px solid var(--border)" }}>
                   <h3 style={{ margin: 0, fontSize: 15, fontWeight: "bold", display: "flex", alignItems: "center", gap: 6 }}>
-                    <span>🏠</span> 獨立房屋與個人貸款 ({standaloneLoans.length})
+                    <span style={{ color: "#f59e0b", fontSize: 11 }}>●</span> 獨立房屋與個人貸款 ({standaloneLoans.length})
                   </h3>
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

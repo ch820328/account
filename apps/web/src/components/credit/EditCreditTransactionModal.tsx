@@ -191,7 +191,7 @@ export function EditCreditTransactionModal({
         >
           <div>
             <h3 style={{ margin: 0, fontSize: 16, display: "flex", alignItems: "center", gap: 8, color: "var(--fg)" }}>
-              <span>✏️</span> {isCredit ? "編輯信用卡消費明細" : "編輯交易明細"}
+              {isCredit ? "編輯信用卡消費明細" : "編輯交易明細"}
             </h3>
             <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--muted)" }}>
               {isCredit
@@ -232,7 +232,7 @@ export function EditCreditTransactionModal({
                 fontSize: 12.5,
               }}
             >
-              ⚠️ {error}
+              ● {error}
             </div>
           )}
 
@@ -248,10 +248,10 @@ export function EditCreditTransactionModal({
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
                 <span style={{ fontSize: 11.5, fontWeight: 700, color: "#a5b4fc" }}>
-                  📄 帳單摘要（銀行原始紀錄）
+                  帳單摘要（銀行原始紀錄）
                 </span>
                 <span style={{ fontSize: 10.5, color: "var(--muted)" }}>
-                  🔒 固定用於帳單重複比對
+                  固定用於帳單重複比對
                 </span>
               </div>
               <div style={{ fontSize: 13.5, color: "var(--fg)", fontFamily: "monospace", wordBreak: "break-word" }}>
@@ -264,7 +264,7 @@ export function EditCreditTransactionModal({
           <div>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
               <label style={{ fontSize: 12.5, fontWeight: 600, color: "var(--fg)" }}>
-                📝 交易備註（個人記錄）
+                交易備註（個人記錄）
               </label>
               <span style={{ fontSize: 11, color: "var(--muted)" }}>
                 按 Enter 快速儲存，Shift+Enter 換行
@@ -373,7 +373,7 @@ export function EditCreditTransactionModal({
                 }}
               >
                 {creditCards.length > 0 && (
-                  <optgroup label="💳 信用卡片">
+                  <optgroup label="信用卡片">
                     {creditCards.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name} {c.currency !== "TWD" ? `[${c.currency}]` : ""}
@@ -382,7 +382,7 @@ export function EditCreditTransactionModal({
                   </optgroup>
                 )}
                 {otherAccounts.length > 0 && (
-                  <optgroup label="🏦 銀行與現金帳戶">
+                  <optgroup label="銀行與現金帳戶">
                     {otherAccounts.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.name} {a.currency !== "TWD" ? `[${a.currency}]` : ""}
@@ -454,7 +454,7 @@ export function EditCreditTransactionModal({
               style={{ fontSize: 12.5 }}
               onClick={() => setSplitTagOpen(true)}
             >
-              🏷️ 標籤 / 單筆拆帳
+              標籤 / 單筆拆帳
             </button>
             <div style={{ display: "flex", gap: 10 }}>
               <button

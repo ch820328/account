@@ -36,7 +36,7 @@ export function BillHistoryTab({
           border: "1px dashed rgba(255, 255, 255, 0.1)",
         }}
       >
-        <div style={{ fontSize: 32, marginBottom: 8 }}>📭</div>
+        
         <div style={{ fontSize: 14, fontWeight: 600, color: "#e2e8f0" }}>
           尚未有此項目的帳單記錄
         </div>
@@ -49,7 +49,7 @@ export function BillHistoryTab({
           onClick={onNewBill}
           style={{ fontSize: 13, padding: "6px 14px" }}
         >
-          ➕ 立即登錄第一筆帳單
+          ＋ 立即登錄第一筆帳單
         </button>
       </div>
     );
@@ -74,7 +74,7 @@ export function BillHistoryTab({
           style={{ fontSize: 11.5, padding: "2px 8px" }}
           onClick={onNewBill}
         >
-          ➕ 登錄新一期帳單
+          ＋ 登錄新一期帳單
         </button>
       </div>
 
@@ -107,7 +107,7 @@ export function BillHistoryTab({
                   <span style={{ fontSize: 14, fontWeight: 700, color: "#f8fafc" }}>
                     {bill.startDate && bill.endDate ? (
                       <span>
-                        📅 {bill.startDate} ~ {bill.endDate}
+                        {bill.startDate} ~ {bill.endDate}
                       </span>
                     ) : (
                       <span>單期帳單</span>
@@ -171,7 +171,7 @@ export function BillHistoryTab({
                     onClick={() => onStartEdit(bill)}
                     title="編輯此帳單"
                   >
-                    ✏️ 編輯
+                    編輯
                   </button>
                   <button
                     type="button"
@@ -189,7 +189,7 @@ export function BillHistoryTab({
                     }}
                     title="刪除此帳單"
                   >
-                    🗑️ 刪除
+                    刪除
                   </button>
                 </div>
               </div>
@@ -252,7 +252,7 @@ export function BillHistoryTab({
                       gap: 4,
                     }}
                   >
-                    📎 {att.filename} ({(att.sizeBytes / 1024).toFixed(0)} KB)
+                    {att.filename} ({(att.sizeBytes / 1024).toFixed(0)} KB)
                   </a>
                 ))}
               </div>

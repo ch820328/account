@@ -60,7 +60,7 @@ export function MatrixFixedSection({
           }}
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-            <span>📌 固定開銷項目（指定月份扣款）</span>
+            <span>固定開銷項目（指定月份扣款）</span>
             <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: "normal" }}>
               <span style={{ fontSize: 11, color: "var(--muted)" }}>快速排序：</span>
               <button
@@ -77,7 +77,7 @@ export function MatrixFixedSection({
                 }}
                 title="依最先扣款月份順序排序"
               >
-                📅 月份順序
+                月份順序
               </button>
               <button
                 type="button"
@@ -93,7 +93,7 @@ export function MatrixFixedSection({
                 }}
                 title="依金額由大到小排序"
               >
-                💰 金額大小
+                金額大小
               </button>
               <button
                 type="button"
@@ -109,7 +109,7 @@ export function MatrixFixedSection({
                 }}
                 title="依名稱字首排序"
               >
-                🔤 名稱
+                名稱
               </button>
             </div>
           </div>
@@ -177,9 +177,9 @@ export function MatrixFixedSection({
                       color: "#38bdf8",
                       fontWeight: 600,
                     }}
-                    title="由【排程中心 ➜ 貸款管理】自動同步試算"
+                    title="由【排程中心 → 貸款管理】自動同步試算"
                   >
-                    🔗 貸款同步
+                    貸款同步
                   </span>
                 )}
                 {b.isAutoTax && (
@@ -195,7 +195,7 @@ export function MatrixFixedSection({
                     }}
                     title="依薪資、3月獎金與 GSU 實際歸屬價動態重算"
                   >
-                    ⚡ 動態稅額
+                    動態稅額
                   </span>
                 )}
                 {b.fundingSource === "bonus" && (
@@ -211,7 +211,7 @@ export function MatrixFixedSection({
                     }}
                     title="由三月獎金池付清（不計入月薪開銷）"
                   >
-                    🎁 獎金支付
+                    獎金支付
                   </span>
                 )}
                 {b.fundingSource === "stock" && (
@@ -227,7 +227,7 @@ export function MatrixFixedSection({
                     }}
                     title="由 GSU 賣股付清（不計入月薪開銷）"
                   >
-                    📈 GSU支付
+                    GSU支付
                   </span>
                 )}
               </div>
@@ -378,7 +378,7 @@ export function MatrixFixedSection({
                       }}
                       title={`設定全年 ${maxPeriods} 期，但目前偵測到 ${rawRecordedCount} 個月份有實支紀錄，請點擊查看是否有重複記帳`}
                     >
-                      ⚠️ 疑似重複 ({rawRecordedCount}/{maxPeriods}期)
+                      ● 疑似重複 ({rawRecordedCount}/{maxPeriods}期)
                     </div>
                   )}
                 </td>
@@ -444,7 +444,7 @@ export function MatrixFixedSection({
                       b.isAutoLoan
                         ? `✓ 房貸已扣款付清 $${actualVal.toLocaleString()}`
                         : isUnpaidCredit
-                        ? `💳 信用卡已出帳待繳 $${actualVal.toLocaleString()}${m.txDateNote ? ` (${m.txDateNote})` : ""} · 尚未自銀行扣款付清 (點擊可標記為已繳款)`
+                        ? `信用卡已出帳待繳 $${actualVal.toLocaleString()}${m.txDateNote ? ` (${m.txDateNote})` : ""} · 尚未自銀行扣款付清 (點擊可標記為已繳款)`
                         : isCreditCell
                         ? `✓ 信用卡已繳清 $${actualVal.toLocaleString()}${m.txDateNote ? ` (${m.txDateNote})` : ""} (點擊可還原為待繳)`
                         : `✓ 已扣款付清 $${actualVal.toLocaleString()}${isTarget ? ` (預算 $${perPeriod.toLocaleString()}，${diffMonth > 0 ? `多花 $${diffMonth.toLocaleString()}` : diffMonth < 0 ? `省下 $${Math.abs(diffMonth).toLocaleString()}` : "符合預算"})` : ""} · 點擊查看交易明細`
@@ -460,7 +460,7 @@ export function MatrixFixedSection({
                         fontSize: 11.5,
                       }}
                     >
-                      <span style={{ fontSize: 10 }}>{isUnpaidCredit ? "💳" : "✓"}</span>
+                      <span style={{ fontSize: 10 }}>{isUnpaidCredit ? "" : "✓"}</span>
                       {b.currency && b.currency !== "TWD" && (
                         <span style={{ fontSize: 9.5, color: "#38bdf8" }}>{b.currency}</span>
                       )}
@@ -507,7 +507,7 @@ export function MatrixFixedSection({
                   }}
                   title={
                     b.isAutoLoan
-                      ? `🔗 房貸排程預估 $${perPeriod.toLocaleString()} · 由系統每月自動入帳並拆分本金與利息，無需手動扣款`
+                      ? `房貸排程預估 $${perPeriod.toLocaleString()} · 由系統每月自動入帳並拆分本金與利息，無需手動扣款`
                       : `尚未出帳 / 預算預估 $${perPeriod.toLocaleString()} · 點擊以此項目直接扣款入帳 (${m.month}月份)`
                   }
                 >
@@ -541,7 +541,7 @@ export function MatrixFixedSection({
                     onClick={() => onStartEdit(b)}
                     title="編輯此項目"
                   >
-                    ✏️
+                    編輯
                   </button>
                 )}
                 {onDelete && (
@@ -553,7 +553,7 @@ export function MatrixFixedSection({
                       if (b.isAutoLoan) {
                         await niceConfirm(
                           "無法直接刪除",
-                          "此項目由【排程中心 ➜ 貸款管理】自動同步試算。若需停用或修改，請至排程中心管理貸款合約。",
+                          "此項目由【排程中心 → 貸款管理】自動同步試算。若需停用或修改，請至排程中心管理貸款合約。",
                           "warning"
                         );
                         return;
@@ -569,7 +569,7 @@ export function MatrixFixedSection({
                     }}
                     title="刪除此項目"
                   >
-                    🗑️
+                    刪除
                   </button>
                 )}
               </div>

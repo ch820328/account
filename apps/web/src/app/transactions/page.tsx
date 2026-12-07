@@ -336,7 +336,7 @@ function TransactionsInner() {
               onClick={() => setImportModalOpen(true)}
               style={{ fontSize: 13, padding: "8px 16px" }}
             >
-              📥 匯入銀行 / 信用卡帳單
+              匯入銀行 / 信用卡帳單
             </button>
           </div>
         </div>
@@ -396,7 +396,7 @@ function TransactionsInner() {
                   borderRadius: 8,
                 }}
               >
-                ☰ 單欄全明細清單
+                單欄全明細清單
               </button>
             </div>
 
@@ -557,7 +557,7 @@ function TransactionsInner() {
               >
                 <div>
                   <h3 style={{ margin: 0, fontSize: 16, display: "flex", alignItems: "center", gap: 8 }}>
-                    <span>🛒</span> 一般支出 (現金 / 活存)
+                    <span style={{ color: "#f87171" }}>●</span> 一般支出 (現金 / 活存)
                   </h3>
                   <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
                     現金、銀行活存等即時扣款明細
@@ -621,7 +621,7 @@ function TransactionsInner() {
               >
                 <div>
                   <h3 style={{ margin: 0, fontSize: 16, display: "flex", alignItems: "center", gap: 8 }}>
-                    <span>💳</span> 信用卡支出
+                    <span style={{ color: "#60a5fa" }}>●</span> 信用卡支出
                   </h3>
                   <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
                     延後請款、帳單分期與卡片明細
@@ -635,7 +635,7 @@ function TransactionsInner() {
                     style={{ fontSize: 12, padding: "6px 14px", fontWeight: 600 }}
                     onClick={() => setCreditModalOpen(true)}
                   >
-                    ➕ 手動新增
+                    ＋ 手動新增
                   </button>
                   <button
                     type="button"
@@ -643,7 +643,7 @@ function TransactionsInner() {
                     style={{ fontSize: 12, padding: "6px 12px" }}
                     onClick={() => setImportModalOpen(true)}
                   >
-                    📥 匯入 CSV
+                    匯入 CSV
                   </button>
 
                   <div style={{ textAlign: "right", marginLeft: 4 }}>
@@ -698,7 +698,7 @@ function TransactionsInner() {
                     }}
                   >
                     <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <span>📌</span> 當期信用卡待繳 / 排程扣款
+                      <span style={{ color: "#f59e0b" }}>○</span> 當期信用卡待繳 / 排程扣款
                     </span>
                     <span
                       style={{
@@ -732,7 +732,7 @@ function TransactionsInner() {
                           <span style={{ fontWeight: 600 }}>{u.name}</span>
                           {u.paid ? (
                             <span className="badge" style={{ fontSize: 10, background: "rgba(255,255,255,0.1)" }}>
-                              ✅ 已繳
+                              ● 已繳
                             </span>
                           ) : (
                             <span className="badge primary-badge" style={{ fontSize: 10 }}>
@@ -783,7 +783,7 @@ function TransactionsInner() {
                     setSelectedIds([]);
                   }}
                 >
-                  {bulkMode ? "✓ 結束批次選取" : "☑️ 批次編輯 / 拆帳模式"}
+                  {bulkMode ? "✓ 結束批次選取" : "批次編輯 / 拆帳模式"}
                 </button>
                 {bulkMode && (singleList.data?.items?.length ?? 0) > 0 && (
                   <button
@@ -841,7 +841,7 @@ function TransactionsInner() {
                             {tx.note || tx.statementSummary || "(無備註)"}
                             {tx.splitCount > 0 && (
                               <span className="badge" style={{ marginLeft: 6 }}>
-                                ✂️ 已拆 {tx.splitCount} 筆
+                                已拆 {tx.splitCount} 筆
                               </span>
                             )}
                             {tx.tags.map((tg) => (
@@ -883,7 +883,7 @@ function TransactionsInner() {
                             })
                           }
                         >
-                          🏷️ 拆帳/標籤
+                          拆帳/標籤
                         </button>
                       </div>
                     </div>

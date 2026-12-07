@@ -121,7 +121,7 @@ export function MatrixSettleModal({
 
             {isUsdAccount && rawUsdAmount && (
               <div style={{ marginTop: 6, fontSize: 12, color: "#38bdf8", display: "flex", alignItems: "center", gap: 8 }}>
-                <span>💡 預算備註原幣為 <strong>USD {rawUsdAmount}</strong></span>
+                <span>預算備註原幣為 <strong>USD {rawUsdAmount}</strong></span>
                 {settleModalItem.amount !== rawUsdAmount && (
                   <button
                     type="button"
@@ -137,7 +137,7 @@ export function MatrixSettleModal({
 
             {isUsdAccount && numAmount > 10000 && (
               <div style={{ marginTop: 6, padding: "6px 10px", borderRadius: 4, background: "rgba(239,68,68,0.15)", border: "1px solid #ef4444", color: "#fca5a5", fontSize: 12 }}>
-                ⚠️ 注意：您選擇的是美金帳戶，目前扣款金額為 <strong>{settleModalItem.amount} 美金</strong>（約合台幣數百萬元）。若您是直接以台幣扣繳，請將扣款帳戶切換為台幣活存帳戶；若確為美金扣繳，請輸入美金原幣金額。
+                ● 注意：您選擇的是美金帳戶，目前扣款金額為 <strong>{settleModalItem.amount} 美金</strong>（約合台幣數百萬元）。若您是直接以台幣扣繳，請將扣款帳戶切換為台幣活存帳戶；若確為美金扣繳，請輸入美金原幣金額。
               </div>
             )}
           </div>

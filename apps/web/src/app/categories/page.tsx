@@ -56,9 +56,9 @@ export default function CategoriesPage() {
           </div>
           <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
             {([
-              { id: "tree", label: "📂 分類架構" },
-              { id: "rules", label: "⚙️ 自動分類規則" },
-              { id: "tags", label: "🏷️ 標籤管理" },
+              { id: "tree", label: "分類架構" },
+              { id: "rules", label: "自動分類規則" },
+              { id: "tags", label: "標籤管理" },
             ] as const).map((t) => (
               <button
                 key={t.id}
@@ -78,7 +78,7 @@ export default function CategoriesPage() {
                   style={{ background: "#2563eb", color: "#fff", padding: "8px 14px", fontWeight: "bold", fontSize: 13 }}
                   onClick={() => setModalOpen(true)}
                 >
-                  ✏️ 編輯分類樹
+                  編輯分類樹
                 </button>
                 <button
                   type="button"
@@ -101,13 +101,13 @@ export default function CategoriesPage() {
         <div className="grid cols-2" style={{ marginTop: 16 }}>
           <div className="ff3-card">
             <div className="section-title" style={{ marginTop: 0, marginBottom: 14, fontSize: 16, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
-              💸 支出分類 (Expense) · 核心大類架構
+              支出分類 (Expense) · 核心大類架構
             </div>
             <CategoryList items={expense} isExpense />
           </div>
           <div className="ff3-card">
             <div className="section-title" style={{ marginTop: 0, marginBottom: 14, fontSize: 16, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
-              💰 收入分類 (Income)
+              收入分類 (Income)
             </div>
             <CategoryList items={income} />
           </div>
@@ -177,10 +177,10 @@ function CategoryList({
           >
             <div style={{ fontWeight: "bold", fontSize: 14, color: "var(--fg)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span>📂 {p.name}</span>
+                <span>{p.name}</span>
                 {isFixed && (
                   <span style={{ fontSize: 11, padding: "1px 6px", background: "rgba(59, 130, 246, 0.15)", color: "#60a5fa", borderRadius: 4, fontWeight: "normal" }}>
-                    🔒 核心大類
+                    核心大類
                   </span>
                 )}
               </div>
@@ -208,7 +208,7 @@ function CategoryList({
                         }}
                       >
                         <span style={{ color: isSubGroup ? "#38bdf8" : "var(--muted-fg)" }}>
-                          {isSubGroup ? "📁" : "↳"}
+                          {isSubGroup ? "●" : "↳"}
                         </span>
                         <span>{item1.name}</span>
                         {isSubGroup && (
@@ -468,7 +468,7 @@ function CategoryTreeModal({
           }}
         >
           <div>
-            <h3 style={{ margin: 0, fontSize: 18, fontWeight: "bold" }}>🗂️ 分類結構管理中心 (Popup Modal)</h3>
+            <h3 style={{ margin: 0, fontSize: 18, fontWeight: "bold" }}>分類結構管理中心 (Popup Modal)</h3>
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
               核心大類為系統根架構，支援新增兩層子分類（例如：稅費 ➔ 所得稅，或 貸款 ➔ 房貸支出）。
             </div>
@@ -483,10 +483,10 @@ function CategoryTreeModal({
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
             <div className="seg" style={{ width: 230 }}>
               <button type="button" className={kind === "expense" ? "active" : ""} onClick={() => setKind("expense")}>
-                💸 支出分類 (核心大類)
+                支出分類 (核心大類)
               </button>
               <button type="button" className={kind === "income" ? "active" : ""} onClick={() => setKind("income")}>
-                💰 收入分類
+                收入分類
               </button>
             </div>
 
@@ -528,7 +528,7 @@ function CategoryTreeModal({
               >
                 {kind === "income" && <option value="">(獨立大類)</option>}
                 {selectableParents.map((grp) => (
-                  <optgroup key={grp.pillar.id} label={`📂 ${grp.pillar.name}`}>
+                  <optgroup key={grp.pillar.id} label={`${grp.pillar.name}`}>
                     <option value={grp.pillar.id}>
                       ↳ 直接隸屬「{grp.pillar.name}」(第一層)
                     </option>
@@ -581,7 +581,7 @@ function CategoryTreeModal({
                   }}
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-                    <strong style={{ fontSize: 15, color: "var(--fg)" }}>📂 {p.name}</strong>
+                    <strong style={{ fontSize: 15, color: "var(--fg)" }}>{p.name}</strong>
                     {isFixed ? (
                       <span
                         style={{
@@ -593,7 +593,7 @@ function CategoryTreeModal({
                           border: "1px solid rgba(59, 130, 246, 0.3)",
                         }}
                       >
-                        🔒 系統核心大類 (不可改名／不可刪除)
+                        系統核心大類 (不可改名／不可刪除)
                       </span>
                     ) : (
                       <input
@@ -631,7 +631,7 @@ function CategoryTreeModal({
                         style={{ fontSize: 11, padding: "3px 8px", color: "var(--expense)" }}
                         onClick={() => handleDelete(p)}
                       >
-                        🗑️ 刪除
+                        刪除
                       </button>
                     )}
                   </div>
@@ -662,7 +662,7 @@ function CategoryTreeModal({
                         {/* Level 1 Row */}
                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                           <span style={{ fontSize: 13, color: isSubGroup ? "#38bdf8" : "var(--muted-fg)" }}>
-                            {isSubGroup ? "📁" : "↳"}
+                            {isSubGroup ? "●" : "↳"}
                           </span>
                           <input
                             value={item1.name}
@@ -696,7 +696,7 @@ function CategoryTreeModal({
                           >
                             {kind === "income" && <option value="">(獨立大類)</option>}
                             {selectableParents.map((grp) => (
-                              <optgroup key={grp.pillar.id} label={`📂 ${grp.pillar.name}`}>
+                              <optgroup key={grp.pillar.id} label={`${grp.pillar.name}`}>
                                 {grp.pillar.id !== item1.id && (
                                   <option value={grp.pillar.id}>
                                     ↳ 隸屬「{grp.pillar.name}」
@@ -731,7 +731,7 @@ function CategoryTreeModal({
                             style={{ fontSize: 11, padding: "3px 6px", color: "var(--expense)" }}
                             onClick={() => handleDelete(item1)}
                           >
-                            🗑️
+                            刪除
                           </button>
                         </div>
 
@@ -792,7 +792,7 @@ function CategoryTreeModal({
                                 >
                                   {kind === "income" && <option value="">(獨立大類)</option>}
                                   {selectableParents.map((grp) => (
-                                    <optgroup key={grp.pillar.id} label={`📂 ${grp.pillar.name}`}>
+                                    <optgroup key={grp.pillar.id} label={`${grp.pillar.name}`}>
                                       <option value={grp.pillar.id}>
                                         ↳ 升至「{grp.pillar.name}」
                                       </option>
@@ -812,7 +812,7 @@ function CategoryTreeModal({
                                   style={{ fontSize: 10, padding: "2px 5px", color: "var(--expense)" }}
                                   onClick={() => handleDelete(item2)}
                                 >
-                                  🗑️
+                                  刪除
                                 </button>
                               </div>
                             ))}
@@ -839,7 +839,7 @@ function CategoryTreeModal({
           }}
         >
           <div style={{ fontSize: 12, color: "var(--muted)" }}>
-            💡 提示：每一項分類皆有下拉選單，可隨時「移動」歸屬至任一大類或子群組；修改後請點擊右下角「💾 儲存變更」。
+            提示：每一項分類皆有下拉選單，可隨時「移動」歸屬至任一大類或子群組；修改後請點擊右下角「儲存變更」。
           </div>
           <div style={{ display: "flex", gap: 10 }}>
             <button type="button" className="btn ghost" onClick={onClose} disabled={saving}>
@@ -852,7 +852,7 @@ function CategoryTreeModal({
               onClick={handleSave}
               disabled={saving}
             >
-              {saving ? "儲存中…" : "💾 儲存變更 (Save Changes)"}
+              {saving ? "儲存中…" : "儲存變更 (Save Changes)"}
             </button>
           </div>
         </div>

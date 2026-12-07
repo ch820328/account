@@ -100,10 +100,10 @@ function TransactionItem({
         >
           {/* Firefly Flow Pills */}
           <div className="ff3-tx-flow">
-            <span className="ff3-acc-pill">🏦 {t.accountName}</span>
-            <span className="ff3-arrow">➔</span>
+            <span className="ff3-acc-pill">{t.accountName}</span>
+            <span className="ff3-arrow">→</span>
             {t.type === "transfer" ? (
-              <span className="ff3-acc-pill">🏦 {t.transferAccountName ?? "目標帳戶"}</span>
+              <span className="ff3-acc-pill">{t.transferAccountName ?? "目標帳戶"}</span>
             ) : (() => {
               const fullName = getCategoryFullName(t.categoryId, categories);
               const isUncat = !t.categoryId || fullName === "未分類";
@@ -122,7 +122,7 @@ function TransactionItem({
                       : undefined
                   }
                 >
-                  🏷️ {isUncat ? "未分類" : fullName}
+                  {isUncat ? "未分類" : fullName}
                 </span>
               );
             })()}
@@ -130,7 +130,7 @@ function TransactionItem({
           </div>
 
           <div style={{ fontSize: 12, color: "var(--muted)", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <span>📅 {fmtDate(t.occurredAt)}</span>
+            <span>{fmtDate(t.occurredAt)}</span>
             {t.note && <span style={{ color: "var(--fg)", fontWeight: 500 }}>• {t.note}</span>}
             {t.statementSummary && (
               <span
@@ -141,7 +141,7 @@ function TransactionItem({
                 }}
                 title={`帳單摘要：${t.statementSummary}`}
               >
-                • 📄 {t.statementSummary}
+                • {t.statementSummary}
               </span>
             )}
             {t.attachments && t.attachments.length > 0 && (
@@ -168,7 +168,7 @@ function TransactionItem({
                     }}
                     title={`預覽附件: ${att.filename} (${(att.sizeBytes / 1024).toFixed(0)} KB)`}
                   >
-                    📎 {att.filename}
+                    {att.filename}
                   </a>
                 ))}
               </span>
@@ -193,7 +193,7 @@ function TransactionItem({
             if (!isCreditCard) {
               return (
                 <span style={{ fontSize: 11, padding: "3px 8px", background: "rgba(53, 196, 141, 0.12)", color: "var(--income)", borderRadius: 4, whiteSpace: "nowrap" }}>
-                  ✅ 已扣款
+                  ● 已扣款
                 </span>
               );
             }
@@ -216,7 +216,7 @@ function TransactionItem({
                 }}
                 title={t.statementMonth ? `${t.statementMonth} 期帳單` : "依結帳日自動計算"}
               >
-                💳 {monthLabel}
+                {monthLabel}
               </span>
             );
           })()}
@@ -351,7 +351,7 @@ function TransactionItem({
                 }}
               >
                 <div style={{ fontSize: 11, color: "#a5b4fc", fontWeight: 600, marginBottom: 2 }}>
-                  📄 帳單摘要（銀行原始紀錄 · 用於帳單重複比對，不受下方備註影響）
+                  帳單摘要（銀行原始紀錄 · 用於帳單重複比對，不受下方備註影響）
                 </div>
                 <div style={{ fontSize: 12.5, color: "var(--fg)", fontFamily: "monospace" }}>
                   {t.statementSummary}
@@ -360,7 +360,7 @@ function TransactionItem({
             )}
             <label>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                <span>📝 交易備註（個人記錄）</span>
+                <span>交易備註（個人記錄）</span>
                 <span style={{ fontSize: 11, color: "var(--muted)", fontWeight: "normal" }}>按 Enter 儲存，Shift+Enter 換行</span>
               </div>
               <textarea
@@ -392,7 +392,7 @@ function TransactionItem({
             {/* Attachments management */}
             <div style={{ marginTop: 12, marginBottom: 16, padding: "12px 14px", background: "rgba(255,255,255,0.03)", borderRadius: 8, border: "1px dashed var(--border)" }}>
               <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: "var(--fg)", display: "flex", alignItems: "center", gap: 6 }}>
-                📎 單據 / PDF 附件
+                單據 / PDF 附件
               </div>
 
               {t.attachments && t.attachments.length > 0 ? (
@@ -406,7 +406,7 @@ function TransactionItem({
                         style={{ color: "#38bdf8", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
                         title="點擊在新分頁開啟"
                       >
-                        📄 {att.filename} <span style={{ color: "var(--muted)", fontSize: 11 }}>({(att.sizeBytes / 1024).toFixed(1)} KB)</span>
+                        {att.filename} <span style={{ color: "var(--muted)", fontSize: 11 }}>({(att.sizeBytes / 1024).toFixed(1)} KB)</span>
                       </a>
                       <button
                         type="button"
@@ -509,7 +509,7 @@ export function TransactionList({
   if (!rows || rows.length === 0) {
     return (
       <ZeroState
-        icon="💸"
+        icon="○"
         title="尚無交易紀錄"
         description="您可以透過快速記帳新增第一筆收支，或是調整篩選條件。"
         actionText="去記錄"

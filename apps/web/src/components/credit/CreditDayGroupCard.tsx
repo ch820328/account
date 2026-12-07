@@ -59,7 +59,7 @@ export function CreditDayGroupCard({
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700 }}>
-          <span style={{ color: badgeColor }}>📅</span>
+          <span style={{ color: badgeColor }}>●</span>
           <span style={{ color: "var(--fg)", letterSpacing: "0.3px" }}>{title}</span>
           <span style={{ color: "var(--muted)", fontWeight: 500, fontSize: 11 }}>
             ({weekday})

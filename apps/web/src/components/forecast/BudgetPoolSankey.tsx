@@ -73,9 +73,9 @@ const POOL_META: Record<
   BudgetPoolKey,
   { label: string; shortLabel: string; color: string; lightColor: string }
 > = {
-  salary: { label: "💼 實領月薪", shortLabel: "月薪", color: "#10b981", lightColor: "#6ee7b7" },
-  bonus: { label: "🎁 年度獎金", shortLabel: "獎金", color: "#f59e0b", lightColor: "#fde68a" },
-  stock: { label: "📈 GSU 歸屬", shortLabel: "GSU", color: "#38bdf8", lightColor: "#7dd3fc" },
+  salary: { label: "實領月薪", shortLabel: "月薪", color: "#10b981", lightColor: "#6ee7b7" },
+  bonus: { label: "年度獎金", shortLabel: "獎金", color: "#f59e0b", lightColor: "#fde68a" },
+  stock: { label: "GSU 歸屬", shortLabel: "GSU", color: "#38bdf8", lightColor: "#7dd3fc" },
 };
 
 interface TooltipInfo {
@@ -220,7 +220,7 @@ export function BudgetPoolSankey({
     if (salarySurplusMinor + bonusSurplusMinor > 0n) {
       rightNodes.push({
         id: "__cash_surplus__",
-        label: "💰 年度現金結餘",
+        label: "年度現金結餘",
         color: "#22c55e",
         totalMinor: salarySurplusMinor + bonusSurplusMinor,
         salaryMinor: salarySurplusMinor,
@@ -232,7 +232,7 @@ export function BudgetPoolSankey({
     if (stockSurplusMinor > 0n) {
       rightNodes.push({
         id: "__gsu_retained__",
-        label: "💎 GSU 保留股數",
+        label: "GSU 保留股數",
         color: "#0ea5e9",
         totalMinor: stockSurplusMinor,
         salaryMinor: 0n,
@@ -474,10 +474,10 @@ export function BudgetPoolSankey({
 
     const surplusLabel =
       activePool === "salary"
-        ? "💰 月薪結餘"
+        ? "月薪結餘"
         : activePool === "bonus"
-          ? "💰 獎金剩餘"
-          : `💎 保留 ${gsuSharesRemaining.toFixed(1)} 股`;
+          ? "獎金剩餘"
+          : `保留 ${gsuSharesRemaining.toFixed(1)} 股`;
 
     return {
       W,
@@ -541,8 +541,8 @@ export function BudgetPoolSankey({
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12.5, fontWeight: 800, color: "#e2e8f0" }}>
             {viewMode === "overview"
-              ? `🌊 ${targetYear} 年度三池資金流向圖（月薪・獎金・GSU → 各大類預算與結餘）`
-              : `🔍 ${targetYear} ${POOL_META[activePool].label} 分配流向圖`}
+              ? `${targetYear} 年度三池資金流向圖（月薪・獎金・GSU → 各大類預算與結餘）`
+              : ` ${targetYear} ${POOL_META[activePool].label} 分配流向圖`}
           </span>
           <span style={{ fontSize: 11, color: "var(--muted)", fontFamily: "monospace" }}>
             {viewMode === "overview"
@@ -577,7 +577,7 @@ export function BudgetPoolSankey({
               color: viewMode === "overview" ? "#7dd3fc" : "var(--muted)",
             }}
           >
-            🌊 三池總流向
+            三池總流向
           </button>
           <button
             type="button"
@@ -593,7 +593,7 @@ export function BudgetPoolSankey({
               color: viewMode === "single" ? "#fde68a" : "var(--muted)",
             }}
           >
-            🔍 {POOL_META[activePool].shortLabel}單池明細
+ {POOL_META[activePool].shortLabel}單池明細
           </button>
         </div>
       </div>

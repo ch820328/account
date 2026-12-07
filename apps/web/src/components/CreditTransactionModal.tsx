@@ -235,7 +235,7 @@ export function CreditTransactionModal({
         >
           <div>
             <h3 style={{ margin: 0, fontSize: 18, display: "flex", alignItems: "center", gap: 8 }}>
-              <span>💳</span> 新增信用卡消費
+              新增信用卡消費
             </h3>
             <p className="muted" style={{ margin: "4px 0 0", fontSize: 12 }}>
               手動記錄單筆信用卡刷卡消費
@@ -273,7 +273,7 @@ export function CreditTransactionModal({
                 fontSize: 13,
               }}
             >
-              ⚠️ {error}
+              ● {error}
             </div>
           )}
 
@@ -302,7 +302,7 @@ export function CreditTransactionModal({
                     }}
                   >
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <span style={{ fontSize: 18 }}>💳</span>
+                      
                       <div>
                         <div style={{ fontSize: 13, fontWeight: 700, color: "var(--fg)" }}>{card.name}</div>
                         <div style={{ fontSize: 11, color: "var(--muted)" }}>

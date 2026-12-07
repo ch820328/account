@@ -324,7 +324,7 @@ export function MasterBudgetMatrix({
 
       {budgetItems.length === 0 ? (
         <div style={{ padding: 40, textAlign: "center", color: "var(--muted)" }}>
-          <div style={{ fontSize: 32, marginBottom: 8 }}>📊</div>
+          
           <div style={{ fontSize: 15, fontWeight: 600, color: "var(--fg)", marginBottom: 6 }}>
             尚未建立 {targetYear} 年度的預算或固定開銷項目
           </div>
@@ -436,7 +436,7 @@ export function MasterBudgetMatrix({
           <span>銀行帳戶已扣款或卡費已付清（點擊可切換狀態）</span>
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
-          <span style={{ color: "#fb923c", fontWeight: 700 }}>💳 $待扣繳</span>：
+          <span style={{ color: "#fb923c", fontWeight: 700 }}>$待扣繳</span>：
           <span>已出帳待繳（已刷卡入帳單，但銀行尚未扣款，點擊可標記已繳清）</span>
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
@@ -444,13 +444,13 @@ export function MasterBudgetMatrix({
           <span>預算規劃中（尚未刷卡或扣款，點擊可快速核對入帳）</span>
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
-          <span style={{ color: "#34d399", fontWeight: 700 }}>🟢 至今差額</span>：<span style={{ color: "#34d399" }}>(省) 綠字</span> 為累計節省預算，<span style={{ color: "#f87171" }}>(超) 紅字</span> 為累計超支金額
+          <span style={{ color: "#34d399", fontWeight: 700 }}>● 至今差額</span>：<span style={{ color: "#34d399" }}>(省) 綠字</span> 為累計節省預算，<span style={{ color: "#f87171" }}>(超) 紅字</span> 為累計超支金額
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
           <span style={{ color: "#a5b4fc", fontWeight: 700 }}>★ 本月</span>：當前進行中之基準月份
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
-          <span style={{ color: "#38bdf8", fontWeight: 700 }}>🎯 預計支出</span>：各月份原定預算排程支出加總（基準規劃）
+          <span style={{ color: "#38bdf8", fontWeight: 700 }}>預計支出</span>：各月份原定預算排程支出加總（基準規劃）
         </span>
       </div>
 

@@ -19,10 +19,10 @@ function formatDate(d: Date | string): string {
 }
 
 function accountIcon(type: string): string {
-  if (type === "credit") return "💳";
-  if (type === "cash") return "💵";
-  if (type === "investment") return "📈";
-  return "🏦";
+  if (type === "credit") return "●";
+  if (type === "cash") return "●";
+  if (type === "investment") return "●";
+  return "●";
 }
 
 export default function AuditPage() {
@@ -171,7 +171,7 @@ export default function AuditPage() {
         >
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ fontSize: 22 }}>🔍</span>
+              
               <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>
                 帳務異常與疑似重複查核
               </h1>
@@ -233,7 +233,7 @@ export default function AuditPage() {
               background: "rgba(245, 158, 11, 0.06)",
             }}
           >
-            <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 600 }}>⚠️ 待檢查疑似重複組</div>
+            <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 600 }}>● 待檢查疑似重複組</div>
             <div style={{ fontSize: 24, fontWeight: 800, fontFamily: "monospace", color: "#fde68a", marginTop: 4 }}>
               {activeCount} <span style={{ fontSize: 12, fontWeight: 500, color: "var(--muted)" }}>組</span>
             </div>
@@ -248,7 +248,7 @@ export default function AuditPage() {
             }}
           >
             <div style={{ fontSize: 12, color: crossAccountActiveCount > 0 ? "#fca5a5" : "var(--muted)", fontWeight: 600 }}>
-              🚨 跨帳戶重複（高風險）
+              ● 跨帳戶重複（高風險）
             </div>
             <div
               style={{
@@ -270,7 +270,7 @@ export default function AuditPage() {
               border: "1px solid rgba(255, 255, 255, 0.08)",
             }}
           >
-            <div style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600 }}>📋 目前顯示交易筆數</div>
+            <div style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600 }}>目前顯示交易筆數</div>
             <div style={{ fontSize: 24, fontWeight: 800, fontFamily: "monospace", color: "var(--fg)", marginTop: 4 }}>
               {visibleTxCount} <span style={{ fontSize: 12, fontWeight: 500, color: "var(--muted)" }}>筆</span>
             </div>
@@ -284,7 +284,7 @@ export default function AuditPage() {
               background: "rgba(16, 185, 129, 0.04)",
             }}
           >
-            <div style={{ fontSize: 12, color: "#6ee7b7", fontWeight: 600 }}>✅ 已確認正常（忽略）</div>
+            <div style={{ fontSize: 12, color: "#6ee7b7", fontWeight: 600 }}>● 已確認正常（忽略）</div>
             <div style={{ fontSize: 24, fontWeight: 800, fontFamily: "monospace", color: "#34d399", marginTop: 4 }}>
               {dismissedCount} <span style={{ fontSize: 12, fontWeight: 500, color: "var(--muted)" }}>組</span>
             </div>
@@ -309,8 +309,8 @@ export default function AuditPage() {
             {(
               [
                 { key: "all", label: "全部群組" },
-                { key: "cross", label: "🚨 僅跨帳戶" },
-                { key: "tight", label: "⚡ 同日或隔日 (≤1天)" },
+                { key: "cross", label: "● 僅跨帳戶" },
+                { key: "tight", label: "同日或隔日 (≤1天)" },
               ] as const
             ).map((opt) => (
               <button
@@ -417,7 +417,7 @@ export default function AuditPage() {
               background: "rgba(16, 185, 129, 0.04)",
             }}
           >
-            <div style={{ fontSize: 32, marginBottom: 8 }}>✅</div>
+            
             <div style={{ fontSize: 16, fontWeight: 700, color: "#34d399" }}>
               目前條件下查無疑似重複的帳務項目！
             </div>
@@ -475,7 +475,7 @@ export default function AuditPage() {
                           border: "1px solid rgba(99, 102, 241, 0.3)",
                         }}
                       >
-                        🏷️ {catFull}
+                        {catFull}
                       </span>
 
                       <span
@@ -530,7 +530,7 @@ export default function AuditPage() {
                             fontWeight: 700,
                           }}
                         >
-                          🚨 跨帳戶重複嫌疑
+                          ● 跨帳戶重複嫌疑
                         </span>
                       )}
 
@@ -544,7 +544,7 @@ export default function AuditPage() {
                             color: "var(--muted)",
                           }}
                         >
-                          🌐 國外手續費
+                          國外手續費
                         </span>
                       )}
 
@@ -558,7 +558,7 @@ export default function AuditPage() {
                             color: "#d8b4fe",
                           }}
                         >
-                          🔄 分期付款
+                          分期付款
                         </span>
                       )}
                     </div>
@@ -578,7 +578,7 @@ export default function AuditPage() {
                         cursor: "pointer",
                       }}
                     >
-                      {isDismissed ? "↩️ 取消忽略" : "✓ 確認正常（忽略）"}
+                      {isDismissed ? "取消忽略" : "✓ 確認正常（忽略）"}
                     </button>
                   </div>
 
@@ -635,7 +635,7 @@ export default function AuditPage() {
                                     color: "#a5b4fc",
                                   }}
                                 >
-                                  🗓️ {t.statementMonth} 帳單
+                                  {t.statementMonth} 帳單
                                 </span>
                               )}
                               {srcLabel && (
@@ -663,7 +663,7 @@ export default function AuditPage() {
                             </div>
                             {t.note && t.statementSummary && (
                               <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
-                                📄 帳單摘要：{t.statementSummary}
+                                帳單摘要：{t.statementSummary}
                               </div>
                             )}
                           </div>
@@ -704,7 +704,7 @@ export default function AuditPage() {
                               }}
                               title="編輯此筆交易"
                             >
-                              ✏️ 編輯
+                              編輯
                             </button>
 
                             <button
@@ -731,7 +731,7 @@ export default function AuditPage() {
                               }}
                               title="刪除此筆交易"
                             >
-                              🗑️ 刪除
+                              刪除
                             </button>
                           </div>
                         </div>

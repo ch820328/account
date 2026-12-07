@@ -128,7 +128,7 @@ export function RulesManagerPanel() {
               marginBottom: 12,
             }}
           >
-            ✅ {statusMsg}
+            ● {statusMsg}
           </div>
         )}
 
@@ -225,7 +225,7 @@ export function RulesManagerPanel() {
               disabled={applyRules.isPending || rules.length === 0}
               onClick={() => applyRules.mutate({ dryRun: true, onlyUncategorized })}
             >
-              🔍 試跑預覽
+ 試跑預覽
             </button>
             <button
               type="button"
@@ -237,7 +237,7 @@ export function RulesManagerPanel() {
                 }
               }}
             >
-              ⚡ 套用至歷史交易
+              套用至歷史交易
             </button>
           </div>
         </div>

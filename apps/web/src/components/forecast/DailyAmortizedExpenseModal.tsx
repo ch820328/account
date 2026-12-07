@@ -134,7 +134,7 @@ export function DailyAmortizedExpenseModal({
         >
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span style={{ fontSize: 24 }}>☀️</span>
+              
               <h2 style={{ fontSize: 20, fontWeight: 800, margin: 0, color: "var(--fg)" }}>
                 {targetYear} 年度預期開銷 · 每日生活成本統計
               </h2>
@@ -189,7 +189,7 @@ export function DailyAmortizedExpenseModal({
               }}
             >
               <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700, marginBottom: 6 }}>
-                ☀️ 每日預期生活成本
+                每日預期生活成本
               </div>
               <div style={{ fontSize: 26, fontWeight: 900, fontFamily: "monospace", color: "#fbbf24" }}>
                 <Amount value={dailyBudgetMinor} currency="TWD" />
@@ -212,7 +212,7 @@ export function DailyAmortizedExpenseModal({
               }}
             >
               <div style={{ fontSize: 12, color: "#38bdf8", fontWeight: 700, marginBottom: 6 }}>
-                📅 截至今日均攤累計已花費
+                截至今日均攤累計已花費
               </div>
               <div style={{ fontSize: 26, fontWeight: 900, fontFamily: "monospace", color: "#38bdf8" }}>
                 <Amount value={elapsedAmortizedSpentMinor} currency="TWD" />
@@ -232,7 +232,7 @@ export function DailyAmortizedExpenseModal({
               }}
             >
               <div style={{ fontSize: 12, color: "#a5b4fc", fontWeight: 700, marginBottom: 6 }}>
-                💰 全年度總預算總額
+                全年度總預算總額
               </div>
               <div style={{ fontSize: 24, fontWeight: 900, fontFamily: "monospace", color: "var(--fg)" }}>
                 <Amount value={totalAnnualBudgetMinor} currency="TWD" />
@@ -254,11 +254,11 @@ export function DailyAmortizedExpenseModal({
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
-              <span>🚩 1月1日 (年初)</span>
+              <span>1月1日 (年初)</span>
               <span style={{ color: "#38bdf8", fontWeight: 700 }}>
-                📍 今天：第 {elapsedDays} 天 ({elapsedPercent}%)
+                今天：第 {elapsedDays} 天 ({elapsedPercent}%)
               </span>
-              <span>12月31日 ({daysInYear}天) 🏁</span>
+              <span>12月31日 ({daysInYear}天) </span>
             </div>
             <div
               style={{
@@ -295,7 +295,7 @@ export function DailyAmortizedExpenseModal({
               onClick={() => setActiveTab("categories")}
               style={{ fontSize: 13, padding: "6px 16px", fontWeight: 700 }}
             >
-              🌳 食衣住行育樂 · 七大生活維度每日均攤
+              食衣住行育樂 · 七大生活維度每日均攤
             </button>
             <button
               type="button"
@@ -303,7 +303,7 @@ export function DailyAmortizedExpenseModal({
               onClick={() => setActiveTab("rankings")}
               style={{ fontSize: 13, padding: "6px 16px", fontWeight: 700 }}
             >
-              📊 全部預算項目日均開銷排行榜 ({sortedItems.length})
+              全部預算項目日均開銷排行榜 ({sortedItems.length})
             </button>
           </div>
 
@@ -311,7 +311,7 @@ export function DailyAmortizedExpenseModal({
           {activeTab === "categories" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 2 }}>
-                💡 點擊任一分類卡片可<strong>展開查看該類別下的各預算細項</strong>每日均攤金額與佔比：
+                點擊任一分類卡片可<strong>展開查看該類別下的各預算細項</strong>每日均攤金額與佔比：
               </div>
 
               {majorCategoryEnvelopes.map((env) => {
@@ -459,7 +459,7 @@ export function DailyAmortizedExpenseModal({
                         }}
                       >
                         <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)", marginBottom: 4 }}>
-                          📋 {env.name} 分類下的預算細項每日均攤明細：
+                          {env.name} 分類下的預算細項每日均攤明細：
                         </div>
 
                         {matchedItems.length === 0 ? (
@@ -545,13 +545,13 @@ export function DailyAmortizedExpenseModal({
           {activeTab === "rankings" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 2 }}>
-                🔥 按<strong>每日均攤花費最高到最低</strong>排序，一眼看清吃掉每天最多預算的開銷排行榜：
+                按<strong>每日均攤花費最高到最低</strong>排序，一眼看清吃掉每天最多預算的開銷排行榜：
               </div>
 
               {sortedItems.map((item, idx) => {
                 const rank = idx + 1;
                 const isTop3 = rank <= 3;
-                const medal = rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : `#${rank}`;
+                const medal = rank === 1 ? "" : rank === 2 ? "" : rank === 3 ? "" : `#${rank}`;
 
                 return (
                   <div
@@ -645,7 +645,7 @@ export function DailyAmortizedExpenseModal({
           }}
         >
           <div style={{ fontSize: 12, color: "var(--muted)" }}>
-            📌 每天基本生活成本包含房貸本息、日常伙食、水電管理費、稅金保險等全年度規劃。
+            每天基本生活成本包含房貸本息、日常伙食、水電管理費、稅金保險等全年度規劃。
           </div>
           <button
             type="button"

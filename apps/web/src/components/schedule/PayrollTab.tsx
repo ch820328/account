@@ -339,7 +339,7 @@ export function PayrollTab() {
         >
           <div>
             <div className="section-title" style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
-              <span>📌 常態薪資單範本（未來編列基準）</span>
+              <span>常態薪資單範本（未來編列基準）</span>
             </div>
             <p className="muted" style={{ margin: "4px 0 0", fontSize: 12.5 }}>
               計算未來月份預算、現金流與綜合所得稅時，均先以此常態結構編列；每個月收到真實薪資單後，下方收錄紀錄會以實際金額與 PDF 留存覆蓋。
@@ -489,7 +489,7 @@ export function PayrollTab() {
                 flexWrap: "wrap",
               }}
             >
-              <span>📈 未來 5 年月薪與獎金試算</span>
+              <span>未來 5 年月薪與獎金試算</span>
               <span className="muted" style={{ fontSize: 12, fontWeight: 500 }}>
                 （依上方 Google SWE 設定：{savedRaiseMonth} 月調薪 {savedRaisePct}% · {savedBonusMonth} 月獎金 {savedBonusRatePct}% · 考績結算 {savedPerfCutoff.replace("-", "/")}）
               </span>
@@ -560,7 +560,7 @@ export function PayrollTab() {
         >
           <div>
             <div className="section-title" style={{ margin: 0 }}>
-              📂 每月薪資單收錄與歷史紀錄
+              每月薪資單收錄與歷史紀錄
             </div>
             <p className="muted" style={{ margin: "4px 0 0", fontSize: 12.5 }}>
               已收錄真實薪資單的月份會附上原檔 PDF 連結供隨時查閱；尚未收到薪資單的未來月份則以「常態薪資單」先行預估。
@@ -649,7 +649,7 @@ export function PayrollTab() {
                         fontSize: 11,
                       }}
                     >
-                      ⏳ 常態預估
+                      常態預估
                     </span>
                   </td>
                   <td style={{ padding: "10px 12px", color: "var(--muted)", whiteSpace: "nowrap" }}>
@@ -713,11 +713,11 @@ export function PayrollTab() {
                             fontSize: 11,
                           }}
                         >
-                          ✅ 真實薪資單
+                          ● 真實薪資單
                         </span>
                       ) : (
                         <span className="badge muted-badge" style={{ fontSize: 11 }}>
-                          📝 已入帳
+                          已入帳
                         </span>
                       )}
                     </td>
@@ -756,7 +756,7 @@ export function PayrollTab() {
                               }}
                               title={att.filename}
                             >
-                              📄 薪資單 PDF ↗
+                              薪資單 PDF ↗
                             </a>
                           ))}
                         </div>

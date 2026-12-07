@@ -230,7 +230,7 @@ export function QuickEntry({ onDone }: { onDone?: () => void }) {
       for (const item1 of l1) {
         const l2 = childrenByParent.get(item1.id) ?? [];
         if (l2.length > 0) {
-          flatItems.push({ id: item1.id, name: `📁 ${item1.name}` });
+          flatItems.push({ id: item1.id, name: `${item1.name}` });
           for (const item2 of l2) {
             flatItems.push({ id: item2.id, name: `${item1.name} · ${item2.name}` });
           }
@@ -383,7 +383,7 @@ export function QuickEntry({ onDone }: { onDone?: () => void }) {
           <div style={{ marginTop: 8, padding: "8px 12px", background: "rgba(255, 255, 255, 0.03)", borderRadius: 6, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
               <span className="field-label" style={{ fontSize: 11, margin: 0, color: "var(--muted)" }}>
-                💳 歸納帳單期數 (入帳月份)
+                歸納帳單期數 (入帳月份)
               </span>
               <span style={{ fontSize: 11, color: "var(--muted)" }}>
                 每月 {currentAccount?.billingDay ?? 10} 號結帳
@@ -595,7 +595,7 @@ export function QuickEntry({ onDone }: { onDone?: () => void }) {
               e.currentTarget.style.background = "rgba(255, 255, 255, 0.03)";
             }}
           >
-            <span>📎</span>
+            
             <span>附加單據 / 發票 (選填)</span>
           </button>
         ) : (
@@ -611,7 +611,7 @@ export function QuickEntry({ onDone }: { onDone?: () => void }) {
               fontSize: 12,
             }}
           >
-            <span>📄</span>
+            
             <span style={{ maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--fg)", fontWeight: 500 }}>
               {attachmentFile.name}
             </span>

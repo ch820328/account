@@ -156,7 +156,7 @@ export function LoanTab() {
         }}
       >
         <div>
-          <h4 style={{ margin: 0, fontSize: "14px" }}>🏦 全域機動利率設定（指標利率）</h4>
+          <h4 style={{ margin: 0, fontSize: "14px" }}>全域機動利率設定（指標利率）</h4>
         </div>
         <div style={{ display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap" }}>
           <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
@@ -182,7 +182,7 @@ export function LoanTab() {
             style={{ padding: "4px 12px", display: "flex", alignItems: "center", gap: 6 }}
             onClick={() => setTaxReportOpen(true)}
           >
-            🧾 房貸利息所得稅報表
+            房貸利息所得稅報表
           </button>
         </div>
       </div>
@@ -204,7 +204,7 @@ export function LoanTab() {
         }}
       >
         <h3 style={{ margin: 0, fontSize: "15px", fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
-          <span>📋</span> 房貸 / 貸款計畫列表
+          房貸 / 貸款計畫列表
           {schedules.data && schedules.data.length > 0 && (
             <span className="badge muted-badge" style={{ fontSize: "11px" }}>
               {schedules.data.length} 筆
@@ -535,7 +535,7 @@ function LoanItem({
             </span>
             {curPayment.isGrace && !nextPayment.isGrace && (
               <span className="badge" style={{ fontSize: "10px", background: "rgba(255,107,107,0.15)", color: "var(--expense)", border: "none" }}>
-                ⚠️ 寬限期結束切換本息
+                ● 寬限期結束切換本息
               </span>
             )}
           </div>
@@ -548,7 +548,7 @@ function LoanItem({
               onPrepay();
             }}
           >
-            💰 提前還本試算
+            提前還本試算
           </button>
         </div>
       }

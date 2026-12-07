@@ -371,7 +371,7 @@ export default function HomePage() {
         >
           <div>
             <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>
-              📊 財務儀表板 (Dashboard)
+              財務儀表板 (Dashboard)
             </h2>
             <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>
               Firefly III 簡潔對帳模式 • 月度即時概況
@@ -391,7 +391,7 @@ export default function HomePage() {
                 background: "rgba(255, 255, 255, 0.04)",
               }}
             >
-              <span style={{ fontSize: 12, color: "var(--muted)", marginRight: 2 }}>💱 幣別:</span>
+              <span style={{ fontSize: 12, color: "var(--muted)", marginRight: 2 }}>幣別:</span>
               {(["TWD", "USD"] as const).map((curr) => (
                 <button
                   key={curr}
@@ -440,7 +440,7 @@ export default function HomePage() {
                   letterSpacing: "0.5px",
                 }}
               >
-                📅 {selectedMonth}
+                {selectedMonth}
               </span>
               <button
                 type="button"
@@ -543,7 +543,7 @@ export default function HomePage() {
         <div className="ff3-card" style={{ marginBottom: 24 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, borderBottom: "1px solid var(--border)", paddingBottom: 10, flexWrap: "wrap", gap: 8 }}>
             <h3 style={{ margin: 0, fontSize: 16, display: "flex", alignItems: "center", gap: 8 }}>
-              <span>🌊</span> 當月現金流向與各大類預算實支對照 ({selectedMonth})
+              <span style={{ color: "#38bdf8" }}>●</span> 當月現金流向與各大類預算實支對照 ({selectedMonth})
             </h3>
             <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <span style={{ fontSize: 12, color: "var(--muted)" }}>
@@ -566,7 +566,7 @@ export default function HomePage() {
                   fontWeight: 600,
                 }}
               >
-                🎯 設定各大類預算 ➔
+                設定各大類預算 →
               </button>
             </div>
           </div>
@@ -595,7 +595,6 @@ export default function HomePage() {
             />
           ) : (
             <div style={{ textAlign: "center", padding: "36px 16px", color: "var(--muted)" }}>
-              <div style={{ fontSize: 32, marginBottom: 8 }}>📊</div>
               <div style={{ fontSize: 14, fontWeight: 600, color: "var(--fg)", marginBottom: 4 }}>
                 {selectedMonth} 本月尚無支出交易紀錄
               </div>
@@ -639,7 +638,7 @@ export default function HomePage() {
             >
               <div>
                 <h3 style={{ margin: 0, fontSize: 16, display: "flex", alignItems: "center", gap: 8 }}>
-                  <span>🛒</span> 一般支出 ({selectedMonth})
+                  <span style={{ color: "#f87171" }}>●</span> 一般支出 ({selectedMonth})
                 </h3>
                 <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
                   現金、銀行活存等即時扣款明細
@@ -679,7 +678,7 @@ export default function HomePage() {
             >
               <div>
                 <h3 style={{ margin: 0, fontSize: 16, display: "flex", alignItems: "center", gap: 8 }}>
-                  <span>💳</span> 信用卡支出 ({selectedMonth})
+                  <span style={{ color: "#60a5fa" }}>●</span> 信用卡支出 ({selectedMonth})
                 </h3>
                 <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
                   請款入帳、帳單刷卡明細
@@ -707,7 +706,7 @@ export default function HomePage() {
                   style={{ fontSize: 12, padding: "5px 12px", fontWeight: 600 }}
                   onClick={() => setCreditModalOpen(true)}
                 >
-                  ➕ 手動記帳
+                  ＋ 手動記帳
                 </button>
 
                 <button

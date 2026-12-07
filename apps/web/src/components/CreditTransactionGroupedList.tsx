@@ -106,12 +106,12 @@ export function CreditTransactionGroupedList({
   if (!rows || rows.length === 0) {
     return (
       <ZeroState
-        icon="💳"
+        icon="○"
         title="尚無信用卡交易紀錄"
         description="您可以手動記錄單筆刷卡或分期，也可以匯入中信或各家信用卡對帳單 CSV。"
-        actionText="➕ 手動新增交易"
+        actionText="＋ 手動新增交易"
         onActionClick={onManualAdd}
-        secondaryActionText="📥 匯入 CSV"
+        secondaryActionText="匯入 CSV"
         onSecondaryActionClick={onImportCsv}
         secondaryActionHref={!onImportCsv ? "/transactions" : undefined}
       />
@@ -155,10 +155,10 @@ export function CreditTransactionGroupedList({
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span>🗓️ 區間分群檢視：</span>
+          <span>區間分群檢視：</span>
           {hasInstallments && (
             <>
-              <span style={{ color: "#c084fc", fontWeight: 600 }}>💳 分期</span>
+              <span style={{ color: "#c084fc", fontWeight: 600 }}>● 分期</span>
               <span style={{ opacity: 0.4 }}>•</span>
             </>
           )}

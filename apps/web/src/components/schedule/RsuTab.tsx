@@ -309,7 +309,7 @@ function RsuItem({
   const batchUpdateMutation = trpc.rsu.updateVestsBatch.useMutation({
     onSuccess: async () => {
       await invalidate();
-      setSaveSuccessNotice("✅ 已成功儲存所有期數的變更！");
+      setSaveSuccessNotice("● 已成功儲存所有期數的變更！");
       setTimeout(() => setSaveSuccessNotice(null), 4000);
     },
   });
@@ -394,7 +394,7 @@ function RsuItem({
                   color: "#d8b4fe",
                 }}
               >
-                🧪 模擬 Refresh{g.grantUsdAmount ? ` · US$${Number(g.grantUsdAmount).toLocaleString()}` : ""}
+                模擬 Refresh{g.grantUsdAmount ? ` · US$${Number(g.grantUsdAmount).toLocaleString()}` : ""}
               </span>
             )}
             <span className="badge muted-badge">{g.frequency === "quarterly" ? "按季發放" : "按月發放"}</span>
@@ -425,7 +425,7 @@ function RsuItem({
                 }}
                 title="實際核發後可一鍵轉為正式 GSU 計畫"
               >
-                ✅ 轉為正式
+                ● 轉為正式
               </button>
             )}
             <button
@@ -542,7 +542,7 @@ function RsuItem({
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, background: "var(--surface-2)", padding: "12px 14px", borderRadius: 8, border: "1px solid var(--border)" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <span style={{ fontWeight: "bold", fontSize: 14 }}>
-                📋 每一期解鎖與所得表格 (共 {vestDrafts.length} 期)
+                每一期解鎖與所得表格 (共 {vestDrafts.length} 期)
               </span>
 
               {/* Status filter tabs */}
@@ -561,7 +561,7 @@ function RsuItem({
                   onClick={() => setStatusFilter("pending")}
                   style={{ padding: "3px 8px", fontSize: 12 }}
                 >
-                  ⏳ 待解鎖 ({vestDrafts.filter((v) => v.status === "pending").length})
+                  待解鎖 ({vestDrafts.filter((v) => v.status === "pending").length})
                 </button>
                 <button
                   type="button"
@@ -569,7 +569,7 @@ function RsuItem({
                   onClick={() => setStatusFilter("vested")}
                   style={{ padding: "3px 8px", fontSize: 12 }}
                 >
-                  ✅ 已解鎖 ({vestDrafts.filter((v) => v.status === "vested").length})
+                  ● 已解鎖 ({vestDrafts.filter((v) => v.status === "vested").length})
                 </button>
                 <button
                   type="button"
@@ -577,7 +577,7 @@ function RsuItem({
                   onClick={() => setStatusFilter("sold")}
                   style={{ padding: "3px 8px", fontSize: 12 }}
                 >
-                  💰 已結清 ({vestDrafts.filter((v) => v.status === "sold").length})
+                  已結清 ({vestDrafts.filter((v) => v.status === "sold").length})
                 </button>
               </div>
             </div>
@@ -597,7 +597,7 @@ function RsuItem({
                     disabled={batchUpdateMutation.isPending}
                     style={{ padding: "5px 12px", fontSize: 12, fontWeight: "bold", boxShadow: "0 0 10px rgba(59,130,246,0.3)" }}
                   >
-                    {batchUpdateMutation.isPending ? "儲存中…" : `💾 儲存修改 (${dirtyRowIds.size} 筆)`}
+                    {batchUpdateMutation.isPending ? "儲存中…" : `儲存修改 (${dirtyRowIds.size} 筆)`}
                   </button>
                   <button
                     type="button"
@@ -606,7 +606,7 @@ function RsuItem({
                     disabled={batchUpdateMutation.isPending}
                     style={{ padding: "5px 10px", fontSize: 12 }}
                   >
-                    ↩️ 放棄修改
+                    放棄修改
                   </button>
                 </>
               )}
@@ -616,9 +616,9 @@ function RsuItem({
           {/* Unsaved changes / success banner */}
           {hasDirty && (
             <div style={{ background: "rgba(245, 158, 11, 0.12)", border: "1px solid rgba(245, 158, 11, 0.3)", padding: "8px 12px", borderRadius: 6, fontSize: 12, color: "var(--warning, #f59e0b)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span>⚠️ 您已修改了 {dirtyRowIds.size} 期的解鎖日期或股數，總股數目前計算為 <strong>{draftTotalShares} 股</strong>（原 {g.totalQuantity} 股）。請點擊儲存以套用。</span>
+              <span>● 您已修改了 {dirtyRowIds.size} 期的解鎖日期或股數，總股數目前計算為 <strong>{draftTotalShares} 股</strong>（原 {g.totalQuantity} 股）。請點擊儲存以套用。</span>
               <button type="button" className="btn sm primary" onClick={handleSaveAllDirty} disabled={batchUpdateMutation.isPending}>
-                💾 立即儲存
+                立即儲存
               </button>
             </div>
           )}
@@ -755,9 +755,9 @@ function RsuItem({
 
                         {/* Status Badge */}
                         <td style={{ padding: "8px 12px", textAlign: "center" }}>
-                          {isPending && <span className="badge" style={{ background: "rgba(74,144,226,0.15)", color: "var(--primary)", fontSize: 11 }}>⏳ 待解鎖</span>}
-                          {isVested && <span className="badge" style={{ background: "rgba(81,207,102,0.15)", color: "var(--income)", fontSize: 11 }}>✅ 已解鎖</span>}
-                          {isSold && <span className="badge muted-badge" style={{ background: "rgba(255,255,255,0.08)", fontSize: 11 }}>💰 已結清</span>}
+                          {isPending && <span className="badge" style={{ background: "rgba(74,144,226,0.15)", color: "var(--primary)", fontSize: 11 }}>待解鎖</span>}
+                          {isVested && <span className="badge" style={{ background: "rgba(81,207,102,0.15)", color: "var(--income)", fontSize: 11 }}>● 已解鎖</span>}
+                          {isSold && <span className="badge muted-badge" style={{ background: "rgba(255,255,255,0.08)", fontSize: 11 }}>已結清</span>}
                         </td>
 
                         {/* Release Confirm PDF Links */}
@@ -781,7 +781,7 @@ function RsuItem({
                                   }}
                                   title={doc.filename}
                                 >
-                                  📄 PDF ↗
+                                  PDF ↗
                                 </a>
                               ))}
                             </div>
@@ -801,7 +801,7 @@ function RsuItem({
                                 title="儲存此期修改"
                                 style={{ padding: "2px 8px", fontSize: 11 }}
                               >
-                                💾 存此列
+                                存此列
                               </button>
                             )}
 
@@ -817,7 +817,7 @@ function RsuItem({
                                 }}
                                 style={{ padding: "2px 8px", fontSize: 11, border: "1px solid var(--border)" }}
                               >
-                                ✍️ {isVested ? "調整所得" : "實際 Release"}
+                                {isVested ? "調整所得" : "實際 Release"}
                               </button>
                             )}
 
@@ -833,7 +833,7 @@ function RsuItem({
                                 }}
                                 style={{ padding: "2px 8px", fontSize: 11, border: "1px solid var(--border)" }}
                               >
-                                💰 賣出 ({remainingQty.toFixed(1)})
+                                賣出 ({remainingQty.toFixed(1)})
                               </button>
                             )}
                           </div>
@@ -859,7 +859,7 @@ function RsuItem({
                               style={{ display: "grid", gap: 10, background: "var(--surface)", padding: 14, borderRadius: 6, border: "1px solid var(--primary)" }}
                             >
                               <div style={{ fontWeight: "bold", fontSize: 13, color: "var(--primary)" }}>
-                                📝 填寫第 {v.periodIndex} 期 ({v.vestDate}) 實際 Release 數據：
+                                填寫第 {v.periodIndex} 期 ({v.vestDate}) 實際 Release 數據：
                               </div>
                               <div className="grid cols-3" style={{ gap: 10 }}>
                                 <label style={{ fontSize: 11 }}>
@@ -893,13 +893,13 @@ function RsuItem({
 
                               {Number(editVestQty) > 0 && Number(editVestPrice) > 0 && (
                                 <div style={{ fontSize: 12, background: "rgba(16,185,129,0.1)", padding: "8px 12px", borderRadius: 4, color: "var(--income)", fontWeight: "bold" }}>
-                                  💡 試算：解鎖總額/所得 = {editVestQty} 股 × {currSign}{editVestPrice} = {currSign}{(Number(editVestQty) * Number(editVestPrice)).toLocaleString()}
+                                  試算：解鎖總額/所得 = {editVestQty} 股 × {currSign}{editVestPrice} = {currSign}{(Number(editVestQty) * Number(editVestPrice)).toLocaleString()}
                                 </div>
                               )}
 
                               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                                 <button className="btn primary" style={{ padding: "4px 14px", fontSize: 12 }} type="submit" disabled={updateVestMutation.isPending}>
-                                  {updateVestMutation.isPending ? "儲存中…" : "💾 確認寫入實際解鎖所得"}
+                                  {updateVestMutation.isPending ? "儲存中…" : "確認寫入實際解鎖所得"}
                                 </button>
                                 <button type="button" className="btn ghost" style={{ padding: "4px 12px", fontSize: 12 }} onClick={() => setEditingVestId(null)}>
                                   取消
@@ -930,7 +930,7 @@ function RsuItem({
                               style={{ display: "grid", gap: 8, background: "var(--surface)", padding: 12, borderRadius: 6, border: "1px solid var(--border)" }}
                             >
                               <div style={{ fontWeight: "bold", fontSize: 13 }}>
-                                💰 賣出第 {v.periodIndex} 期解鎖股票 (賸餘 {remainingQty.toFixed(2)} 股)：
+                                賣出第 {v.periodIndex} 期解鎖股票 (賸餘 {remainingQty.toFixed(2)} 股)：
                               </div>
                               <div className="grid cols-3" style={{ gap: 8 }}>
                                 <label style={{ fontSize: 11 }}>
@@ -1081,7 +1081,7 @@ function RecurringRefreshRsuCard({
             flexWrap: "wrap",
           }}
         >
-          <span>📈 整年 GSU 總歸屬試算（第一包正式 GSU ＋ 每年模擬 Refresh 疊加）</span>
+          <span>整年 GSU 總歸屬試算（第一包正式 GSU ＋ 每年模擬 Refresh 疊加）</span>
         </h3>
         <div
           style={{
@@ -1107,7 +1107,7 @@ function RecurringRefreshRsuCard({
                 <>
                   <span style={{ opacity: 0.3 }}>|</span>
                   <span style={{ color: "#fbbf24" }}>
-                    ⚡ {startYear} 首筆依在職 {firstYearProration.daysWorked}/{firstYearProration.daysInYear} 天折算 {(firstYearProration.factor * 100).toFixed(1)}%（US${firstYearUsd.toLocaleString()} ≈ {firstYearShares} 股）
+                    {startYear} 首筆依在職 {firstYearProration.daysWorked}/{firstYearProration.daysInYear} 天折算 {(firstYearProration.factor * 100).toFixed(1)}%（US${firstYearUsd.toLocaleString()} ≈ {firstYearShares} 股）
                   </span>
                 </>
               )}
@@ -1228,13 +1228,13 @@ function CustomRsuCalculator({
       await invalidate();
       setSaveSuccessMsg(
         builderMode === "dummy_refresh"
-          ? `🎉 成功建立模擬 Refresh GSU「${grantName || stockSymbol}」！預算管理與多年期稅務試算已即時納入。`
-          : `🎉 成功建立「${grantName || stockSymbol}」GSU 授予計畫！`,
+          ? `成功建立模擬 Refresh GSU「${grantName || stockSymbol}」！預算管理與多年期稅務試算已即時納入。`
+          : `成功建立「${grantName || stockSymbol}」GSU 授予計畫！`,
       );
       setTimeout(() => setSaveSuccessMsg(null), 5000);
     },
     onError: (e) => {
-      setSaveSuccessMsg(`❌ 建立失敗：${e.message}`);
+      setSaveSuccessMsg(`建立失敗：${e.message}`);
     },
   });
 
@@ -1324,12 +1324,12 @@ function CustomRsuCalculator({
       const res = await utils.rsu.fetchStockPrice.fetch({ symbol: stockSymbol.trim() });
       if (res.price != null) {
         setEstimatedPrice(String(res.price));
-        setFetchMsg(`✅ 已自動抓取 ${res.symbol} 最新股價：$${res.price}`);
+        setFetchMsg(`● 已自動抓取 ${res.symbol} 最新股價：$${res.price}`);
       } else {
-        setFetchMsg(`⚠️ 找不到代號 ${stockSymbol} 的股價，請手動填寫。`);
+        setFetchMsg(`● 找不到代號 ${stockSymbol} 的股價，請手動填寫。`);
       }
     } catch {
-      setFetchMsg("⚠️ 抓取失敗，請手動填寫。");
+      setFetchMsg("● 抓取失敗，請手動填寫。");
     } finally {
       setIsFetchingPrice(false);
     }
@@ -1429,8 +1429,8 @@ function CustomRsuCalculator({
           <h3 style={{ margin: 0, fontSize: 17, fontWeight: "bold", display: "flex", alignItems: "center", gap: 8 }}>
             <span>
               {builderMode === "dummy_refresh"
-                ? "🧪 建立模擬 Refresh GSU（依美金金額 × 即時股價自動排程）"
-                : "📐 建立正式 GSU 授予計畫（手動每期股數）"}
+                ? "建立模擬 Refresh GSU（依美金金額 × 即時股價自動排程）"
+                : "建立正式 GSU 授予計畫（手動每期股數）"}
             </span>
           </h3>
           <p className="muted" style={{ margin: "4px 0 0", fontSize: 12.5 }}>
@@ -1452,7 +1452,7 @@ function CustomRsuCalculator({
             }}
             style={{ padding: "5px 12px", fontSize: 12.5 }}
           >
-            🧪 模擬 Refresh GSU（美金換算）
+            模擬 Refresh GSU（美金換算）
           </button>
           <button
             type="button"
@@ -1463,7 +1463,7 @@ function CustomRsuCalculator({
             }}
             style={{ padding: "5px 12px", fontSize: 12.5 }}
           >
-            📐 正式 GSU（手動股數）
+            正式 GSU（手動股數）
           </button>
         </div>
       </div>
@@ -1486,7 +1486,7 @@ function CustomRsuCalculator({
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12, alignItems: "end" }}>
             <div>
               <div style={{ fontSize: 12, color: "#d8b4fe", fontWeight: 700, marginBottom: 6 }}>
-                📅 Refresh 年度（首次 Vest 自動放 4 月）
+                Refresh 年度（首次 Vest 自動放 4 月）
               </div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {[nextYear, nextYear + 1, nextYear + 2, nextYear + 3].map((yr) => (
@@ -1517,7 +1517,7 @@ function CustomRsuCalculator({
 
             <div>
               <div style={{ fontSize: 12, color: "#d8b4fe", fontWeight: 700, marginBottom: 6 }}>
-                💵 預設授予總金額（USD）
+                預設授予總金額（USD）
               </div>
               <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <input
@@ -1588,7 +1588,7 @@ function CustomRsuCalculator({
               }}
             >
               <span style={{ fontSize: 12, fontWeight: 700, color: "#d8b4fe" }}>
-                📊 4 年歸屬比例設定（總和：
+                4 年歸屬比例設定（總和：
                 <strong style={{ color: ratioSum === 100 ? "#34d399" : "#fbbf24" }}>
                   {ratioSum}%
                 </strong>
@@ -1692,14 +1692,14 @@ function CustomRsuCalculator({
           <div style={{ display: "flex", gap: 6 }}>
             <input value={stockSymbol} onChange={(e) => setStockSymbol(e.target.value)} placeholder="GOOG" />
             <button type="button" className="btn ghost sm" onClick={handleFetchStockPrice} disabled={isFetchingPrice}>
-              {isFetchingPrice ? "抓取中…" : "🔄 抓即時股價"}
+              {isFetchingPrice ? "抓取中…" : "抓即時股價"}
             </button>
           </div>
         </label>
       </div>
 
       {fetchMsg && (
-        <div style={{ fontSize: 12, marginBottom: 12, color: fetchMsg.startsWith("✅") ? "var(--income)" : "var(--expense)" }}>
+        <div style={{ fontSize: 12, marginBottom: 12, color: fetchMsg.startsWith("● ") ? "var(--income)" : "var(--expense)" }}>
           {fetchMsg}
         </div>
       )}
@@ -1764,7 +1764,7 @@ function CustomRsuCalculator({
 
       <div style={{ background: "rgba(74,144,226,0.08)", border: "1px solid rgba(74,144,226,0.2)", padding: 12, borderRadius: 8, marginBottom: 16 }}>
         <div style={{ fontSize: 12, color: "var(--primary)", fontWeight: "bold" }}>
-          📌 發放規則：首期 {startDate}，往後固定每{frequency === "quarterly" ? "季" : "月"} {fixedDay} 號解鎖（每期均為整數股數，下方表格可隨時微調）。
+          發放規則：首期 {startDate}，往後固定每{frequency === "quarterly" ? "季" : "月"} {fixedDay} 號解鎖（每期均為整數股數，下方表格可隨時微調）。
         </div>
       </div>
 
@@ -1773,7 +1773,7 @@ function CustomRsuCalculator({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
           <div>
             <h4 style={{ margin: 0, fontSize: 14, fontWeight: "bold" }}>
-              ✏️ 每一期股數排程預覽 (共 {periodsCount} 期)
+              每一期股數排程預覽 (共 {periodsCount} 期)
             </h4>
             <span className="muted" style={{ fontSize: 12 }}>
               您可以直接修改任一期的整數股數，右側將自動算出預估金額。
@@ -1782,10 +1782,10 @@ function CustomRsuCalculator({
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="button" className="btn ghost sm" onClick={handleEvenSplit} style={{ fontSize: 12 }}>
-              ⚡ 自動平均分配總股數
+              自動平均分配總股數
             </button>
             <button type="button" className="btn ghost sm" onClick={handleYearlyRatioSplit} style={{ fontSize: 12 }}>
-              📈 按 4 年比例分配 ({ratioNums.join("/")})
+              按 4 年比例分配 ({ratioNums.join("/")})
             </button>
           </div>
         </div>
@@ -1826,7 +1826,7 @@ function CustomRsuCalculator({
                 return (
                   <tr key={idx} style={{ borderBottom: "1px solid rgba(255,255,255,0.03)" }}>
                     <td style={{ padding: "6px 12px", fontWeight: "bold" }}>第 {v.periodIndex} 期</td>
-                    <td style={{ padding: "6px 12px", color: "var(--muted)" }}>📅 {v.vestDate}</td>
+                    <td style={{ padding: "6px 12px", color: "var(--muted)" }}>{v.vestDate}</td>
                     <td style={{ padding: "6px 12px", textAlign: "right" }}>
                       <input
                         style={{ width: 90, textAlign: "right", padding: "4px 8px", fontSize: 13, fontWeight: "bold" }}
@@ -1870,11 +1870,11 @@ function CustomRsuCalculator({
           {createMutation.isPending
             ? "建立中…"
             : builderMode === "dummy_refresh"
-              ? `🧪 建立模擬 Refresh GSU（${totalSharesSum} 股 · ${startDate} 首發）`
-              : "💾 確認建立正式 GSU 授予計畫"}
+              ? `建立模擬 Refresh GSU（${totalSharesSum} 股 · ${startDate} 首發）`
+              : "確認建立正式 GSU 授予計畫"}
         </button>
         {saveSuccessMsg && (
-          <span style={{ fontSize: 13, fontWeight: "bold", color: saveSuccessMsg.startsWith("🎉") ? "var(--income)" : "var(--expense)" }}>
+          <span style={{ fontSize: 13, fontWeight: "bold", color: saveSuccessMsg.startsWith("") ? "var(--income)" : "var(--expense)" }}>
             {saveSuccessMsg}
           </span>
         )}

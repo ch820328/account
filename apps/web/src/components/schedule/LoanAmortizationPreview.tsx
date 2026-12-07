@@ -299,7 +299,7 @@ export function AmortizationPreview({
       }}
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 }}>
-        <h4 style={{ margin: 0, fontSize: "15px", fontWeight: "bold" }}>📊 台灣標準房貸試算 (本息平均攤還法)</h4>
+        <h4 style={{ margin: 0, fontSize: "15px", fontWeight: "bold" }}>台灣標準房貸試算 (本息平均攤還法)</h4>
         <span style={{ fontSize: "13px", color: "var(--muted)" }}>
           預期總繳金額：<strong style={{ color: "var(--text)", fontSize: "14px" }}>{totalPaymentAmount.toLocaleString()}</strong>
         </span>

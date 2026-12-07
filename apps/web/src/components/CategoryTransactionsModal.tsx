@@ -180,7 +180,7 @@ export function CategoryTransactionsModal({
         >
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span style={{ fontSize: 20 }}>📊</span>
+              
               <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: "#f8fafc" }}>
                 {title}
               </h3>
@@ -287,7 +287,7 @@ export function CategoryTransactionsModal({
                           fontWeight: 600,
                         }}
                       >
-                        📅 {dateStr}
+                        {dateStr}
                       </span>
                       <span
                         style={{
@@ -309,7 +309,6 @@ export function CategoryTransactionsModal({
                         title={`點擊快速編輯備註：${t.note || t.statementSummary || "無摘要"}`}
                       >
                         <span>{t.note || t.statementSummary || "無摘要"}</span>
-                        <span style={{ fontSize: 11, opacity: 0.6, color: "#38bdf8" }}>✏️</span>
                       </span>
                     </div>
                     {t.note && t.statementSummary && (
@@ -324,7 +323,7 @@ export function CategoryTransactionsModal({
                         }}
                         title={`帳單摘要：${t.statementSummary}`}
                       >
-                        📄 {t.statementSummary}
+                        {t.statementSummary}
                       </div>
                     )}
 
@@ -378,8 +377,7 @@ export function CategoryTransactionsModal({
                             }}
                             title="點擊修改分類"
                           >
-                            <span>🏷️ {t.categoryName || "未分類"}</span>
-                            <span style={{ fontSize: 9, opacity: isUncat ? 0.9 : 0.6 }}>✏️</span>
+                            <span>{t.categoryName || "未分類"}</span>
                           </button>
                         );
                       })()}
@@ -393,7 +391,7 @@ export function CategoryTransactionsModal({
                           color: "var(--muted)",
                         }}
                       >
-                        💳 {t.accountName}
+                        {t.accountName}
                         {t.currency && t.currency.toUpperCase() !== currency.toUpperCase() ? ` [${t.currency.toUpperCase()}]` : ""}
                       </span>
 
@@ -408,7 +406,7 @@ export function CategoryTransactionsModal({
                             fontSize: 10,
                           }}
                         >
-                          🗓️ {t.statementMonth.slice(5)}月帳單
+                          {t.statementMonth.slice(5)}月帳單
                         </span>
                       )}
                     </div>
@@ -464,7 +462,7 @@ export function CategoryTransactionsModal({
                       }}
                       title="編輯此筆交易明細（品名、金額、日期、帳戶）"
                     >
-                      ✏️
+                      編輯
                     </button>
 
                     <button
@@ -501,7 +499,7 @@ export function CategoryTransactionsModal({
                       }}
                       title="刪除交易"
                     >
-                      🗑️
+                      刪除
                     </button>
                   </div>
                 </div>
@@ -521,7 +519,7 @@ export function CategoryTransactionsModal({
               }}
             >
               <div style={{ fontWeight: 700, marginBottom: 4 }}>
-                ↩️ 已退刷抵銷（{refundedPairs.length} 組，不計入分類支出）
+                已退刷抵銷（{refundedPairs.length} 組，不計入分類支出）
               </div>
               {refundedPairs.map(({ expense }) => (
                 <div key={expense.id} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
@@ -547,7 +545,7 @@ export function CategoryTransactionsModal({
           }}
         >
           <div style={{ fontSize: 12, color: "var(--muted)" }}>
-            提示：可點擊每筆名稱或 ✏️ 完整編輯交易內容，點擊分類標籤可直接修改分類
+            提示：可點擊每筆名稱或 完整編輯交易內容，點擊分類標籤可直接修改分類
           </div>
           <button
             type="button"

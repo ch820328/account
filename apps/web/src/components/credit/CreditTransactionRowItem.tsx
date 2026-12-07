@@ -107,7 +107,7 @@ export function CreditTransactionRowItem({
                   textOverflow: "ellipsis",
                 }}
               >
-                📄 {t.statementSummary}
+                {t.statementSummary}
               </div>
             )}
           </div>
@@ -133,7 +133,7 @@ export function CreditTransactionRowItem({
                   fontWeight: 600,
                 }}
               >
-                🔄 分期付款
+                ○ 分期付款
               </span>
             )}
 
@@ -186,8 +186,7 @@ export function CreditTransactionRowItem({
               }}
               title="點擊修改此筆消費分類"
             >
-              <span>🏷️ {categoryLabel}</span>
-              <span style={{ fontSize: 9, opacity: isUncat ? 0.9 : 0.6 }}>✏️</span>
+              <span>{categoryLabel}</span>
             </button>
 
             {/* Card Name */}
@@ -200,7 +199,7 @@ export function CreditTransactionRowItem({
                 color: "var(--muted)",
               }}
             >
-              💳 {t.accountName}
+              {t.accountName}
             </span>
 
             {/* Statement month tag if differs from swipe */}
@@ -216,7 +215,7 @@ export function CreditTransactionRowItem({
                 }}
                 title={`計入 ${t.statementMonth} 月帳單`}
               >
-                🗓️ {t.statementMonth.slice(5)}月帳單
+                {t.statementMonth.slice(5)}月帳單
               </span>
             )}
           </div>
@@ -282,7 +281,7 @@ export function CreditTransactionRowItem({
           }}
           title="編輯此筆交易明細（品名、金額、日期、帳單月份）"
         >
-          ✏️
+          編輯
         </button>
 
         <button
@@ -313,7 +312,7 @@ export function CreditTransactionRowItem({
           }}
           title="刪除此筆交易"
         >
-          🗑️
+          刪除
         </button>
       </div>
     </div>

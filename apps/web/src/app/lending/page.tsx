@@ -98,14 +98,14 @@ export default function LendingPage() {
             className={activeTab === "personal" ? "active" : ""}
             onClick={() => setActiveTab("personal")}
           >
-            🤝 民間借貸（借出 / 借入）
+            民間借貸（借出 / 借入）
           </button>
           <button
             type="button"
             className={activeTab === "mortgage" ? "active" : ""}
             onClick={() => setActiveTab("mortgage")}
           >
-            🏠 銀行房貸與還款試算
+            銀行房貸與還款試算
           </button>
         </div>
 

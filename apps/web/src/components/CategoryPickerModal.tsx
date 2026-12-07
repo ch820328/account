@@ -197,7 +197,7 @@ export function CategoryPickerModal({
         >
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ fontSize: 18 }}>🏷️</span>
+              
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "#fff" }}>
                 {title}
               </h3>
@@ -271,7 +271,7 @@ export function CategoryPickerModal({
                 opacity: 0.5,
               }}
             >
-              🔍
+
             </span>
             <input
               type="text"
@@ -346,7 +346,7 @@ export function CategoryPickerModal({
             }}
             title="將此筆交易設為未分類"
           >
-            🚫 設為未分類
+            設為未分類
           </button>
         </div>
 
@@ -374,7 +374,7 @@ export function CategoryPickerModal({
                 marginRight: 4,
               }}
             >
-              ⚡ 前次快捷:
+              前次快捷:
             </span>
             {recentCategories.map((rc) => {
               const fullName = getCategoryFullName(rc.id, categories);
@@ -489,7 +489,7 @@ export function CategoryPickerModal({
                     }}
                   >
                     <span style={{ fontWeight: isCurrent ? 700 : 500 }}>
-                      🏷️ {fullName}
+                      {fullName}
                     </span>
                     {isCurrent && <span style={{ color: "#818cf8", fontSize: 13 }}>✓ 目前使用</span>}
                   </button>

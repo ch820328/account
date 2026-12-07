@@ -175,7 +175,7 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts, defaultMo
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-            📥 匯入信用卡 / 銀行交易 CSV
+            匯入信用卡 / 銀行交易 CSV
           </h3>
           <button type="button" className="btn ghost" onClick={onClose} style={{ fontSize: 18 }}>
             ✕
@@ -184,7 +184,7 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts, defaultMo
 
         {resultMsg ? (
           <div style={{ textAlign: "center", padding: "24px 0" }}>
-            <div style={{ fontSize: 48, marginBottom: 12 }}>🎉</div>
+            
             <h4 style={{ fontSize: 18, fontWeight: 700, margin: "0 0 8px" }}>匯入完成！</h4>
             <div style={{ color: "var(--fg)", fontSize: 14, margin: "0 0 16px", display: "flex", flexDirection: "column", gap: 6 }}>
               <div>
@@ -192,12 +192,12 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts, defaultMo
               </div>
               {resultMsg.updated > 0 && (
                 <div style={{ color: "#34d399", fontWeight: 600 }}>
-                  ✅ 成功比對並更新 <strong>{resultMsg.updated}</strong> 筆先前未出帳項目為「{statementMonth} 月已出帳」！
+                  ● 成功比對並更新 <strong>{resultMsg.updated}</strong> 筆先前未出帳項目為「{statementMonth} 月已出帳」！
                 </div>
               )}
               {resultMsg.skipped > 0 && (
                 <div style={{ color: "var(--muted)", fontSize: 13 }}>
-                  🛡️ 系統自動為您過濾掉 <strong>{resultMsg.skipped}</strong> 筆已存在的重複項目！
+                  系統自動為您過濾掉 <strong>{resultMsg.skipped}</strong> 筆已存在的重複項目！
                 </div>
               )}
               {resultMsg.potentialDuplicates.length > 0 && (
@@ -213,7 +213,7 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts, defaultMo
                   }}
                 >
                   <div style={{ fontWeight: 700, color: "#fbbf24", marginBottom: 6 }}>
-                    ⚠️ 偵測到 {resultMsg.potentialDuplicates.length} 筆跨帳戶疑似重複記帳（建議核對是否需刪掉手動那筆）：
+                    ● 偵測到 {resultMsg.potentialDuplicates.length} 筆跨帳戶疑似重複記帳（建議核對是否需刪掉手動那筆）：
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     {resultMsg.potentialDuplicates.map((d, i) => (
@@ -266,7 +266,7 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts, defaultMo
                 style={{ display: "none" }}
                 onChange={handleFileChange}
               />
-              <div style={{ fontSize: 32, marginBottom: 6 }}>📄</div>
+              
               <div style={{ fontSize: 14, fontWeight: 600 }}>
                 {fileName ? `已選擇：${fileName}` : "點擊選擇或拖曳 CSV / TXT 檔案至此"}
               </div>
@@ -283,7 +283,7 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts, defaultMo
                   checked={isStatement}
                   onChange={(e) => setIsStatement(e.target.checked)}
                 />
-                <span>🗓️ 此檔案為「已出帳」信用卡帳單明細</span>
+                <span>此檔案為「已出帳」信用卡帳單明細</span>
               </label>
               {isStatement && (
                 <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 10, fontSize: 12, flexWrap: "wrap" }}>
@@ -302,7 +302,7 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts, defaultMo
                     }}
                   />
                   <span style={{ color: "#a5b4fc", fontSize: 11 }}>
-                    💡 系統比對到先前未出帳的消費將自動更新為「已出帳」，新項目亦自動標記此帳單月。
+                    系統比對到先前未出帳的消費將自動更新為「已出帳」，新項目亦自動標記此帳單月。
                   </span>
                 </div>
               )}
@@ -325,7 +325,7 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts, defaultMo
               <div style={{ marginBottom: 16 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
                   <span>解析預覽（共 {effectiveRows.length} 筆待檢查）</span>
-                  <span>🛡️ 匯入時若資料庫已有相同紀錄將自動跳過</span>
+                  <span>匯入時若資料庫已有相同紀錄將自動跳過</span>
                 </div>
 
                 <div
@@ -369,7 +369,7 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts, defaultMo
 
             {errorMsg && (
               <div style={{ color: "var(--expense)", fontSize: 12, marginBottom: 14 }}>
-                ⚠️ {errorMsg}
+                ● {errorMsg}
               </div>
             )}
 

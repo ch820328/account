@@ -46,7 +46,7 @@ export function QuickButtonsBar({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontSize: 16 }}>⚡</span>
+            <span style={{ color: "#38bdf8" }}>●</span>
             <span style={{ fontSize: 14, fontWeight: 700, color: "var(--fg)" }}>
               水電瓦斯 / 快捷按鈕
             </span>
@@ -62,7 +62,7 @@ export function QuickButtonsBar({
               style={{ fontSize: 12, padding: "3px 10px", textDecoration: "none" }}
               title="查看全年度開銷預算動態均攤與各月份扣款總表"
             >
-              📅 年度預算與開銷管理
+              年度預算與開銷管理
             </a>
             <button
               type="button"
@@ -70,7 +70,7 @@ export function QuickButtonsBar({
               style={{ fontSize: 12, padding: "3px 10px" }}
               onClick={() => setManageOpen(true)}
             >
-              ⚙️ 編輯按鈕與數量
+              編輯按鈕與數量
             </button>
           </div>
         </div>
@@ -147,7 +147,7 @@ export function QuickButtonsBar({
                         fontWeight: 600,
                       }}
                     >
-                      ✅ 已記 {amountText}
+                      ● 已記 {amountText}
                     </span>
                   </button>
                 );

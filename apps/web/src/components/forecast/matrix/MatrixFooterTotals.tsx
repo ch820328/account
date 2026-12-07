@@ -51,7 +51,7 @@ export function MatrixFooterTotals({
       {/* Row 1: Fixed Expense Subtotal */}
       <tr style={{ borderTop: "2px solid rgba(245, 158, 11, 0.3)", background: "rgba(245, 158, 11, 0.05)" }}>
         <td colSpan={2} style={{ padding: "10px 10px", textAlign: "left", fontWeight: 700, color: "#fbbf24" }}>
-          📌 固定開銷小計
+          固定開銷小計
         </td>
         <td style={{ padding: "10px 8px", textAlign: "right", fontFamily: "monospace", fontWeight: 700, color: "#fbbf24" }}>
           ${yearFixedSum.toLocaleString()}
@@ -84,7 +84,7 @@ export function MatrixFooterTotals({
       {/* Row 2: Rolling Living Budget Subtotal */}
       <tr style={{ borderTop: "1px solid rgba(99, 102, 241, 0.2)", background: "rgba(99, 102, 241, 0.05)" }}>
         <td colSpan={2} style={{ padding: "10px 10px", textAlign: "left", fontWeight: 700, color: "#a5b4fc" }}>
-          🔄 浮動生活預算小計
+          浮動生活預算小計
         </td>
         <td style={{ padding: "10px 8px", textAlign: "right", fontFamily: "monospace", fontWeight: 700, color: "#a5b4fc" }}>
           ${yearRollingSum.toLocaleString()}
@@ -122,7 +122,7 @@ export function MatrixFooterTotals({
         }}
       >
         <td colSpan={2} style={{ padding: "12px 10px", textAlign: "left", fontWeight: 800, fontSize: 13, color: "var(--fg)" }}>
-          <div>💰 當月預算總支出合計</div>
+          <div>當月預算總支出合計</div>
           <div style={{ fontSize: 10, fontWeight: 500, color: "var(--muted)", marginTop: 2 }}>
             (動態實支 + 未來預估)
           </div>
@@ -166,7 +166,7 @@ export function MatrixFooterTotals({
           }}
         >
           <td colSpan={2} style={{ padding: "11px 10px", textAlign: "left", fontWeight: 700, fontSize: 12.5, color: "#38bdf8" }}>
-            <div>🎯 預計預算支出合計</div>
+            <div>預計預算支出合計</div>
             <div style={{ fontSize: 10, fontWeight: 500, color: "rgba(56, 189, 248, 0.7)", marginTop: 2 }}>
               (原定預期排程加總)
             </div>

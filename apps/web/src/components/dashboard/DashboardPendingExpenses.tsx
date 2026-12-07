@@ -142,7 +142,7 @@ export function DashboardPendingExpenses({
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 18 }}>🔔</span>
+          <span style={{ color: "#fbbf24", fontSize: 12 }}>●</span>
           <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "#fbbf24" }}>
             本月待確認固定支出 ({pendingItems.length} 筆待入帳)
           </h3>
@@ -211,7 +211,7 @@ export function DashboardPendingExpenses({
             {/* Top row: Icon + Name + Amount */}
             <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 6, width: "100%" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flex: 1 }}>
-                <span style={{ fontSize: 18, flexShrink: 0 }}>{item.icon || "📌"}</span>
+                <span style={{ fontSize: 18, flexShrink: 0 }}>{item.icon || "●"}</span>
                 <span
                   style={{
                     fontWeight: 700,
@@ -253,22 +253,22 @@ export function DashboardPendingExpenses({
               <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {item.parentCategoryName ? (
                   <span style={{ color: "#fbbf24", opacity: 0.9 }}>
-                    🏷️ {item.parentCategoryName} · {item.categoryName}
+                    {item.parentCategoryName} · {item.categoryName}
                   </span>
                 ) : (
-                  <span>🏷️ {item.categoryName || "未分類"}</span>
+                  <span>{item.categoryName || "未分類"}</span>
                 )}
               </div>
               {item.accrualEstimation ? (
-                <div style={{ color: "#38bdf8", fontWeight: 600, fontSize: 10 }}>
-                  ⚡ 累計 {item.accrualEstimation.daysSinceLast} 天（{item.accrualEstimation.lastEndDate.slice(5)} 至今 · 日均 ${item.accrualEstimation.dailyRate}）
+                <div style={{ color: "#38bdf8", fontWeight: 600, fontSize: 10, display: "flex", alignItems: "center", gap: 4 }}>
+                  <span style={{ color: "#38bdf8" }}>●</span> 累計 {item.accrualEstimation.daysSinceLast} 天（{item.accrualEstimation.lastEndDate.slice(5)} 至今 · 日均 ${item.accrualEstimation.dailyRate}）
                 </div>
               ) : (
                 <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "rgba(255, 255, 255, 0.6)" }}>
                   {item.accountName ? (
-                    <span>🏦 預設：{item.accountName}</span>
+                    <span>預設：{item.accountName}</span>
                   ) : (
-                    <span style={{ color: "#f87171" }}>⚠️ 未設帳戶</span>
+                    <span style={{ color: "#f87171" }}>● 未設帳戶</span>
                   )}
                 </div>
               )}
@@ -321,7 +321,7 @@ export function DashboardPendingExpenses({
             >
               <div>
                 <h3 style={{ margin: 0, fontSize: 17, display: "flex", alignItems: "center", gap: 8, color: "var(--fg)" }}>
-                  <span style={{ fontSize: 20 }}>{editingItem.icon || "📌"}</span>
+                  <span style={{ fontSize: 20 }}>{editingItem.icon || "●"}</span>
                   <span>核對並確認扣款：{editingItem.name}</span>
                 </h3>
                 <p className="muted" style={{ margin: "4px 0 0", fontSize: 12 }}>
@@ -507,7 +507,7 @@ export function DashboardPendingExpenses({
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <label style={{ fontSize: 13, fontWeight: 600, color: "#93c5fd", display: "flex", alignItems: "center", gap: 6 }}>
-                    <span>🗓️ 計費週期區間 (選填，水電瓦斯建議填寫以自動均攤)</span>
+                    <span>計費週期區間 (選填，水電瓦斯建議填寫以自動均攤)</span>
                   </label>
                   {editingItem.startDate && editingItem.endDate && (
                     <span
@@ -528,7 +528,7 @@ export function DashboardPendingExpenses({
 
                 {editingItem.accrualEstimation?.lastEndDate && (
                   <div style={{ fontSize: 11, color: "var(--muted)" }}>
-                    💡 上期計費截止於 <b style={{ color: "var(--fg)" }}>{editingItem.accrualEstimation.lastEndDate}</b>，起始日已為您自動預填為隔日。
+                    上期計費截止於 <b style={{ color: "var(--fg)" }}>{editingItem.accrualEstimation.lastEndDate}</b>，起始日已為您自動預填為隔日。
                   </div>
                 )}
 
@@ -630,7 +630,7 @@ export function DashboardPendingExpenses({
                     setBillCycleBudgetId(bId);
                   }}
                 >
-                  📑 開啟完整帳單週期管理
+                  開啟完整帳單週期管理
                 </button>
 
                 <button

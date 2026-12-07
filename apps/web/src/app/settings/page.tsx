@@ -132,7 +132,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Live Financial Radar Preview */}
-        <div className="section-title">📡 主動財務雷達（即時掃描預覽）</div>
+        <div className="section-title">主動財務雷達（即時掃描預覽）</div>
         <div className="card">
           <div className="muted" style={{ fontSize: 12, marginBottom: 10 }}>
             背景 Worker 每日 09:00 會自動將以下提醒推送至 `ALERT_WEBHOOK_URL`（Discord / Slack）：信用卡繳款／結帳日、大類預算 80%/100%、訂閱漲價偵測、GSU 即將歸屬、月初上月對帳提醒。
@@ -140,14 +140,14 @@ export default function SettingsPage() {
           {radar.isLoading ? (
             <div className="muted" style={{ fontSize: 13 }}>掃描中…</div>
           ) : (radar.data?.length ?? 0) === 0 ? (
-            <div className="income" style={{ fontSize: 13 }}>✅ 目前沒有待處理的財務警示。</div>
+            <div className="income" style={{ fontSize: 13 }}>● 目前沒有待處理的財務警示。</div>
           ) : (
             <div className="list">
               {radar.data!.map((a, idx) => (
                 <div className="row" key={`${a.kind}-${idx}`}>
                   <div className="meta">
                     <span className="primary">
-                      {a.severity === "danger" ? "🚨" : a.severity === "warn" ? "⚠️" : "💡"} {a.title}
+                      {a.severity === "danger" ? "●" : a.severity === "warn" ? "●" : "○"} {a.title}
                     </span>
                     <span className="secondary">{a.detail}</span>
                   </div>
@@ -158,7 +158,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Personal API Tokens for iOS Shortcuts */}
-        <div className="section-title">⚡ iOS 捷徑 / 個人 API Token（快速記帳接口）</div>
+        <div className="section-title">iOS 捷徑 / 個人 API Token（快速記帳接口）</div>
         <div className="card">
           <div className="muted" style={{ fontSize: 12, marginBottom: 12 }}>
             搭配 iOS「捷徑自動化」（例如 Apple Pay 刷卡觸發）呼叫 <code>POST /api/quick-entry</code>，自動分類並即時入帳。
@@ -195,7 +195,7 @@ export default function SettingsPage() {
               }}
             >
               <div style={{ fontWeight: 700, color: "#4ade80", marginBottom: 4 }}>
-                🔑 請立即複製此 Token（只會顯示一次，資料庫僅儲存 SHA-256 雜湊）：
+                請立即複製此 Token（只會顯示一次，資料庫僅儲存 SHA-256 雜湊）：
               </div>
               <code style={{ display: "block", wordBreak: "break-all", padding: "6px 8px", background: "rgba(0,0,0,0.3)", borderRadius: 6 }}>
                 {newlyCreatedToken}
@@ -250,7 +250,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Soft-Deleted Transactions Trash Restore */}
-        <div className="section-title">🗑️ 交易回收桶（誤刪還原）</div>
+        <div className="section-title">交易回收桶（誤刪還原）</div>
         <div className="card">
           {(trash.data?.length ?? 0) === 0 ? (
             <div className="muted" style={{ fontSize: 13 }}>回收桶目前是空的。刪除交易後可隨時在此一鍵還原。</div>
@@ -278,7 +278,7 @@ export default function SettingsPage() {
                       disabled={restoreTx.isPending}
                       onClick={() => restoreTx.mutate({ id: tx.id })}
                     >
-                      ↩️ 還原
+                      還原
                     </button>
                     <button
                       type="button"

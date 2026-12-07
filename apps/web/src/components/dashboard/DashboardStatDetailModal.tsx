@@ -324,8 +324,8 @@ export function DashboardStatDetailModal({
           }}
         >
           <div>
-            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--fg)", display: "flex", alignItems: "center", gap: 10 }}>
-              <span>📊</span>
+            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--fg)", display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ color: "#60a5fa", fontSize: 12 }}>●</span>
               <span>{selectedMonth} 財務指標全面對帳詳情</span>
             </h2>
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
@@ -395,7 +395,7 @@ export function DashboardStatDetailModal({
               whiteSpace: "nowrap",
             }}
           >
-            <span>🔴 已發生開銷</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ color: "#ef4444" }}>●</span> 已發生開銷</span>
             <span style={{ fontSize: 11, opacity: 0.8 }}>({fmt(actualExpenseMinor, baseCurrency)})</span>
           </button>
 
@@ -418,7 +418,7 @@ export function DashboardStatDetailModal({
               whiteSpace: "nowrap",
             }}
           >
-            <span>🟡 預期開銷與預算</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ color: "#f59e0b" }}>○</span> 預期開銷與預算</span>
             <span style={{ fontSize: 11, opacity: 0.8 }}>({fmt(expectedExpenseMinor, baseCurrency)})</span>
           </button>
 
@@ -441,7 +441,7 @@ export function DashboardStatDetailModal({
               whiteSpace: "nowrap",
             }}
           >
-            <span>✨ 非預定開銷</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ color: "#c084fc" }}>○</span> 非預定開銷</span>
             <span style={{ fontSize: 11, opacity: 0.8 }}>({fmt(unscheduledExpenseMinor, baseCurrency)})</span>
           </button>
 
@@ -464,7 +464,7 @@ export function DashboardStatDetailModal({
               whiteSpace: "nowrap",
             }}
           >
-            <span>🟢 預估總收入 (薪資實領淨額)</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ color: "#10b981" }}>●</span> 預估總收入 (薪資實領淨額)</span>
             <span style={{ fontSize: 11, opacity: 0.8 }}>({fmt(totalProjectedIncomeMinor, baseCurrency)})</span>
           </button>
 
@@ -487,7 +487,7 @@ export function DashboardStatDetailModal({
               whiteSpace: "nowrap",
             }}
           >
-            <span>💳 信用卡全卡帳單</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ color: "#818cf8" }}>●</span> 信用卡全卡帳單</span>
             <span style={{ fontSize: 11, opacity: 0.8 }}>({fmt(creditExpenseTotal, baseCurrency)})</span>
           </button>
 
@@ -510,7 +510,7 @@ export function DashboardStatDetailModal({
               whiteSpace: "nowrap",
             }}
           >
-            <span>🔵 預估結餘試算</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ color: "#60a5fa" }}>●</span> 預估結餘試算</span>
             <span style={{ fontSize: 11, opacity: 0.8 }}>({fmt(projectedNetChange, baseCurrency)})</span>
           </button>
 
@@ -533,7 +533,7 @@ export function DashboardStatDetailModal({
               whiteSpace: "nowrap",
             }}
           >
-            <span>💎 總淨資產結構</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ color: "#c084fc" }}>○</span> 總淨資產結構</span>
             <span style={{ fontSize: 11, opacity: 0.8 }}>({fmt(netWorthTotal, baseCurrency)})</span>
           </button>
         </div>
@@ -553,14 +553,14 @@ export function DashboardStatDetailModal({
                 </div>
 
                 <div style={{ padding: "12px 16px", borderRadius: 10, background: "rgba(99, 102, 241, 0.1)", border: "1px solid rgba(99, 102, 241, 0.2)" }}>
-                  <div style={{ fontSize: 12, color: "#c7d2fe" }}>💳 信用卡請款開銷 (77 筆)</div>
+                  <div style={{ fontSize: 12, color: "#c7d2fe" }}><span style={{ color: "#818cf8" }}>●</span> 信用卡請款開銷</div>
                   <div style={{ fontSize: 20, fontWeight: 700, color: "#818cf8", fontFamily: "monospace", marginTop: 4 }}>
                     <Amount value={creditExpenseTotal} currency={baseCurrency} />
                   </div>
                 </div>
 
                 <div style={{ padding: "12px 16px", borderRadius: 10, background: "rgba(16, 185, 129, 0.1)", border: "1px solid rgba(16, 185, 129, 0.2)" }}>
-                  <div style={{ fontSize: 12, color: "#6ee7b7" }}>🏦 活存帳戶自動扣繳 (1 筆)</div>
+                  <div style={{ fontSize: 12, color: "#6ee7b7" }}><span style={{ color: "#34d399" }}>●</span> 活存帳戶自動扣繳</div>
                   <div style={{ fontSize: 20, fontWeight: 700, color: "#34d399", fontFamily: "monospace", marginTop: 4 }}>
                     <Amount value={actualExpenseMinor > creditExpenseTotal ? actualExpenseMinor - creditExpenseTotal : 0n} currency={baseCurrency} />
                   </div>
@@ -585,7 +585,7 @@ export function DashboardStatDetailModal({
                         cursor: "pointer",
                       }}
                     >
-                      {f === "all" ? "全部交易" : f === "credit" ? "💳 僅信用卡" : "🏦 僅活存扣繳"}
+                      {f === "all" ? "全部交易" : f === "credit" ? "僅信用卡" : "僅活存扣繳"}
                     </button>
                   ))}
                 </div>
@@ -634,7 +634,7 @@ export function DashboardStatDetailModal({
                   }}
                 >
                   <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--muted)", marginBottom: 6 }}>
-                    ↩️ 已退刷抵銷（{refundedPairs.length} 組，淨額 $0 · 不計入本月開銷與收入，保留原紀錄避免匯入帳單時重抓）
+                    已退刷抵銷（{refundedPairs.length} 組，淨額 $0 · 不計入本月開銷與收入，保留原紀錄避免匯入帳單時重抓）
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                     {refundedPairs.map(({ expense }) => {
@@ -688,7 +688,7 @@ export function DashboardStatDetailModal({
                 {/* Summary Cards */}
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginBottom: 14 }}>
                   <div style={{ padding: "12px 16px", borderRadius: 10, background: "rgba(168, 85, 247, 0.12)", border: "1px solid rgba(192, 132, 252, 0.3)" }}>
-                    <div style={{ fontSize: 12, color: "#d8b4fe" }}>✨ {selectedMonth} 非預定開銷（{unscheduledMonthTxIdSet.size} 筆）</div>
+                    <div style={{ fontSize: 12, color: "#d8b4fe" }}><span style={{ color: "#c084fc" }}>○</span> {selectedMonth} 非預定開銷（{unscheduledMonthTxIdSet.size} 筆）</div>
                     <div style={{ fontSize: 22, fontWeight: 800, color: "#e9d5ff", fontFamily: "monospace", marginTop: 4 }}>
                       <Amount value={monthTotal} currency={baseCurrency} />
                     </div>
@@ -698,7 +698,7 @@ export function DashboardStatDetailModal({
                   </div>
 
                   <div style={{ padding: "12px 16px", borderRadius: 10, background: "rgba(255, 255, 255, 0.03)", border: "1px solid rgba(255, 255, 255, 0.08)" }}>
-                    <div style={{ fontSize: 12, color: "var(--muted)" }}>📊 近三月平均（非預定）</div>
+                    <div style={{ fontSize: 12, color: "var(--muted)" }}>近三月平均（非預定）</div>
                     <div style={{ fontSize: 20, fontWeight: 700, color: "#c084fc", fontFamily: "monospace", marginTop: 4 }}>
                       <Amount value={avg3} currency={baseCurrency} />
                       <span style={{ fontSize: 11, fontWeight: 400, color: "var(--muted)" }}> /月</span>
@@ -863,7 +863,7 @@ export function DashboardStatDetailModal({
                     {/* Section 1: This Month Pending Bills */}
                     <div>
                       <h4 style={{ margin: "0 0 8px 0", fontSize: 14, color: "#f59e0b", display: "flex", alignItems: "center", gap: 6 }}>
-                        <span>🏠</span>
+                        <span>●</span>
                         <span>① 本月待扣支出排程（房貸／定期轉帳）</span>
                       </h4>
                       {thisMonthBills.length > 0 ? (
@@ -903,7 +903,7 @@ export function DashboardStatDetailModal({
                     {/* Section 2: This Month Pending Fixed Budgets */}
                     <div>
                       <h4 style={{ margin: "0 0 8px 0", fontSize: 14, color: "#38bdf8", display: "flex", alignItems: "center", gap: 6 }}>
-                        <span>📋</span>
+                        <span>●</span>
                         <span>② {monthNumber} 月固定生活預算待繳項目（水電瓦斯與管理費）</span>
                       </h4>
                       {pendingBudgets.length > 0 ? (
@@ -928,7 +928,7 @@ export function DashboardStatDetailModal({
                                     <span>{item.name}</span>
                                     {hasAccrual && (
                                       <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 4, background: "rgba(56, 189, 248, 0.18)", color: "#38bdf8", fontWeight: 600 }}>
-                                        ⚡ 按日換算
+                                        按日換算
                                       </span>
                                     )}
                                   </div>
@@ -975,7 +975,7 @@ export function DashboardStatDetailModal({
                       <div>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                           <h4 style={{ margin: 0, fontSize: 13, color: "var(--muted)", display: "flex", alignItems: "center", gap: 6 }}>
-                            <span>🔜</span>
+                            <span>○</span>
                             <span>次月月初排程預告（未來 30 天內）</span>
                           </h4>
                           <span style={{ fontSize: 11, color: "var(--muted)", background: "rgba(255,255,255,0.06)", padding: "2px 8px", borderRadius: 10 }}>
@@ -1012,7 +1012,7 @@ export function DashboardStatDetailModal({
                     )}
 
                     <div style={{ fontSize: 12, color: "var(--muted)", background: "rgba(0,0,0,0.2)", padding: "10px 14px", borderRadius: 8, lineHeight: 1.5 }}>
-                      💡 <strong>定期轉帳說明</strong>：孝親（每月 10 號）、宜宸（每月 1 號）、涵筠（每月 1 號）為銀行固定轉帳項目。若 {monthNumber} 月份的款項您已實際自網銀轉帳付出，可至帳戶交易頁補記入帳，系統便會將其列入本月已支出。
+                      <strong>定期轉帳說明</strong>：孝親（每月 10 號）、宜宸（每月 1 號）、涵筠（每月 1 號）為銀行固定轉帳項目。若 {monthNumber} 月份的款項您已實際自網銀轉帳付出，可至帳戶交易頁補記入帳，系統便會將其列入本月已支出。
                     </div>
                   </div>
                 </div>
@@ -1064,7 +1064,7 @@ export function DashboardStatDetailModal({
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
                       <div>
                         <div style={{ fontSize: 15, fontWeight: 700, color: "#34d399", display: "flex", alignItems: "center", gap: 6 }}>
-                          <span>💰</span> 本月實領收入淨額（發薪日待入帳）
+                          <span>●</span> 本月實領收入淨額（發薪日待入帳）
                         </div>
                         <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
                           儀表板依實領金額（Net Pay）計入本月可支配收入，避免總額造成收支與可支配資金之誤會。
@@ -1111,7 +1111,6 @@ export function DashboardStatDetailModal({
                     )}
 
                     <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 12, display: "flex", alignItems: "center", gap: 6, lineHeight: 1.5 }}>
-                      <span>💡</span>
                       <span>
                         提醒：儀表板以「實領入帳金額」作為實質進帳收入。綜合所得稅年度申報與預估計算一律維持以「薪資應發總額」計算。
                       </span>
@@ -1142,7 +1141,7 @@ export function DashboardStatDetailModal({
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, borderBottom: "1px solid rgba(255, 255, 255, 0.06)", paddingBottom: 10 }}>
                           <div>
-                            <span style={{ fontSize: 15, fontWeight: 700, color: "var(--fg)" }}>📋 {p.name} 薪資單結構</span>
+                            <span style={{ fontSize: 15, fontWeight: 700, color: "var(--fg)" }}>{p.name} 薪資單結構</span>
                             <span style={{ marginLeft: 8, fontSize: 11, padding: "2px 8px", borderRadius: 4, background: "rgba(16, 185, 129, 0.15)", color: "#34d399" }}>
                               每月 {p.dayOfMonth} 日發薪
                             </span>
@@ -1221,7 +1220,7 @@ export function DashboardStatDetailModal({
                 return (
                   <div style={{ marginTop: 16 }}>
                     <h4 style={{ margin: "0 0 10px 0", fontSize: 14, color: "#c084fc", display: "flex", alignItems: "center", gap: 6 }}>
-                      <span>📈</span>
+                      <span>●</span>
                       <span>本月待歸屬受限股票（GSU / 獨立證券帳戶計算）</span>
                     </h4>
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -1256,7 +1255,7 @@ export function DashboardStatDetailModal({
                       ))}
                     </div>
                     <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 8, background: "rgba(0,0,0,0.2)", padding: "8px 12px", borderRadius: 6, lineHeight: 1.5 }}>
-                      💡 <strong>股票獨立帳戶說明</strong>：GSU 為公司股票資產，歸屬後存於您的專屬「證券/投資帳戶」獨立管理與換算淨值，不會併入銀行活存作為可動支現金流。
+                      <strong>股票獨立帳戶說明</strong>：GSU 為公司股票資產，歸屬後存於您的專屬「證券/投資帳戶」獨立管理與換算淨值，不會併入銀行活存作為可動支現金流。
                     </div>
                   </div>
                 );
@@ -1270,7 +1269,7 @@ export function DashboardStatDetailModal({
               {/* Card Summary Boxes */}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12, marginBottom: 16 }}>
                 <div style={{ padding: "14px 18px", borderRadius: 10, background: "rgba(99, 102, 241, 0.12)", border: "1px solid rgba(99, 102, 241, 0.25)" }}>
-                  <div style={{ fontSize: 12, color: "#c7d2fe" }}>💳 中國信託商業銀行 (75 筆)</div>
+                  <div style={{ fontSize: 12, color: "#c7d2fe" }}><span style={{ color: "#818cf8" }}>●</span> 中國信託商業銀行</div>
                   <div style={{ fontSize: 22, fontWeight: 800, color: "#818cf8", fontFamily: "monospace", margin: "4px 0" }}>
                     $ 77,036
                   </div>
@@ -1280,7 +1279,7 @@ export function DashboardStatDetailModal({
                 </div>
 
                 <div style={{ padding: "14px 18px", borderRadius: 10, background: "rgba(59, 130, 246, 0.12)", border: "1px solid rgba(59, 130, 246, 0.25)" }}>
-                  <div style={{ fontSize: 12, color: "#bfdbfe" }}>💳 台北富邦商業銀行 (2 筆)</div>
+                  <div style={{ fontSize: 12, color: "#bfdbfe" }}><span style={{ color: "#60a5fa" }}>●</span> 台北富邦商業銀行</div>
                   <div style={{ fontSize: 22, fontWeight: 800, color: "#60a5fa", fontFamily: "monospace", margin: "4px 0" }}>
                     $ 30,354
                   </div>
@@ -1292,7 +1291,7 @@ export function DashboardStatDetailModal({
 
               {/* Installment Payoff Alert Box */}
               <div style={{ padding: "12px 16px", borderRadius: 8, background: "rgba(16, 185, 129, 0.1)", border: "1px solid rgba(16, 185, 129, 0.25)", marginBottom: 16, display: "flex", alignItems: "center", gap: 10 }}>
-                <span style={{ fontSize: 20 }}>🎉</span>
+                <span style={{ color: "#10b981", fontSize: 14 }}>●</span>
                 <div style={{ fontSize: 12, color: "var(--fg)", lineHeight: 1.5 }}>
                   <strong>好消息：9 月份有多筆分期付款迎來最後一期（06/06 結清）！</strong>
                   <br />
@@ -1340,29 +1339,29 @@ export function DashboardStatDetailModal({
           {activeTab === "projected_balance" && (
             <div>
               <div style={{ padding: "20px", borderRadius: 12, background: "rgba(0,0,0,0.3)", border: "1px solid rgba(255,255,255,0.08)", marginBottom: 16 }}>
-                <h3 style={{ margin: "0 0 16px 0", fontSize: 16, color: "var(--fg)" }}>📊 全月收支結餘試算方程式</h3>
+                <h3 style={{ margin: "0 0 16px 0", fontSize: 16, color: "var(--fg)" }}>全月收支結餘試算方程式</h3>
 
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12, padding: "16px", background: "rgba(255,255,255,0.02)", borderRadius: 8 }}>
                   <div style={{ textAlign: "center" }}>
-                    <div style={{ fontSize: 12, color: "#34d399" }}>🟢 預期總收入</div>
+                    <div style={{ fontSize: 12, color: "#34d399" }}><span style={{ color: "#10b981" }}>●</span> 預期總收入</div>
                     <div style={{ fontSize: 20, fontWeight: 800, color: "#10b981", fontFamily: "monospace", marginTop: 4 }}>
                       <Amount value={totalProjectedIncomeMinor} currency={baseCurrency} />
                     </div>
                   </div>
 
-                  <div style={{ fontSize: 20, color: "var(--muted)" }}>➖</div>
+                  <div style={{ fontSize: 20, color: "var(--muted)" }}>−</div>
 
                   <div style={{ textAlign: "center" }}>
-                    <div style={{ fontSize: 12, color: "#fca5a5" }}>🔴 預期總支出</div>
+                    <div style={{ fontSize: 12, color: "#fca5a5" }}><span style={{ color: "#ef4444" }}>●</span> 預期總支出</div>
                     <div style={{ fontSize: 20, fontWeight: 800, color: "#ef4444", fontFamily: "monospace", marginTop: 4 }}>
                       <Amount value={totalProjectedExpenseMinor} currency={baseCurrency} />
                     </div>
                   </div>
 
-                  <div style={{ fontSize: 20, color: "var(--muted)" }}>🟰</div>
+                  <div style={{ fontSize: 20, color: "var(--muted)" }}>=</div>
 
                   <div style={{ textAlign: "center" }}>
-                    <div style={{ fontSize: 12, color: "#93c5fd" }}>🔵 全月預估結餘</div>
+                    <div style={{ fontSize: 12, color: "#93c5fd" }}><span style={{ color: "#60a5fa" }}>●</span> 全月預估結餘</div>
                     <div style={{ fontSize: 22, fontWeight: 800, color: projectedNetChange >= 0n ? "#34d399" : "#ef4444", fontFamily: "monospace", marginTop: 4 }}>
                       <Amount value={projectedNetChange} currency={baseCurrency} signed />
                     </div>
@@ -1383,7 +1382,7 @@ export function DashboardStatDetailModal({
             <div>
               <div style={{ padding: "16px", borderRadius: 10, background: "rgba(168, 85, 247, 0.1)", border: "1px solid rgba(168, 85, 247, 0.25)", marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div>
-                  <div style={{ fontSize: 13, color: "#d8b4fe" }}>💎 個人總淨資產 (Net Worth)</div>
+                  <div style={{ fontSize: 13, color: "#d8b4fe" }}><span style={{ color: "#c084fc" }}>○</span> 個人總淨資產 (Net Worth)</div>
                   <div style={{ fontSize: 24, fontWeight: 800, color: "#c084fc", fontFamily: "monospace", marginTop: 4 }}>
                     <Amount value={netWorthTotal} currency={baseCurrency} />
                   </div>
@@ -1411,14 +1410,14 @@ export function DashboardStatDetailModal({
               ) : netWorthQuery.data ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                   <div style={{ padding: "12px", borderRadius: 8, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)" }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: "var(--fg)", marginBottom: 6 }}>🏦 銀行流動性資產與現鈔</div>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: "var(--fg)", marginBottom: 6 }}><span style={{ color: "#10b981" }}>●</span> 銀行流動性資產與現鈔</div>
                     <div style={{ fontSize: 12, color: "var(--muted)" }}>
                       包含銀行台幣活存、美金活存與現金，提供日常開銷與緊急備用金之流動性防禦。
                     </div>
                   </div>
 
                   <div style={{ padding: "12px", borderRadius: 8, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)" }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: "var(--fg)", marginBottom: 6 }}>💳 信用卡未結款負債</div>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: "var(--fg)", marginBottom: 6 }}><span style={{ color: "#ef4444" }}>●</span> 信用卡未結款負債</div>
                     <div style={{ fontSize: 12, color: "var(--muted)" }}>
                       反映當前信用卡已刷卡但尚未扣款之負債總額，於次月帳單日扣款時自動結清。
                     </div>
@@ -1534,7 +1533,7 @@ function TransactionListTable({
                 </span>
                 {t.statementMonth && (
                   <span style={{ fontSize: 10, padding: "1px 5px", borderRadius: 4, background: "rgba(99, 102, 241, 0.15)", color: "#a5b4fc" }}>
-                    🗓️ {t.statementMonth} 帳單
+                    {t.statementMonth} 帳單
                   </span>
                 )}
               </div>
@@ -1552,14 +1551,6 @@ function TransactionListTable({
                 }}
               >
                 <span>{t.note || t.statementSummary || "(無摘要)"}</span>
-                {onEdit && (
-                  <span
-                    style={{ fontSize: 11, opacity: 0.6, color: "#38bdf8", flexShrink: 0 }}
-                    title="點擊修改備註"
-                  >
-                    ✏️
-                  </span>
-                )}
               </div>
               {t.note && t.statementSummary && (
                 <div
@@ -1573,7 +1564,7 @@ function TransactionListTable({
                   }}
                   title={`帳單摘要：${t.statementSummary}`}
                 >
-                  📄 帳單摘要：{t.statementSummary}
+                  帳單摘要：{t.statementSummary}
                 </div>
               )}
             </div>
@@ -1624,9 +1615,7 @@ function TransactionListTable({
                     }}
                     title="點擊修改分類"
                   >
-                    <span>🏷️</span>
                     <span>{categoryLabel}</span>
-                    <span style={{ fontSize: 9, opacity: isUncat ? 0.9 : 0.5 }}>✏️</span>
                   </button>
                 );
               })()}
@@ -1660,7 +1649,6 @@ function TransactionListTable({
                   }}
                   title="點擊編輯交易備註 (Note) 與金額"
                 >
-                  <span>✏️</span>
                   <span>備註</span>
                 </button>
               )}

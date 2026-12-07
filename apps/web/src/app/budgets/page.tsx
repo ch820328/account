@@ -183,7 +183,7 @@ export default function BudgetsPage() {
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
               <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, whiteSpace: "nowrap", flexShrink: 0 }}>
-                📋 年度預算與固定開銷管理
+                年度預算與固定開銷管理
               </h1>
               {/* Year Switcher (pill style matching previous month switcher) */}
               <div
@@ -208,7 +208,7 @@ export default function BudgetsPage() {
                   ◀
                 </button>
                 <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 15, whiteSpace: "nowrap" }}>
-                  📅 對照年份：{targetYear}
+                  對照年份：{targetYear}
                 </span>
                 <button
                   type="button"
@@ -263,7 +263,7 @@ export default function BudgetsPage() {
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
               <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700 }}>
-                ☀️ 每日預期生活成本
+                <span style={{ color: "#f59e0b" }}>●</span> 每日預期生活成本
               </div>
               <span
                 style={{
@@ -276,7 +276,7 @@ export default function BudgetsPage() {
                   border: "1px solid rgba(245, 158, 11, 0.4)",
                 }}
               >
-                點開看明細 🔍
+                看明細
               </span>
             </div>
             <div style={{ fontSize: 22, fontWeight: 900, fontFamily: "monospace", color: "#fbbf24" }}>
@@ -297,7 +297,7 @@ export default function BudgetsPage() {
             }}
           >
             <div style={{ fontSize: 12, color: "#a5b4fc", fontWeight: 600, marginBottom: 4 }}>
-              💰 全年度總預算池
+              <span style={{ color: "#818cf8" }}>●</span> 全年度總預算池
             </div>
             <div style={{ fontSize: 20, fontWeight: 800, fontFamily: "monospace", color: "var(--fg)" }}>
               <Amount value={BigInt(safeToSpend?.totalAnnualBudgetMinor || "0")} currency="TWD" />
@@ -316,7 +316,7 @@ export default function BudgetsPage() {
             }}
           >
             <div style={{ fontSize: 12, color: "#60a5fa", fontWeight: 600, marginBottom: 4 }}>
-              📉 已過月份實支 (1~{Math.max(1, currentMonthIdx - 1)}月)
+              <span style={{ color: "#60a5fa" }}>●</span> 已過月份實支 (1~{Math.max(1, currentMonthIdx - 1)}月)
             </div>
             <div style={{ fontSize: 20, fontWeight: 800, fontFamily: "monospace", color: "#60a5fa" }}>
               <Amount value={BigInt(safeToSpend?.pastSpentMinor || "0")} currency="TWD" />
@@ -335,7 +335,7 @@ export default function BudgetsPage() {
             }}
           >
             <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 600, marginBottom: 4 }}>
-              🔒 後續固定預期支出 ({currentMonthIdx}~12月)
+              <span style={{ color: "#f59e0b" }}>○</span> 後續固定預期支出 ({currentMonthIdx}~12月)
             </div>
             <div style={{ fontSize: 20, fontWeight: 800, fontFamily: "monospace", color: "#fbbf24" }}>
               <Amount value={BigInt(safeToSpend?.futureFixedMinor || "0")} currency="TWD" />
@@ -354,7 +354,7 @@ export default function BudgetsPage() {
             }}
           >
             <div style={{ fontSize: 12, color: "#34d399", fontWeight: 700, marginBottom: 4 }}>
-              🟢 後續剩下可花（自由支配額度）
+              <span style={{ color: "#10b981" }}>●</span> 後續剩下可花（自由支配額度）
             </div>
             <div style={{ fontSize: 22, fontWeight: 800, fontFamily: "monospace", color: "#10b981" }}>
               <Amount value={BigInt(safeToSpend?.safeToSpendMinor || "0")} currency="TWD" />
@@ -373,7 +373,7 @@ export default function BudgetsPage() {
             }}
           >
             <div style={{ fontSize: 12, color: "#38bdf8", fontWeight: 600, marginBottom: 4 }}>
-              📅 後續平均每月安全可花
+              <span style={{ color: "#38bdf8" }}>○</span> 後續平均每月安全可花
             </div>
             <div style={{ fontSize: 20, fontWeight: 800, fontFamily: "monospace", color: "#38bdf8" }}>
               <Amount value={BigInt(safeToSpend?.monthlySafeToSpendMinor || "0")} currency="TWD" />
@@ -396,12 +396,12 @@ export default function BudgetsPage() {
         >
           {(
             [
-              { id: "allocation", label: "🌊 年度預算分配" },
-              { id: "categories", label: "🛠️ 年度大類預算設定" },
-              { id: "tax", label: "🧾 年度所得稅試算" },
-              { id: "matrix", label: `📅 年度固定開銷總表 (${budgetItems.length})` },
-              { id: "funds", label: "🏺 儲蓄罐 / 專款目標" },
-              { id: "stress", label: "🧪 10年壓力測試 / FIRE" },
+              { id: "allocation", label: "年度預算分配" },
+              { id: "categories", label: "年度大類預算設定" },
+              { id: "tax", label: "年度所得稅試算" },
+              { id: "matrix", label: `年度固定開銷總表 (${budgetItems.length})` },
+              { id: "funds", label: "儲蓄罐 / 專款目標" },
+              { id: "stress", label: "10年壓力測試 / FIRE" },
             ] as const
           ).map((tab) => (
             <button

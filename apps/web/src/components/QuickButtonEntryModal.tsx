@@ -283,7 +283,7 @@ export function QuickButtonEntryModal({
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ fontSize: 16, color: "#a5b4fc" }}>📎</span>
+                  
                   <div>
                     <div style={{ fontSize: 12.5, fontWeight: 500, color: "#e2e8f0" }}>
                       附加瓦斯/水電帳單或明細 (選填)
@@ -320,7 +320,7 @@ export function QuickButtonEntryModal({
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8, overflow: "hidden" }}>
-                  <span style={{ fontSize: 15 }}>📄</span>
+                  
                   <div style={{ overflow: "hidden" }}>
                     <div
                       style={{
@@ -365,7 +365,7 @@ export function QuickButtonEntryModal({
             )}
           </div>
 
-          {error && <div style={{ color: "var(--expense)", fontSize: 13, marginBottom: 12 }}>⚠️ {error}</div>}
+          {error && <div style={{ color: "var(--expense)", fontSize: 13, marginBottom: 12 }}>● {error}</div>}
 
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
             <button type="button" className="btn ghost" onClick={onClose}>

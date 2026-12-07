@@ -447,7 +447,6 @@ export default function ReportsPage() {
         >
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ fontSize: 24 }}>{reportTab === "monthly" ? "🧾" : "📊"}</span>
               <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>
                 {reportTab === "monthly"
                   ? `${selectedMonth} 月度對帳報表`
@@ -533,7 +532,6 @@ export default function ReportsPage() {
                 background: "rgba(255, 255, 255, 0.05)",
               }}
             >
-              <span>🔍</span>
               <span>疑似重複查帳</span>
             </Link>
 
@@ -550,7 +548,6 @@ export default function ReportsPage() {
                 background: "rgba(255, 255, 255, 0.05)",
               }}
             >
-              <span>📅</span>
               <span>年度預算管理</span>
             </Link>
           </div>
@@ -584,7 +581,6 @@ export default function ReportsPage() {
               gap: 8,
             }}
           >
-            <span>🧾</span>
             <span>月度對帳報表（單筆編輯與對帳）</span>
           </button>
           <button
@@ -606,7 +602,6 @@ export default function ReportsPage() {
               gap: 8,
             }}
           >
-            <span>📊</span>
             <span>{targetYear} 年度財務決算報告</span>
           </button>
         </div>
@@ -801,10 +796,10 @@ export default function ReportsPage() {
                 }}
               >
                 {annualSavingsRate >= 30
-                  ? "🌟 儲蓄力優異"
+                  ? "● 儲蓄力優異"
                   : annualSavingsRate >= 10
-                  ? "🛡️ 穩健平穩"
-                  : "⚠️ 支出偏高"}
+                  ? "● 穩健平穩"
+                  : "● 支出偏高"}
               </span>
             </div>
             <div
@@ -847,7 +842,7 @@ export default function ReportsPage() {
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
               <span style={{ fontSize: 13, color: "#d8b4fe", fontWeight: 700 }}>
-                ✨ {targetYear} 非預定開銷
+                <span style={{ color: "#c084fc" }}>○</span> {targetYear} 非預定開銷
               </span>
               <span
                 style={{
@@ -894,7 +889,7 @@ export default function ReportsPage() {
             }}
           >
             <div style={{ fontSize: 12.5, fontWeight: 700, color: "#e9d5ff", marginBottom: 8 }}>
-              ✨ {targetYear} 各大類非預定開銷（已排除固定排程、房貸與綜合所得稅）
+              <span style={{ color: "#c084fc" }}>○</span> {targetYear} 各大類非預定開銷（已排除固定排程、房貸與綜合所得稅）
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
               {(unscheduledSummary?.byCategory ?? []).map((row) => (
@@ -985,7 +980,7 @@ export default function ReportsPage() {
           >
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ fontSize: 18 }}>📈</span>
+                <span style={{ color: "#10b981", fontSize: 12 }}>●</span>
                 <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>
                   {targetYear} 全年度 12 個月收支走勢與儲蓄評估
                 </h2>
@@ -1018,7 +1013,7 @@ export default function ReportsPage() {
                   fontWeight: trendTab === "dual" ? 700 : 500,
                 }}
               >
-                📊 12 個月收支疊加走勢
+                12 個月收支疊加走勢
               </button>
               <button
                 type="button"
@@ -1033,7 +1028,7 @@ export default function ReportsPage() {
                   fontWeight: trendTab === "savings" ? 700 : 500,
                 }}
               >
-                🌱 每月儲蓄率變化 (%)
+                每月儲蓄率變化 (%)
               </button>
             </div>
           </div>
@@ -1066,12 +1061,12 @@ export default function ReportsPage() {
                 <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
                   {maxIncomeMonth && maxIncomeMonth.incomeMinor > 0n && (
                     <span style={{ color: "var(--muted)" }}>
-                      🏆 最高收入：<strong style={{ color: "#10b981" }}>{maxIncomeMonth.monthLabel}</strong> ({fmt(maxIncomeMonth.incomeMinor, base)})
+                      <span style={{ color: "#10b981" }}>●</span> 最高收入：<strong style={{ color: "#10b981" }}>{maxIncomeMonth.monthLabel}</strong> ({fmt(maxIncomeMonth.incomeMinor, base)})
                     </span>
                   )}
                   {maxExpenseMonth && maxExpenseMonth.expenseMinor > 0n && (
                     <span style={{ color: "var(--muted)" }}>
-                      ⚡ 最高支出：<strong style={{ color: "#f59e0b" }}>{maxExpenseMonth.monthLabel}</strong> ({fmt(maxExpenseMonth.expenseMinor, base)})
+                      <span style={{ color: "#f59e0b" }}>●</span> 最高支出：<strong style={{ color: "#f59e0b" }}>{maxExpenseMonth.monthLabel}</strong> ({fmt(maxExpenseMonth.expenseMinor, base)})
                     </span>
                   )}
                 </div>
@@ -1134,7 +1129,7 @@ export default function ReportsPage() {
           >
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ fontSize: 18 }}>🍰</span>
+                <span style={{ color: "#818cf8", fontSize: 12 }}>●</span>
                 <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>
                   {targetYear} 全年度各大分類支出佔比與排行榜
                 </h2>
@@ -1178,7 +1173,7 @@ export default function ReportsPage() {
                 borderRadius: 8,
               }}
             >
-              <div style={{ fontSize: 28, marginBottom: 8 }}>🏷️</div>
+              <div style={{ fontSize: 14, color: "var(--muted)", marginBottom: 8 }}>○</div>
               {targetYear} 年度尚無任何已記錄之分類支出。
             </div>
           ) : (
@@ -1226,7 +1221,7 @@ export default function ReportsPage() {
                   >
                     <div>
                       <div style={{ fontSize: 12.5, fontWeight: 600, color: "#38bdf8" }}>
-                        🏦 全年度房貸/個人貸款還款本息：{fmt(breakdown.loanTransfer, base)}
+                        <span style={{ color: "#f59e0b" }}>○</span> 全年度房貸/個人貸款還款本息：{fmt(breakdown.loanTransfer, base)}
                       </div>
                       <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
                         此項目為資產負債平衡轉帳（還本金與繳息），獨立呈現於現金流，不重複計入日常生活純消費。
@@ -1284,7 +1279,7 @@ export default function ReportsPage() {
                     const monthlyAvg = c.expenseMinor / BigInt(activeMonthsCount);
 
                     const rankBadge =
-                      idx === 0 ? "🥇" : idx === 1 ? "🥈" : idx === 2 ? "🥉" : `#${idx + 1}`;
+                      `#${idx + 1}`;
 
                     const itemColor =
                       idx < 5
@@ -1421,7 +1416,7 @@ export default function ReportsPage() {
           >
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ fontSize: 18 }}>🗓️</span>
+                <span style={{ color: "#38bdf8", fontSize: 12 }}>●</span>
                 <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>
                   {targetYear} 年度 12 個月月度收支決算表
                 </h2>
@@ -1579,7 +1574,7 @@ export default function ReportsPage() {
                           }}
                           title={`切換到 ${mo.month} 月度對帳報表`}
                         >
-                          🧾 對帳
+                          對帳
                         </button>
 
                         <span style={{ fontSize: 12, color: "var(--muted)" }}>
@@ -1619,7 +1614,7 @@ export default function ReportsPage() {
                 }}
               >
                 <div style={{ fontWeight: 700, fontSize: 14, color: "#38bdf8" }}>
-                  🌟 {targetYear} 年度總計決算
+                  {targetYear} 年度總計決算
                 </div>
 
                 <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap", fontSize: 13 }}>

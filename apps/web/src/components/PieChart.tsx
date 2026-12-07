@@ -1146,10 +1146,10 @@ export function HierarchyPieChart({
                     color: hoveredFlow.amountMajor > hoveredFlow.budgetMajor ? "#fca5a5" : "#6ee7b7",
                   }}
                 >
-                  🎯 每月預算: {fmt(toMinor(hoveredFlow.budgetMajor, currency), currency)} ·{" "}
+                  每月預算: {fmt(toMinor(hoveredFlow.budgetMajor, currency), currency)} ·{" "}
                   {hoveredFlow.amountMajor > hoveredFlow.budgetMajor
-                    ? `🔴 超支 ${fmt(toMinor(hoveredFlow.amountMajor - hoveredFlow.budgetMajor, currency), currency)} (${((hoveredFlow.amountMajor / hoveredFlow.budgetMajor) * 100).toFixed(0)}%)`
-                    : `🟢 尚餘 ${fmt(toMinor(hoveredFlow.budgetMajor - hoveredFlow.amountMajor, currency), currency)} (${((hoveredFlow.amountMajor / hoveredFlow.budgetMajor) * 100).toFixed(0)}%)`}
+                    ? `● 超支 ${fmt(toMinor(hoveredFlow.amountMajor - hoveredFlow.budgetMajor, currency), currency)} (${((hoveredFlow.amountMajor / hoveredFlow.budgetMajor) * 100).toFixed(0)}%)`
+                    : `● 尚餘 ${fmt(toMinor(hoveredFlow.budgetMajor - hoveredFlow.amountMajor, currency), currency)} (${((hoveredFlow.amountMajor / hoveredFlow.budgetMajor) * 100).toFixed(0)}%)`}
                 </div>
               )}
 
@@ -1342,7 +1342,7 @@ export function HierarchyPieChart({
                   ) : (
                     <>
                       <span style={{ fontFamily: "monospace" }}>
-                        🎯 預算:{" "}
+                        預算:{" "}
                         {hasBgt ? (
                           <strong style={{ color: isOver ? "#fca5a5" : "#cbd5e1" }}>
                             {fmt(toMinor(g.budgetMajor, currency), currency)} ({bgtUsagePct.toFixed(0)}%)
@@ -1368,7 +1368,7 @@ export function HierarchyPieChart({
                           }}
                           title="快速修改此大類每月預算"
                         >
-                          ✏️ 改預算
+                          改預算
                         </button>
                       )}
                     </>

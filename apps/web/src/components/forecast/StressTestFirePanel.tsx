@@ -105,14 +105,14 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
       {/* Top KPI Cards */}
       <div className="grid cols-4" style={{ gap: 12 }}>
         <div className="ff3-card" style={{ padding: 14, borderLeft: "4px solid #38bdf8" }}>
-          <div className="muted" style={{ fontSize: 12 }}>📈 策略 A：持續投入 ETF（第 10 年淨值）</div>
+          <div className="muted" style={{ fontSize: 12 }}>策略 A：持續投入 ETF（第 10 年淨值）</div>
           <div style={{ fontSize: 20, fontWeight: 800, color: "#38bdf8", fontFamily: "monospace", marginTop: 4 }}>
             NT$ {fmtWan(sim.finalInvestedNetWorthTwd)}
           </div>
           <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>假設年化報酬 {investReturnPct}%</div>
         </div>
         <div className="ff3-card" style={{ padding: 14, borderLeft: "4px solid #a855f7" }}>
-          <div className="muted" style={{ fontSize: 12 }}>🏠 策略 B：第 2 年提前還款 {prepayYear2Wan} 萬</div>
+          <div className="muted" style={{ fontSize: 12 }}>策略 B：第 2 年提前還款 {prepayYear2Wan} 萬</div>
           <div style={{ fontSize: 20, fontWeight: 800, color: "#c084fc", fontFamily: "monospace", marginTop: 4 }}>
             NT$ {fmtWan(sim.finalPrepayNetWorthTwd)}
           </div>
@@ -121,7 +121,7 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
           </div>
         </div>
         <div className="ff3-card" style={{ padding: 14, borderLeft: "4px solid #10b981" }}>
-          <div className="muted" style={{ fontSize: 12 }}>⚖️ 策略勝出差距 (投資 − 提前還款)</div>
+          <div className="muted" style={{ fontSize: 12 }}>策略勝出差距 (投資 − 提前還款)</div>
           <div
             style={{
               fontSize: 20,
@@ -139,7 +139,7 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
           </div>
         </div>
         <div className="ff3-card" style={{ padding: 14, borderLeft: "4px solid #f59e0b" }}>
-          <div className="muted" style={{ fontSize: 12 }}>🔥 4% 法則 FIRE 達標預測</div>
+          <div className="muted" style={{ fontSize: 12 }}>4% 法則 FIRE 達標預測</div>
           <div style={{ fontSize: 20, fontWeight: 800, color: "#fbbf24", fontFamily: "monospace", marginTop: 4 }}>
             {sim.fireYear ? `${sim.fireYear} 年達標` : "10 年後持續累積"}
           </div>
@@ -153,7 +153,7 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
       <div className="ff3-card" style={{ padding: 18 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
           <div>
-            <h3 style={{ margin: 0 }}>🧪 10 年多情境壓力測試拉桿 (Scenario Forking)</h3>
+            <h3 style={{ margin: 0 }}>10 年多情境壓力測試拉桿 (Scenario Forking)</h3>
             <div className="muted" style={{ fontSize: 12 }}>
               起始基線自動帶入你的實盤淨資產（資產 {fmtWan(defaults.investable)} / 負債 {fmtWan(defaults.mortgage)} / 年生活費 {fmtWan(defaults.annualBudget)}）
             </div>
@@ -185,7 +185,7 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
                 setInvestReturnPct(4.5);
               }}
             >
-              ⛈️ 熊市＋升息＋台幣升值壓力測試
+              熊市＋升息＋台幣升值壓力測試
             </button>
           </div>
         </div>
@@ -304,7 +304,7 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
               {sim.points.map((p) => (
                 <tr key={p.year} style={{ borderBottom: "1px solid rgba(255,255,255,0.05)", textAlign: "right", fontFamily: "monospace" }}>
                   <td style={{ textAlign: "left", padding: "6px 8px", fontWeight: 700 }}>
-                    {p.year} {p.fireReached ? "🔥" : ""}
+                    {p.year} {p.fireReached ? "" : ""}
                   </td>
                   <td style={{ padding: "6px 8px" }}>{fmtWan(p.annualIncomeTwd)}</td>
                   <td style={{ padding: "6px 8px" }}>{fmtWan(p.annualExpenseTwd)}</td>

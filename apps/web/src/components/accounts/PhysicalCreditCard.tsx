@@ -335,14 +335,14 @@ export function PhysicalCreditCard({
                 <input type="number" min={1} max={31} value={editBillingDay} onChange={(e) => setEditBillingDay(e.target.value)} />
               </label>
               <label style={{ color: "var(--accent)", fontWeight: "600" }}>
-                🔗 對應自動扣款 / 還錢銀行帳戶（還錢帳戶）
+                對應自動扣款 / 還錢銀行帳戶（還錢帳戶）
                 <select value={editParentId} onChange={(e) => setEditParentId(e.target.value)}>
                   <option value="">(自動依名稱配對 / 獨立帳戶)</option>
                   {assetAccounts
                     .filter((b) => b.type === "bank")
                     .map((b) => (
                       <option key={b.accountId} value={b.accountId}>
-                        🏦 {b.name} ({b.currency})
+                        {b.name} ({b.currency})
                       </option>
                     ))}
                 </select>
@@ -500,7 +500,7 @@ export function CreditCardStatement({
               }}
               title={`帳單摘要：${t.statementSummary}`}
             >
-              📄 {t.statementSummary}
+              {t.statementSummary}
             </span>
           )}
           {t.categoryName && (
@@ -548,7 +548,7 @@ export function CreditCardStatement({
       >
         <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
           <span className="secondary" style={{ fontSize: "13px", color: "var(--muted)", fontWeight: 500 }}>
-            📅 結帳日：每月 {billingDayProp ?? billingDay} 日 · 繳款日：每月 {repaymentDayProp ?? repaymentDay} 日
+            結帳日：每月 {billingDayProp ?? billingDay} 日 · 繳款日：每月 {repaymentDayProp ?? repaymentDay} 日
           </span>
           <span
             style={{
@@ -635,7 +635,7 @@ export function CreditCardStatement({
         >
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              📑 {currentStatement.statementName}
+              {currentStatement.statementName}
             </div>
             <div style={{ fontSize: "11px", color: "var(--muted)", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {currentStatement.cycleStart} ~ {currentStatement.cycleEnd} · 截止 {currentStatement.dueDate}
@@ -686,7 +686,7 @@ export function CreditCardStatement({
         >
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              ⏳ 未結帳金額
+              未結帳金額
             </div>
             <div style={{ fontSize: "11px", color: "var(--muted)", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {unbilled.cycleStart} ~ 至今 · 每月 {billingDay} 號結帳
@@ -763,7 +763,7 @@ export function CreditCardStatement({
                   color: "#000",
                 }}
               >
-                🏦 立即繳清本期帳單 ({fmt(currentStatement.dueMinor, currency)})
+                立即繳清本期帳單 ({fmt(currentStatement.dueMinor, currency)})
               </button>
             )}
           </div>
@@ -827,7 +827,7 @@ export function CreditCardStatement({
           }}
         >
           <div style={{ fontWeight: 700, fontSize: "13px", marginBottom: "10px", color: "var(--text)" }}>
-            💳 結清信用卡帳單 — 填寫扣款來源
+            結清信用卡帳單 — 填寫扣款來源
           </div>
           <div className="grid cols-3" style={{ gap: "10px" }}>
             <label style={{ fontSize: "11px" }}>
@@ -842,7 +842,7 @@ export function CreditCardStatement({
                   .filter((a) => ["bank", "cash", "wallet"].includes(a.type))
                   .map((a) => (
                     <option key={a.accountId} value={a.accountId}>
-                      🏦 {a.name} ({fmt(a.balanceMinor, a.currency)})
+                      {a.name} ({fmt(a.balanceMinor, a.currency)})
                     </option>
                   ))}
               </select>

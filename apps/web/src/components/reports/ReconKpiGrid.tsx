@@ -51,7 +51,7 @@ export function ReconKpiGrid({
           background: "rgba(16, 185, 129, 0.04)",
         }}
       >
-        <div style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600 }}>🟢 本月實收</div>
+        <div style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600 }}><span style={{ color: "#10b981" }}>●</span> 本月實收</div>
         <div style={{ fontSize: 20, fontWeight: 800, fontFamily: "monospace", color: "var(--income)", marginTop: 4 }}>
           <Amount value={incomeMinor} currency={baseCurrency} kind="income" />
         </div>
@@ -68,7 +68,7 @@ export function ReconKpiGrid({
           background: "rgba(239, 68, 68, 0.04)",
         }}
       >
-        <div style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600 }}>🔴 本月實支</div>
+        <div style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600 }}><span style={{ color: "#ef4444" }}>●</span> 本月實支</div>
         <div style={{ fontSize: 20, fontWeight: 800, fontFamily: "monospace", color: "var(--expense)", marginTop: 4 }}>
           <Amount value={expenseMinor} currency={baseCurrency} kind="expense" />
         </div>
@@ -85,7 +85,7 @@ export function ReconKpiGrid({
         }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600 }}>🔵 本月淨結餘</span>
+          <span style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600 }}><span style={{ color: "#60a5fa" }}>●</span> 本月淨結餘</span>
           {incomeMinor > 0n && (
             <span
               style={{
@@ -135,7 +135,7 @@ export function ReconKpiGrid({
         title="點擊篩選本月非預定開銷明細"
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span style={{ fontSize: 12, color: "#d8b4fe", fontWeight: 700 }}>✨ 非預定開銷</span>
+          <span style={{ fontSize: 12, color: "#d8b4fe", fontWeight: 700 }}><span style={{ color: "#c084fc" }}>○</span> 非預定開銷</span>
           <span style={{ fontSize: 10.5, color: "#e9d5ff" }}>{unscheduledMonthCount} 筆</span>
         </div>
         <div style={{ fontSize: 20, fontWeight: 800, fontFamily: "monospace", color: "#e9d5ff", marginTop: 4 }}>
@@ -168,7 +168,7 @@ export function ReconKpiGrid({
         title={uncategorizedCount > 0 ? "點擊篩選未分類支出進行補分類" : "所有支出皆已分類完成"}
       >
         <div style={{ fontSize: 12, color: uncategorizedCount > 0 ? "#fca5a5" : "#6ee7b7", fontWeight: 700 }}>
-          {uncategorizedCount > 0 ? "⚠️ 待補分類支出" : "✅ 分類檢核通過"}
+          {uncategorizedCount > 0 ? <><span style={{ color: "#ef4444" }}>●</span> 待補分類支出</> : <><span style={{ color: "#10b981" }}>●</span> 分類檢核通過</>}
         </div>
         <div
           style={{

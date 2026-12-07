@@ -153,7 +153,7 @@ export function BulkActionBar({
             }
           }}
         >
-          🗑️ 批次刪除
+          批次刪除
         </button>
         <button type="button" className="btn ghost" style={{ fontSize: 12, padding: "6px 10px" }} onClick={onClear}>
           取消選取

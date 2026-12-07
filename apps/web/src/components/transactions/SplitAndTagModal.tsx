@@ -120,7 +120,7 @@ export function SplitAndTagModal({
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
           <div>
-            <h3 style={{ margin: 0 }}>🏷️ 標籤與單筆拆帳</h3>
+            <h3 style={{ margin: 0 }}>標籤與單筆拆帳</h3>
             <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
               {title} · 原金額 {fmt(amountMinor, currency)}
             </div>
@@ -271,8 +271,8 @@ export function SplitAndTagModal({
                 }}
               >
                 {Math.abs(remaining) < 0.001
-                  ? "✅ 拆帳金額總和完全相符"
-                  : `⚠️ 尚餘未分配差額：${remaining > 0 ? "+" : ""}${remaining} ${currency}`}
+                  ? "● 拆帳金額總和完全相符"
+                  : `● 尚餘未分配差額：${remaining > 0 ? "+" : ""}${remaining} ${currency}`}
               </div>
             </>
           )}

@@ -415,7 +415,7 @@ export function MajorCategoryBudgetsManager({
             >
               <div>
                 <h4 style={{ margin: 0, fontSize: 16.5, fontWeight: 800, display: "flex", alignItems: "center", gap: 8 }}>
-                  <span>💰</span> {targetYear} 收入與預算分配
+                  {targetYear} 收入與預算分配
                 </h4>
                 <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>
                   點擊下方卡片切換檢視：<strong>月薪支付</strong>、<strong>獎金支付</strong> 或 <strong>GSU 支付（含預計賣股數試算）</strong>
@@ -441,7 +441,7 @@ export function MajorCategoryBudgetsManager({
                   }}
                   title="前往「薪資管理 → Google SWE」統一調整入職日、考績結算日、獎金、調薪與年度 Refresh GSU"
                 >
-                  <span>⚙️ 薪酬設定：</span>
+                  <span>薪酬設定：</span>
                   <span>{raiseMonth}月調薪 {annualRaisePct}%</span>
                   <span style={{ opacity: 0.4 }}>·</span>
                   <span>
@@ -469,7 +469,7 @@ export function MajorCategoryBudgetsManager({
                   }}
                   title="立即連線抓取最新美股／台股報價與匯率"
                 >
-                  {refreshQuotesMutation.isPending ? "🔄 更新中…" : "🔄 更新即時股價"}
+                  {refreshQuotesMutation.isPending ? "更新中…" : "更新即時股價"}
                 </button>
               </div>
             </div>
@@ -507,7 +507,7 @@ export function MajorCategoryBudgetsManager({
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
-                  <span style={{ fontWeight: 800, color: "#f8fafc" }}>💼 月薪（每月{paydayOfMonth}日發薪）</span>
+                  <span style={{ fontWeight: 800, color: "#f8fafc" }}>月薪（每月{paydayOfMonth}日發薪）</span>
                   <span
                     style={{
                       fontSize: 10.5,
@@ -533,7 +533,7 @@ export function MajorCategoryBudgetsManager({
                   </div>
                   {annualRaisePct > 0 && postRaiseMonthlyNetMinor !== preRaiseMonthlyNetMinor && (
                     <div style={{ color: "#a7f3d0", fontSize: 10.5, marginTop: 2 }}>
-                      📈 {raiseMonth}月調薪 +{effectiveYearRaisePct}%{effectiveYearRaisePct < annualRaisePct ? "（入職折算）" : ""}：1~{raiseMonth - 1}月 {fmt(preRaiseMonthlyNetMinor, currency)} → {raiseMonth}~12月 {fmt(postRaiseMonthlyNetMinor, currency)}
+                      {raiseMonth}月調薪 +{effectiveYearRaisePct}%{effectiveYearRaisePct < annualRaisePct ? "（入職折算）" : ""}：1~{raiseMonth - 1}月 {fmt(preRaiseMonthlyNetMinor, currency)} → {raiseMonth}~12月 {fmt(postRaiseMonthlyNetMinor, currency)}
                     </div>
                   )}
                   <div style={{ color: salarySurplusMinor >= 0n ? "#6ee7b7" : "#f87171", fontWeight: 700, marginTop: 2 }}>
@@ -570,7 +570,7 @@ export function MajorCategoryBudgetsManager({
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
                   <span style={{ fontWeight: 800, color: "#fde68a" }}>
-                    🎁 獎金（{bonusMonth}月發放）
+                    獎金（{bonusMonth}月發放）
                   </span>
                   <span
                     style={{
@@ -630,7 +630,7 @@ export function MajorCategoryBudgetsManager({
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
                   <span style={{ fontWeight: 800, color: "#bae6fd" }}>
-                    📈 GSU（{targetYear} 年歸屬）
+                    GSU（{targetYear} 年歸屬）
                   </span>
                   <span
                     style={{
@@ -655,7 +655,7 @@ export function MajorCategoryBudgetsManager({
                   {rsuBreakdown.length > 0 ? (
                     rsuBreakdown.map((r) => (
                       <div key={r.grantId}>
-                        {r.isDummy ? "🧪 " : ""}
+                        {r.isDummy ? "" : ""}
                         {r.symbol} {r.totalShares}股 · {r.priceCurrency === "USD" ? "US$" : "$"}
                         {r.unitPrice.toFixed(2)}
                         {r.priceCurrency !== currency ? ` × ${r.fxRateToBase.toFixed(2)}` : ""}
@@ -713,7 +713,7 @@ export function MajorCategoryBudgetsManager({
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
                       <span style={{ color: "#6ee7b7", fontWeight: 700 }}>
-                        🧾 薪資單結構（總額 → 扣除項目 → 實拿）
+                        薪資單結構（總額 → 扣除項目 → 實拿）
                       </span>
                       <span style={{ color: "var(--muted)", fontSize: 11 }}>
                         月總額 {fmt(annualPayrollGrossMinor / 12n, currency)} − 扣款 {fmt(annualPayrollDeductionsMinor / 12n, currency)} ＝{" "}
@@ -861,11 +861,11 @@ export function MajorCategoryBudgetsManager({
                 }}
               >
                 <div style={{ fontSize: 12, fontWeight: 700, color: "#fde68a", marginBottom: 8 }}>
-                  🎁 獎金支付預定明細（不計入月薪）
+                  獎金支付預定明細（不計入月薪）
                 </div>
                 {bonusItemsFlat.length === 0 ? (
                   <div style={{ fontSize: 12, color: "var(--muted)", padding: "10px 4px" }}>
-                    目前尚未指定由「獎金」支付的預排項目。你可以在下方任一大類卡片的「💳 預排項目付款池」點選 <strong>獎金</strong> 一鍵移入。
+                    目前尚未指定由「獎金」支付的預排項目。你可以在下方任一大類卡片的「預排項目付款池」點選 <strong>獎金</strong> 一鍵移入。
                   </div>
                 ) : (
                   <table
@@ -910,7 +910,7 @@ export function MajorCategoryBudgetsManager({
                                     color: "#6ee7b7",
                                   }}
                                 >
-                                  ⚡動態
+                                  動態
                                 </span>
                               )}
                             </td>
@@ -962,7 +962,7 @@ export function MajorCategoryBudgetsManager({
                     }}
                   >
                     <span style={{ fontSize: 12, fontWeight: 700, color: "#bae6fd" }}>
-                      📈 GSU 預定支出與預計賣股試算（不計入月薪）
+                      GSU 預定支出與預計賣股試算（不計入月薪）
                     </span>
                     {perShareBaseTwd > 0 && (
                       <span style={{ fontSize: 11, fontFamily: "monospace", color: "var(--muted)" }}>
@@ -972,7 +972,7 @@ export function MajorCategoryBudgetsManager({
                   </div>
                   {stockItemsFlat.length === 0 ? (
                     <div style={{ fontSize: 12, color: "var(--muted)", padding: "10px 4px" }}>
-                      目前尚未指定由「GSU」支付的預排項目。你可以在下方大類卡片的「💳 預排項目付款池」點選 <strong>GSU</strong> 一鍵移入。
+                      目前尚未指定由「GSU」支付的預排項目。你可以在下方大類卡片的「預排項目付款池」點選 <strong>GSU</strong> 一鍵移入。
                     </div>
                   ) : (
                     <table
@@ -1061,7 +1061,7 @@ export function MajorCategoryBudgetsManager({
                     >
                       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontFamily: "monospace" }}>
                         <span style={{ fontWeight: 800, color: "#e9d5ff" }}>
-                          🧪 每年模擬 Refresh GSU：
+                          每年模擬 Refresh GSU：
                         </span>
                         {curUsd > 0 ? (
                           <span style={{ color: "#7dd3fc" }}>
@@ -1087,7 +1087,7 @@ export function MajorCategoryBudgetsManager({
                           textDecoration: "none",
                         }}
                       >
-                        ⚙️ 前往薪資管理調整 ↗
+                        前往薪資管理調整 ↗
                       </Link>
                     </div>
                   );
@@ -1115,7 +1115,7 @@ export function MajorCategoryBudgetsManager({
                       }}
                     >
                       <span style={{ fontSize: 11.5, fontWeight: 700, color: "#bae6fd" }}>
-                        📅 GSU 多年期歸屬與賣股預估（依已建表排程 × 即時股價）
+                        GSU 多年期歸屬與賣股預估（依已建表排程 × 即時股價）
                       </span>
                       <span style={{ fontSize: 10.5, color: "var(--muted)" }}>
                         點擊年份可快速切換檢視
@@ -1192,7 +1192,7 @@ export function MajorCategoryBudgetsManager({
                                       color: "#d8b4fe",
                                     }}
                                   >
-                                    🧪含模擬
+                                    含模擬
                                   </span>
                                 )}
                               </td>
@@ -1263,7 +1263,7 @@ export function MajorCategoryBudgetsManager({
             margin: 0,
           }}
         >
-          <div style={{ fontSize: 12, color: "#a5b4fc", fontWeight: 600 }}>🎯 {targetYear} 全年大類總預算（全三池）</div>
+          <div style={{ fontSize: 12, color: "#a5b4fc", fontWeight: 600 }}>{targetYear} 全年大類總預算（全三池）</div>
           <div style={{ fontSize: 22, fontWeight: 800, fontFamily: "monospace", marginTop: 4 }}>
             {fmt(totalAnnualBudgetMinor, currency)}
           </div>
@@ -1283,7 +1283,7 @@ export function MajorCategoryBudgetsManager({
           }}
         >
           <div style={{ fontSize: 12, color: "#38bdf8", fontWeight: 600 }}>
-            📉 {targetYear} 年度累計實支
+            {targetYear} 年度累計實支
           </div>
           <div style={{ fontSize: 22, fontWeight: 800, fontFamily: "monospace", marginTop: 4, color: ytdUsagePct > 100 ? "#f87171" : "var(--fg)" }}>
             {fmt(totalYtdActualMinor, currency)}
@@ -1305,7 +1305,7 @@ export function MajorCategoryBudgetsManager({
             margin: 0,
           }}
         >
-          <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 600 }}>⏳ 未來已知待扣排程</div>
+          <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 600 }}>未來已知待扣排程</div>
           <div style={{ fontSize: 22, fontWeight: 800, fontFamily: "monospace", marginTop: 4, color: "#fbbf24" }}>
             {fmt(totalUpcomingKnownMinor, currency)}
           </div>
@@ -1323,7 +1323,7 @@ export function MajorCategoryBudgetsManager({
           }}
         >
           <div style={{ fontSize: 12, color: totalAnnualRemainingMinor >= 0n ? "#34d399" : "#f87171", fontWeight: 600 }}>
-            {totalAnnualRemainingMinor >= 0n ? "💰 全年剩餘可用預算" : "🔴 全年已超出預算"}
+            {totalAnnualRemainingMinor >= 0n ? "全年剩餘可用預算" : "● 全年已超出預算"}
           </div>
           <div
             style={{
@@ -1347,7 +1347,7 @@ export function MajorCategoryBudgetsManager({
       {/* Major Category Annual Envelope Cards */}
       <div>
         <h4 style={{ margin: "4px 0 12px", fontSize: 16, fontWeight: 700, display: "flex", alignItems: "center", gap: 8 }}>
-          <span>🛠️</span> 各大類「年度總預算」設定與動態分配
+          各大類「年度總預算」設定與動態分配
         </h4>
 
         <div
@@ -1431,7 +1431,7 @@ export function MajorCategoryBudgetsManager({
                         }}
                         title="依該年度固定排程合計自動向上取整至千元，切換年度自動重算"
                       >
-                        ⚡ 自動進位至千
+                        自動進位至千
                       </span>
                     )}
                     {liveSalaryBudgetMinor > 0n && (
@@ -1551,7 +1551,7 @@ export function MajorCategoryBudgetsManager({
                       fontWeight: 600,
                     }}
                   >
-                    ⚠️ 已知固定排程合計（{fmt(liveTotalKnownAllPools, currency)}）已超出所設全年總預算{" "}
+                    ● 已知固定排程合計（{fmt(liveTotalKnownAllPools, currency)}）已超出所設全年總預算{" "}
                     {fmt(liveTotalKnownAllPools - liveTotalBudgetMinor, currency)}！
                   </div>
                 )}
@@ -1667,7 +1667,7 @@ export function MajorCategoryBudgetsManager({
                         }}
                       >
                         <span>
-                          🎁 <strong>獎金支付（已自總額扣除）</strong>：
+                          <strong>獎金支付（已自總額扣除）</strong>：
                           {g.bonusFundedItems.map((bi) => `${bi.name} ${fmt(bi.annualBaseMinor, currency)}`).join("、")}
                         </span>
                       </div>
@@ -1689,7 +1689,7 @@ export function MajorCategoryBudgetsManager({
                         }}
                       >
                         <span>
-                          📈 <strong>GSU 賣股支付（已自總額扣除）</strong>：
+                          <strong>GSU 賣股支付（已自總額扣除）</strong>：
                           {g.stockFundedItems.map((si) => `${si.name} ${fmt(si.annualBaseMinor, currency)}`).join("、")}
                         </span>
                         <span style={{ fontFamily: "monospace", color: "#7dd3fc", fontWeight: 700 }}>
@@ -1747,7 +1747,7 @@ export function MajorCategoryBudgetsManager({
                     }}
                   >
                     <span>
-                      📅 年度預排分布{g.knownItemsSummary.length > 0 ? ` (含 ${g.knownItemsSummary.length} 項已知排程)` : ""} & 子分類花費參考
+                      年度預排分布{g.knownItemsSummary.length > 0 ? ` (含 ${g.knownItemsSummary.length} 項已知排程)` : ""} & 子分類花費參考
                     </span>
                     <span>{isExpanded ? "▲ 收合" : "▼ 展開明細"}</span>
                   </button>
@@ -1879,7 +1879,7 @@ export function MajorCategoryBudgetsManager({
                             }}
                           >
                             <div style={{ fontSize: 10.5, color: "var(--muted)", fontWeight: 600 }}>
-                              💳 預排項目付款池（點選「獎金」或「GSU」即不計入月薪）
+                              預排項目付款池（點選「獎金」或「GSU」即不計入月薪）
                             </div>
                             {assignableItems.map((item) => {
                               const isBusy = switchingFundingId === item.id;
@@ -1926,7 +1926,7 @@ export function MajorCategoryBudgetsManager({
                                           whiteSpace: "nowrap",
                                         }}
                                       >
-                                        ⚡動態
+                                        動態
                                       </span>
                                     )}
                                     {item.targetMonths && (
@@ -2120,7 +2120,7 @@ export function MajorCategoryBudgetsManager({
         >
           <div>
             <h4 style={{ margin: 0, fontSize: 16, fontWeight: 700, display: "flex", alignItems: "center", gap: 8 }}>
-              <span>📊</span>{" "}
+              {" "}
               {viewMode === "annual"
                 ? `各大類「年度累計實支 ＋ 未來已知待扣 vs 全年預算」對照 (${targetYear})`
                 : `各大類「當月實支 vs 當月動態預期（已知＋均分）」對照 (${selectedMonth})`}
@@ -2146,7 +2146,7 @@ export function MajorCategoryBudgetsManager({
                 color: viewMode === "annual" ? "#c7d2fe" : "var(--muted)",
               }}
             >
-              📆 全年累計 ({targetYear})
+              全年累計 ({targetYear})
             </button>
             <button
               type="button"
@@ -2161,7 +2161,7 @@ export function MajorCategoryBudgetsManager({
                 color: viewMode === "monthly" ? "#c7d2fe" : "var(--muted)",
               }}
             >
-              📅 當月檢視 ({selectedMonth})
+              當月檢視 ({selectedMonth})
             </button>
           </div>
         </div>
@@ -2298,8 +2298,8 @@ export function MajorCategoryBudgetsManager({
                       }}
                     >
                       {isOver
-                        ? `🔴 超支 ${fmt(-diffMinor, currency)} (${usagePct.toFixed(0)}%)`
-                        : `🟢 尚餘 ${fmt(diffMinor, currency)} (${usagePct.toFixed(0)}%)`}
+                        ? `● 超支 ${fmt(-diffMinor, currency)} (${usagePct.toFixed(0)}%)`
+                        : `● 尚餘 ${fmt(diffMinor, currency)} (${usagePct.toFixed(0)}%)`}
                     </span>
                   )}
                 </div>

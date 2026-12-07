@@ -270,8 +270,8 @@ export function TaiwanTaxPanel({
       ]);
       setActionMsg(
         installmentCount <= 1
-          ? `已確認寫入「${rules.filingYear} 年預算 · 綜合所得稅（${targetYear}年度所得）」（${rules.filingYear}/05 繳納 · 🎁獎金支付）`
-          : `已確認寫入「${rules.filingYear} 年預算 · 綜合所得稅（${targetYear}年度所得）」（${rules.filingYear}/06 起分${installmentCount}期 · 🎁獎金支付）`,
+          ? `已確認寫入「${rules.filingYear} 年預算 · 綜合所得稅（${targetYear}年度所得）」（${rules.filingYear}/05 繳納 · 獎金支付）`
+          : `已確認寫入「${rules.filingYear} 年預算 · 綜合所得稅（${targetYear}年度所得）」（${rules.filingYear}/06 起分${installmentCount}期 · 獎金支付）`,
       );
       setTimeout(() => setActionMsg(null), 4000);
     },
@@ -346,7 +346,7 @@ export function TaiwanTaxPanel({
       >
         <div>
           <h4 style={{ margin: 0, fontSize: 15.5, fontWeight: 800, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span>🧾</span> {targetYear} 年度所得稅試算
+            {targetYear} 年度所得稅試算
             <span
               style={{
                 fontSize: 11.5,
@@ -358,7 +358,7 @@ export function TaiwanTaxPanel({
                 color: "#7dd3fc",
               }}
             >
-              📅 明年（{rules.filingYear} 年 5 月）繳納 · 排入 {rules.filingYear} 年預算
+              明年（{rules.filingYear} 年 5 月）繳納 · 排入 {rules.filingYear} 年預算
             </span>
             <span
               style={{
@@ -371,7 +371,7 @@ export function TaiwanTaxPanel({
                 color: "#fcd34d",
               }}
             >
-              🏛️ {rules.sourceLabel}
+              {rules.sourceLabel}
             </span>
           </h4>
           <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 4, lineHeight: 1.45 }}>
@@ -419,7 +419,7 @@ export function TaiwanTaxPanel({
               color: showRulesEditor ? "#7dd3fc" : "#cbd5e1",
             }}
           >
-            ⚙️ 稅制版本 ({(taxRuleVersions?.length ?? 3)}版)
+            稅制版本 ({(taxRuleVersions?.length ?? 3)}版)
           </button>
 
           <a
@@ -437,7 +437,7 @@ export function TaiwanTaxPanel({
             }}
             title="另開財政部稅務入口網綜合所得稅線上試算頁核對"
           >
-            🏛️ 財政部試算核對 ↗
+            財政部試算核對 ↗
           </a>
 
           <button
@@ -463,7 +463,7 @@ export function TaiwanTaxPanel({
             color: "#bae6fd",
           }}
         >
-          🏛️ {mofStatusMsg}
+          {mofStatusMsg}
         </div>
       )}
 
@@ -483,7 +483,7 @@ export function TaiwanTaxPanel({
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <span style={{ fontSize: 12, fontWeight: 800, color: "#7dd3fc" }}>
-              ⚙️ 綜合所得稅生效版本管理（系統依所得年度自動切換對應生效公式）
+              綜合所得稅生效版本管理（系統依所得年度自動切換對應生效公式）
             </span>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               {(taxRuleVersions ?? []).map((ver) => {
@@ -654,7 +654,7 @@ export function TaiwanTaxPanel({
                 fontWeight: 700,
               }}
             >
-              {saveRuleVersionMutation.isPending ? "儲存中…" : `💾 儲存 ${editEffYear} 年起生效版本`}
+              {saveRuleVersionMutation.isPending ? "儲存中…" : `儲存 ${editEffYear} 年起生效版本`}
             </button>
           </div>
         </div>
@@ -1023,7 +1023,7 @@ export function TaiwanTaxPanel({
               }}
             >
               <div style={{ fontSize: 11.5, fontWeight: 700, color: "#cbd5e1", marginBottom: 6 }}>
-                📊 各年度所得稅與「實際繳稅年度（排入該年預算）」對照表
+                各年度所得稅與「實際繳稅年度（排入該年預算）」對照表
               </div>
               <table
                 style={{
@@ -1104,7 +1104,7 @@ export function TaiwanTaxPanel({
             <div style={{ fontSize: 11.5, color: "#34d399" }}>
               {actionMsg
                 ? `✓ ${actionMsg}`
-                : `⚡ ${targetYear} 年所得稅已自動排入「${rules.filingYear} 年預算 · 綜合所得稅（${targetYear}年度所得）」（${rules.filingYear} 年 5 月繳納 · 🎁 獎金支付）`}
+                : `${targetYear} 年所得稅已自動排入「${rules.filingYear} 年預算 · 綜合所得稅（${targetYear}年度所得）」（${rules.filingYear} 年 5 月繳納 · 獎金支付）`}
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button
@@ -1124,8 +1124,8 @@ export function TaiwanTaxPanel({
                 {saveMutation.isPending || applyBudgetMutation.isPending
                   ? "儲存中…"
                   : installmentCount <= 1
-                    ? `💾 儲存並同步至 ${rules.filingYear} 年 5 月預算`
-                    : `💾 儲存並同步至 ${rules.filingYear} 年 6 月起分 ${installmentCount} 期`}
+                    ? `儲存並同步至 ${rules.filingYear} 年 5 月預算`
+                    : `儲存並同步至 ${rules.filingYear} 年 6 月起分 ${installmentCount} 期`}
               </button>
             </div>
           </div>
