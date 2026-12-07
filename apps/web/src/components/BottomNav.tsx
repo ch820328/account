@@ -8,10 +8,10 @@ type Item = { href: string; label: string; icon: string };
 
 const ITEMS: Item[] = [
   { href: "/", label: "儀表板", icon: "📊" },
+  { href: "/entry", label: "快記", icon: "⚡" },
   { href: "/transactions", label: "明細", icon: "💸" },
-  { href: "/accounts", label: "帳戶", icon: "🏦" },
   { href: "/budgets", label: "預算", icon: "📅" },
-  { href: "/reports", label: "報告", icon: "📋" },
+  { href: "/reports", label: "對帳", icon: "📋" },
 ];
 
 export function BottomNav() {

@@ -38,9 +38,12 @@ export function Sidebar() {
     { label: "預算管理", href: "/budgets", icon: "📅" },
     { label: "薪資管理", href: "/payroll", icon: "💼" },
     { label: "帳戶管理", href: "/accounts", icon: "🏦" },
+    { label: "淨資產", href: "/net-worth", icon: "📈" },
     { label: "借貸管理", href: "/lending", icon: "🤝" },
-    { label: "年度報告", href: "/reports", icon: "📊" },
-    { label: "分類設定", href: "/categories", icon: "🏷️" },
+    { label: "年度報告", href: "/reports", icon: "📋" },
+    { label: "查帳稽核", href: "/audit", icon: "🔎" },
+    { label: "單據發票", href: "/attachments", icon: "🧾" },
+    { label: "分類規則", href: "/categories", icon: "🏷️" },
     { label: "系統設定", href: "/settings", icon: "⚙️" },
   ];
 
