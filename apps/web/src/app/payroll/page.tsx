@@ -3,7 +3,6 @@
 import { DatePicker } from "@/components/DatePicker";
 import { PayrollTab } from "@/components/schedule/PayrollTab";
 import { RsuTab } from "@/components/schedule/RsuTab";
-import { TopBar } from "@/components/TopBar";
 import { SkeletonPayrollPage } from "@/components/Skeleton";
 import { useSession } from "@/lib/auth-client";
 import { trpc } from "@/lib/trpc";
@@ -188,7 +187,6 @@ export default function PayrollPage() {
   if (isPending || !session?.user) {
     return (
       <>
-        <TopBar />
         <SkeletonPayrollPage />
       </>
     );
@@ -244,7 +242,6 @@ export default function PayrollPage() {
 
   return (
     <>
-      <TopBar />
       <div className="container">
         <div
           style={{

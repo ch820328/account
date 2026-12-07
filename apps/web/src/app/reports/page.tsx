@@ -3,7 +3,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { TopBar } from "@/components/TopBar";
 import { Amount } from "@/components/Amount";
 import { LineChart, DonutChart, type DonutSegment } from "@/components/Charts";
 import { SkeletonList, SkeletonReportsPage } from "@/components/Skeleton";
@@ -310,7 +309,6 @@ export default function ReportsPage() {
   if (isPending || !session?.user || (annualBreakdownQuery.isLoading && !annualBreakdownQuery.data)) {
     return (
       <>
-        <TopBar />
         <SkeletonReportsPage />
       </>
     );
@@ -431,7 +429,6 @@ export default function ReportsPage() {
 
   return (
     <>
-      <TopBar />
       <div className="container" style={{ paddingBottom: 60 }}>
         {/* Header & Year Navigation Toolbar */}
         <div

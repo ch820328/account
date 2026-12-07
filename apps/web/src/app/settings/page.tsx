@@ -1,6 +1,4 @@
 "use client";
-
-import { TopBar } from "@/components/TopBar";
 import { ExportDataButtons } from "@/components/transactions/BulkActionBar";
 import { authClient, useSession } from "@/lib/auth-client";
 import { fmt } from "@/lib/format";
@@ -75,7 +73,6 @@ export default function SettingsPage() {
   if (isPending || !session?.user) {
     return (
       <>
-        <TopBar />
         <div className="container">
           <Skeleton width={120} height={28} style={{ marginBottom: 20 }} />
           <SkeletonList rows={3} />
@@ -116,7 +113,6 @@ export default function SettingsPage() {
 
   return (
     <>
-      <TopBar />
       <div className="container">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
           <h2 style={{ marginTop: 0, marginBottom: 0 }}>設定與系統安全</h2>

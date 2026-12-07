@@ -1,14 +1,22 @@
 "use client";
 
+import { signOut, useSession } from "@/lib/auth-client";
+import { trpc } from "@/lib/trpc";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useState, useEffect } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 
 export function Sidebar() {
   const pathname = usePathname();
+  const router = useRouter();
+  const { data: session } = useSession();
   const [isCollapsed, setIsCollapsed] = useState(false);
 
-  // Load persistence from localStorage
+  const fxQuery = trpc.accounts.activeFxRates.useQuery(undefined, {
+    enabled: !!session?.user,
+    staleTime: 60 * 60 * 1000,
+  });
+
   useEffect(() => {
     try {
       const saved = localStorage.getItem("sidebar:collapsed");
@@ -19,6 +27,8 @@ export function Sidebar() {
       // ignore SSR or localStorage access issues
     }
   }, []);
+
+  if (pathname === "/login") return null;
 
   const toggleCollapse = () => {
     setIsCollapsed((prev) => {
@@ -55,7 +65,7 @@ export function Sidebar() {
             <div className="brand-logo">🔥</div>
             <div>
               <div className="brand-title">Accounting</div>
-              <div className="brand-subtitle">Firefly III Edition</div>
+              <div className="brand-subtitle">個人財務系統</div>
             </div>
           </div>
         )}
@@ -94,10 +104,46 @@ export function Sidebar() {
         })}
       </nav>
 
-      <div className="sidebar-footer">
-        <div className="security-badge" title="自託管高隱私模式">
-          <span>{isCollapsed ? "🔒" : "🔒 自託管高隱私模式"}</span>
-        </div>
+      <div className="sidebar-footer" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {!isCollapsed && session?.user && fxQuery.data && fxQuery.data.rates.length > 0 && (
+          <div
+            style={{
+              fontSize: 11,
+              color: "var(--muted)",
+              background: "rgba(255, 255, 255, 0.03)",
+              padding: "6px 8px",
+              borderRadius: 8,
+              border: "1px solid rgba(255,255,255,0.06)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 2,
+            }}
+          >
+            <span style={{ fontWeight: 600, fontSize: 10.5, opacity: 0.8 }}>即時匯率</span>
+            {fxQuery.data.rates.map((r) => (
+              <span key={r.currency} className="number-mono">
+                {r.currency}/{fxQuery.data.base}: {r.rate.toFixed(4)}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {session?.user && (
+          <button
+            type="button"
+            className="sidebar-link"
+            style={{ width: "100%", border: "none", background: "transparent", cursor: "pointer", textAlign: "left" }}
+            title="登出"
+            onClick={async () => {
+              await signOut();
+              router.push("/login");
+              router.refresh();
+            }}
+          >
+            <span className="sidebar-icon">🚪</span>
+            {!isCollapsed && <span className="sidebar-label">登出</span>}
+          </button>
+        )}
       </div>
     </aside>
   );

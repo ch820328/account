@@ -2,7 +2,6 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { TopBar } from "@/components/TopBar";
 import { SkeletonAuditPage, SkeletonList } from "@/components/Skeleton";
 import { EditTransactionModal } from "@/components/credit/EditCreditTransactionModal";
 import type { TransactionRow } from "@/components/TransactionList";
@@ -147,7 +146,6 @@ export default function AuditPage() {
   if (isPending || !session?.user) {
     return (
       <>
-        <TopBar />
         <SkeletonAuditPage />
       </>
     );
@@ -155,7 +153,6 @@ export default function AuditPage() {
 
   return (
     <>
-      <TopBar />
       <div className="container" style={{ paddingBottom: 60 }}>
         {/* Header */}
         <div

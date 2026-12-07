@@ -17,7 +17,6 @@
     "@acc/core": "workspace:*",
     "@acc/db": "workspace:*",
     "@acc/money": "workspace:*",
-    "@acc/rpc": "workspace:*",
     "@tanstack/react-query": "^5.62.0",
     "@trpc/client": "^11.0.0",
     "@trpc/react-query": "^11.0.0",

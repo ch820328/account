@@ -3,7 +3,7 @@
 import React from "react";
 import { Amount } from "@/components/Amount";
 import type { TransactionRow } from "@/components/TransactionList";
-import { formatDayHeader, isInstallmentTx, type DayGroup } from "@/lib/credit-grouping";
+import { formatDayHeader, isInstallmentTx, type DayGroup } from "@acc/core/credit-grouping";
 import { CreditTransactionRowItem } from "./CreditTransactionRowItem";
 
 interface CategoryLike {
@@ -14,7 +14,7 @@ interface CategoryLike {
 }
 
 interface CreditDayGroupCardProps {
-  group: DayGroup;
+  group: DayGroup<TransactionRow>;
   badgeColor: string;
   categories: CategoryLike[];
   onOpenPicker: (target: {

@@ -1,7 +1,6 @@
 "use client";
 
 import { AmountInput } from "@/components/AmountInput";
-import { TopBar } from "@/components/TopBar";
 import { SkeletonAccountsPage, SkeletonCard } from "@/components/Skeleton";
 import { AccountOptions } from "@/components/AccountOptions";
 import { useSession } from "@/lib/auth-client";
@@ -187,7 +186,6 @@ export default function AccountsPage() {
   if (isPending || !session?.user) {
     return (
       <>
-        <TopBar />
         <SkeletonAccountsPage />
       </>
     );
@@ -399,7 +397,6 @@ export default function AccountsPage() {
 
   return (
     <>
-      <TopBar />
       <div className="container">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12, marginBottom: 16 }}>
           <div>

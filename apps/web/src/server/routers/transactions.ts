@@ -877,9 +877,9 @@ export const transactionsRouter = router({
           sourceAccountId: t.accountId,
           transferAccountId: t.transferAccountId || undefined,
           categoryId: t.categoryId || undefined,
-          ruleId: t.recurringRuleId || undefined,
+          ruleId: undefined as string | undefined,
           loanScheduleId: t.loanPaymentScheduleId || undefined,
-          installmentScheduleId: t.installmentScheduleId || undefined,
+          installmentScheduleId: undefined as string | undefined,
           paid: true,
         };
       });

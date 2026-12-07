@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useRef } from "react";
-import { TopBar } from "@/components/TopBar";
 import { SkeletonList } from "@/components/Skeleton";
 import { Amount } from "@/components/Amount";
 import { useAuthGuard } from "@/lib/use-auth-guard";
@@ -116,7 +115,6 @@ export default function AttachmentsPage() {
 
   return (
     <>
-      <TopBar />
       <div style={{ maxWidth: 1200, margin: "0 auto", padding: "24px 20px" }}>
         {/* Header */}
         <div style={{ marginBottom: 24 }}>

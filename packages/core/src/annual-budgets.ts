@@ -9,10 +9,8 @@ import {
   loanPaymentTiers,
   loanRateAdjustments,
   forecastSettings,
-  recurringRules,
   payrollProfiles,
   payrollLines,
-  installmentSchedules,
   attachments,
   type Database,
 } from "@acc/db";
@@ -1475,13 +1473,7 @@ export async function computeCashflowProjection(
     ? userAccounts.filter((a) => a.id === accountId)
     : userAccounts.filter((a) => a.type === "bank" || a.type === "cash" || a.type === "wallet");
 
-  // 2. Fetch active recurring rules
-  const recurrings = await db
-    .select()
-    .from(recurringRules)
-    .where(and(eq(recurringRules.userId, userId), eq(recurringRules.active, true)));
-
-  // 3. Fetch active payroll profiles & lines in a single batch (no N+1 queries)
+  // 2. Fetch active payroll profiles & lines in a single batch (no N+1 queries)
   const payrolls = await db
     .select()
     .from(payrollProfiles)
@@ -1511,13 +1503,7 @@ export async function computeCashflowProjection(
     payrollMap.set(p.depositAccountId, (payrollMap.get(p.depositAccountId) ?? 0n) + totals.netMinor);
   }
 
-  // 4. Fetch installment schedules
-  const installments = await db
-    .select()
-    .from(installmentSchedules)
-    .where(and(eq(installmentSchedules.userId, userId), eq(installmentSchedules.active, true)));
-
-  // 5. Fetch all annual budgets
+  // 3. Fetch all annual budgets
   const budgetListResult = await computeAnnualBudgetList(db, userId, targetYear);
   const budgetItems = budgetListResult.items;
 
@@ -1562,24 +1548,8 @@ export async function computeCashflowProjection(
     const accBreakdowns = targetAccounts.map((acc) => {
       const startingBal = runningBalance.get(acc.id) ?? 0n;
 
-      let accInflow = payrollMap.get(acc.id) ?? 0n;
-      for (const r of recurrings) {
-        if (r.kind === "income" && r.accountId === acc.id) {
-          accInflow += r.amountMinor;
-        }
-      }
-
-      let accFixedOutflow = 0n;
-      for (const r of recurrings) {
-        if (r.kind === "expense" && r.accountId === acc.id) {
-          accFixedOutflow += r.amountMinor;
-        }
-      }
-      for (const inst of installments) {
-        if (inst.accountId === acc.id) {
-          accFixedOutflow += inst.amountMinor;
-        }
-      }
+      const accInflow = payrollMap.get(acc.id) ?? 0n;
+      const accFixedOutflow = 0n;
 
       const accBudgetOutflow = accountBudgetMonthlyMap.get(acc.id)?.get(m) ?? 0n;
       const accNet = accInflow - (accFixedOutflow + accBudgetOutflow);

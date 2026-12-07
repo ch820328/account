@@ -164,39 +164,6 @@ export const categories = pgTable("categories", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const recurringRules = pgTable("recurring_rules", {
-  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  userId: text("user_id")
-    .notNull()
-    .references(() => user.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  kind: text("kind").notNull().$type<(typeof RECURRING_KINDS)[number]>(),
-  accountId: uuid("account_id")
-    .notNull()
-    .references(() => accounts.id, { onDelete: "cascade" }),
-  // For scheduled transfers: the destination account.
-  transferAccountId: uuid("transfer_account_id").references(() => accounts.id, {
-    onDelete: "set null",
-  }),
-  categoryId: uuid("category_id").references(() => categories.id, { onDelete: "set null" }),
-  amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
-  currency: char("currency", { length: 3 }).notNull(),
-  frequency: text("frequency").notNull().$type<(typeof FREQUENCIES)[number]>(),
-  interval: integer("interval").notNull().default(1),
-  dayOfMonth: integer("day_of_month"),
-  weekday: integer("weekday"),
-  anchorDate: date("anchor_date").notNull(),
-  nextRunDate: date("next_run_date").notNull(),
-  endDate: date("end_date"),
-  note: text("note"),
-  active: boolean("active").notNull().default(true),
-  autoCommit: boolean("auto_commit").notNull().default(true),
-  sortOrder: integer("sort_order").notNull().default(0),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => ({
-  userIdx: index("recurring_rules_user_idx").on(t.userId),
-}));
-
 /** Monthly payslip template: earnings + deductions → net deposit. */
 export const payrollProfiles = pgTable("payroll_profiles", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -382,28 +349,6 @@ export const loanRateAdjustments = pgTable(
   }),
 );
 
-/** Credit-card / consumer installment: monthly expense on a bank account. */
-export const installmentSchedules = pgTable("installment_schedules", {
-  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  userId: text("user_id")
-    .notNull()
-    .references(() => user.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  accountId: uuid("account_id")
-    .notNull()
-    .references(() => accounts.id, { onDelete: "cascade" }),
-  amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
-  currency: char("currency", { length: 3 }).notNull(),
-  dayOfMonth: integer("day_of_month").notNull().default(1),
-  nextRunDate: date("next_run_date").notNull(),
-  totalPeriods: integer("total_periods"),
-  completedPeriods: integer("completed_periods").notNull().default(0),
-  categoryId: uuid("category_id").references(() => categories.id, { onDelete: "set null" }),
-  active: boolean("active").notNull().default(true),
-  note: text("note"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
-
 /** Per-user defaults for cash-flow / net-worth projection. */
 export const forecastSettings = pgTable("forecast_settings", {
   userId: text("user_id")
@@ -516,26 +461,6 @@ export const netWorthSnapshots = pgTable(
   }),
 );
 
-/** Monthly living-expense estimate or actual (after bookkeeping). */
-export const monthlyForecasts = pgTable(
-  "monthly_forecasts",
-  {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    month: date("month").notNull(),
-    livingExpenseMinor: bigint("living_expense_minor", { mode: "bigint" }).notNull(),
-    actualExpenseMinor: bigint("actual_expense_minor", { mode: "bigint" }),
-    isActual: boolean("is_actual").notNull().default(false),
-    note: text("note"),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => ({
-    userMonthUnique: unique("monthly_forecasts_user_month_unique").on(t.userId, t.month),
-  }),
-);
-
 export const monthConfirmations = pgTable(
   "month_confirmations",
   {
@@ -588,13 +513,6 @@ export const transactions = pgTable(
       .notNull()
       .$type<(typeof TRANSACTION_SOURCES)[number]>()
       .default("manual"),
-    recurringRuleId: uuid("recurring_rule_id").references(() => recurringRules.id, {
-      onDelete: "set null",
-    }),
-    installmentScheduleId: uuid("installment_schedule_id").references(
-      () => installmentSchedules.id,
-      { onDelete: "set null" },
-    ),
     loanPaymentScheduleId: uuid("loan_payment_schedule_id").references(
       () => loanPaymentSchedules.id,
       { onDelete: "set null" },
@@ -881,8 +799,6 @@ export type Category = typeof categories.$inferSelect;
 export type NewCategory = typeof categories.$inferInsert;
 export type Transaction = typeof transactions.$inferSelect;
 export type NewTransaction = typeof transactions.$inferInsert;
-export type RecurringRule = typeof recurringRules.$inferSelect;
-export type NewRecurringRule = typeof recurringRules.$inferInsert;
 export type PayrollProfile = typeof payrollProfiles.$inferSelect;
 export type PayrollLine = typeof payrollLines.$inferSelect;
 export type RsuGrant = typeof rsuGrants.$inferSelect;
@@ -890,9 +806,7 @@ export type RsuVest = typeof rsuVests.$inferSelect;
 export type LoanPaymentSchedule = typeof loanPaymentSchedules.$inferSelect;
 export type LoanPaymentTier = typeof loanPaymentTiers.$inferSelect;
 export type LoanRateAdjustment = typeof loanRateAdjustments.$inferSelect;
-export type InstallmentSchedule = typeof installmentSchedules.$inferSelect;
 export type ForecastSettings = typeof forecastSettings.$inferSelect;
-export type MonthlyForecast = typeof monthlyForecasts.$inferSelect;
 export type NetWorthSnapshot = typeof netWorthSnapshots.$inferSelect;
 export type Instrument = typeof instruments.$inferSelect;
 export type Holding = typeof holdings.$inferSelect;

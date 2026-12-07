@@ -1,6 +1,4 @@
 "use client";
-
-import { TopBar } from "@/components/TopBar";
 import { SkeletonTransactionsPage } from "@/components/Skeleton";
 import { TransactionList } from "@/components/TransactionList";
 import { AccountOptions } from "@/components/AccountOptions";
@@ -27,7 +25,6 @@ export default function TransactionsPage() {
     <Suspense
       fallback={
         <>
-          <TopBar />
           <SkeletonTransactionsPage />
         </>
       }
@@ -306,7 +303,6 @@ function TransactionsInner() {
   if (!ready) {
     return (
       <>
-        <TopBar />
         <SkeletonTransactionsPage />
       </>
     );
@@ -314,7 +310,6 @@ function TransactionsInner() {
 
   return (
     <>
-      <TopBar />
       <div className="container">
         {/* Page Header */}
         <div

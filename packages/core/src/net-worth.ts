@@ -7,7 +7,6 @@ import {
   instruments,
   loanLedgerEntries,
   priceSnapshots,
-  recurringRules,
   transactions,
 } from "@acc/db";
 import { convert, fromDecimal, money, multiply } from "@acc/money";
@@ -271,16 +270,6 @@ export async function computeNetWorth(
     .from(transactions)
     .where(and(eq(transactions.userId, userId), gte(transactions.occurredAt, startOfMonth)));
 
-  const activeRecurring = await db
-    .select({
-      kind: recurringRules.kind,
-      amountMinor: recurringRules.amountMinor,
-      currency: recurringRules.currency,
-      nextRunDate: recurringRules.nextRunDate,
-    })
-    .from(recurringRules)
-    .where(and(eq(recurringRules.userId, userId), eq(recurringRules.active, true)));
-
   const cashflowByCurrency = new Map<
     string,
     { income: bigint; expense: bigint; projectedIncome: bigint; projectedExpense: bigint }
@@ -296,27 +285,6 @@ export async function computeNetWorth(
     if (row.type === "income") entry.income += row.amountMinor;
     else if (row.type === "expense") entry.expense += row.amountMinor;
     cashflowByCurrency.set(row.currency, entry);
-  }
-
-  const todayIso = getTaipeiDateIso(now);
-  const nowParts = getTaipeiDateParts(now);
-  const endOfMonthDay = new Date(Date.UTC(nowParts.year, nowParts.month, 0)).getUTCDate();
-  const endOfMonthIso = `${nowParts.year}-${String(nowParts.month).padStart(2, "0")}-${String(endOfMonthDay).padStart(2, "0")}`;
-
-  for (const rule of activeRecurring) {
-    // Only project rules whose next execution date is still upcoming in the current month.
-    // Rules that have already executed this month are already captured in `monthRows`.
-    if (rule.nextRunDate >= todayIso && rule.nextRunDate <= endOfMonthIso) {
-      const entry = cashflowByCurrency.get(rule.currency) ?? {
-        income: 0n,
-        expense: 0n,
-        projectedIncome: 0n,
-        projectedExpense: 0n,
-      };
-      if (rule.kind === "income") entry.projectedIncome += rule.amountMinor;
-      else if (rule.kind === "expense") entry.projectedExpense += rule.amountMinor;
-      cashflowByCurrency.set(rule.currency, entry);
-    }
   }
 
   const monthlyCashflow = Array.from(cashflowByCurrency.entries()).map(([currency, v]) => {

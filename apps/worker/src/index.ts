@@ -1,10 +1,8 @@
 import "dotenv/config";
 import {
   collectAllUsersFinancialRadar,
-  generateDueInstallments,
   generateDueLoanPayments,
   generateDuePayrolls,
-  generateDueRecurringTransactions,
   processDueRsuVests,
   generateDueDcaInvestments,
   recordJobRun,
@@ -125,15 +123,13 @@ function startCronJobs() {
     return `${written} 筆匯率更新`;
   });
 
-  // Generate due recurring transactions every day at 00:10.
+  // Generate due scheduled transactions every day at 00:10.
   schedule("recurring-generate", "10 0 * * *", async () => {
-    const recurring = await generateDueRecurringTransactions(db);
     const payroll = await generateDuePayrolls(db);
     const rsu = await processDueRsuVests(db);
-    const installments = await generateDueInstallments(db);
     const loans = await generateDueLoanPayments(db);
     const dca = await generateDueDcaInvestments(db);
-    return `定期=${recurring.created}, 薪資=${payroll.created}, RSU=${rsu.vested}, 分期=${installments.created}, 貸款=${loans.created}, 定投=${dca.created}`;
+    return `薪資=${payroll.created}, GSU=${rsu.vested}, 貸款=${loans.created}, 定投=${dca.created}`;
   });
 
   // Refresh instrument prices every weekday at 18:00 (after TW/US market data).

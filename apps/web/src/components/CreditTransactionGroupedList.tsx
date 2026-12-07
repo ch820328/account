@@ -7,7 +7,7 @@ import type { TransactionRow } from "@/components/TransactionList";
 import { trpc } from "@/lib/trpc";
 import { niceConfirm } from "@/lib/confirm";
 import { CategoryPickerModal } from "@/components/CategoryPickerModal";
-import { groupCreditTransactions } from "@/lib/credit-grouping";
+import { groupCreditTransactions } from "@acc/core/credit-grouping";
 import { CreditPeriodGroupCard } from "@/components/credit/CreditPeriodGroupCard";
 import { EditCreditTransactionModal } from "@/components/credit/EditCreditTransactionModal";
 

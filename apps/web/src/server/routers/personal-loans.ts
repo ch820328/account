@@ -1,5 +1,5 @@
 import { LOAN_LEDGER_KINDS, forecastSettings, loanLedgerEntries, transactions } from "@acc/db";
-import { signedLedgerAmount, updateForecastSettings } from "@acc/core";
+import { signedLedgerAmount } from "@acc/core";
 import { fromDecimal } from "@acc/money";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq } from "drizzle-orm";
@@ -208,9 +208,20 @@ export const personalLoansRouter = router({
   setNetWorthSetting: protectedProcedure
     .input(z.object({ include: z.boolean() }))
     .mutation(async ({ ctx, input }) => {
-      await updateForecastSettings(ctx.db, ctx.user.id, {
-        includeLendingInNetWorth: input.include,
-      });
+      await ctx.db
+        .insert(forecastSettings)
+        .values({
+          userId: ctx.user.id,
+          includeLendingInNetWorth: input.include,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: forecastSettings.userId,
+          set: {
+            includeLendingInNetWorth: input.include,
+            updatedAt: new Date(),
+          },
+        });
       return { includeInNetWorth: input.include };
     }),
 });

@@ -1,6 +1,4 @@
 "use client";
-
-import { TopBar } from "@/components/TopBar";
 import { Skeleton, SkeletonList } from "@/components/Skeleton";
 import { useSession } from "@/lib/auth-client";
 import { trpc } from "@/lib/trpc";
@@ -32,7 +30,6 @@ export default function CategoriesPage() {
   if (isPending || !session?.user) {
     return (
       <>
-        <TopBar />
         <div className="container">
           <Skeleton width={120} height={28} style={{ marginBottom: 20 }} />
           <div className="grid cols-2">
@@ -49,7 +46,6 @@ export default function CategoriesPage() {
 
   return (
     <>
-      <TopBar />
       <div className="container">
         <div className="row-inline" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 20 }}>
           <div>

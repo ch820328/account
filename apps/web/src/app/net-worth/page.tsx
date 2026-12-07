@@ -5,7 +5,6 @@ import { LineChart } from "@/components/Charts";
 import { DcaSchedulePanel } from "@/components/net-worth/DcaSchedulePanel";
 import { HoldingsRebalancePanel } from "@/components/net-worth/HoldingsRebalancePanel";
 import { Skeleton, SkeletonCard, SkeletonList } from "@/components/Skeleton";
-import { TopBar } from "@/components/TopBar";
 import { useSession } from "@/lib/auth-client";
 import { fmt, toMajor } from "@/lib/format";
 import { accountSideLabel } from "@/lib/labels";
@@ -65,7 +64,6 @@ export default function NetWorthPage() {
   if (isPending || !session?.user) {
     return (
       <>
-        <TopBar />
         <div className="container">
           <Skeleton width={120} height={28} style={{ marginBottom: 20 }} />
           <div className="grid cols-2" style={{ gap: 20 }}>
@@ -149,7 +147,6 @@ export default function NetWorthPage() {
 
   return (
     <>
-      <TopBar />
       <div className="container">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap", marginBottom: 18 }}>
           <div>

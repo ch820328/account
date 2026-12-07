@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { TopBar } from "@/components/TopBar";
 import { SkeletonBudgetsPage } from "@/components/Skeleton";
 import { useAuthGuard } from "@/lib/use-auth-guard";
 import { usePersistentTab } from "@/lib/use-persistent-tab";
@@ -81,7 +80,6 @@ export default function BudgetsPage() {
   if (!ready || (budgetsQuery.isLoading && !budgetsQuery.data)) {
     return (
       <>
-        <TopBar />
         <SkeletonBudgetsPage />
       </>
     );
@@ -170,7 +168,6 @@ export default function BudgetsPage() {
 
   return (
     <>
-      <TopBar />
       <div style={{ width: "100%", padding: "20px 4px" }}>
         {/* Header */}
         <div

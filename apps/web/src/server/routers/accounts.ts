@@ -1,4 +1,4 @@
-import { ACCOUNT_TYPES, accounts, auditLog, transactions, installmentSchedules, categories, monthConfirmations } from "@acc/db";
+import { ACCOUNT_TYPES, accounts, auditLog, transactions, categories, monthConfirmations } from "@acc/db";
 import {
   buildMonthRangeTxFilter,
   buildMonthTxFilter,
@@ -620,19 +620,7 @@ export const accountsRouter = router({
       const billingDay = acct.billingDay ?? 10;
       const repaymentDay = acct.repaymentDay ?? 25;
 
-      const schedules = await ctx.db
-        .select()
-        .from(installmentSchedules)
-        .where(and(eq(installmentSchedules.accountId, input.accountId), eq(installmentSchedules.active, true)));
-
-      let remainingInstallmentMinor = 0n;
-      for (const s of schedules) {
-        const total = s.totalPeriods ?? 0;
-        const completed = s.completedPeriods ?? 0;
-        if (total > completed) {
-          remainingInstallmentMinor += BigInt(total - completed) * s.amountMinor;
-        }
-      }
+      const remainingInstallmentMinor = 0n;
 
       const txs = await ctx.db
         .select({

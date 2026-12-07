@@ -3,7 +3,7 @@
 import React from "react";
 import { Amount } from "@/components/Amount";
 import type { TransactionRow } from "@/components/TransactionList";
-import type { PeriodGroup } from "@/lib/credit-grouping";
+import type { PeriodGroup } from "@acc/core/credit-grouping";
 import { CreditDayGroupCard } from "./CreditDayGroupCard";
 
 interface CategoryLike {
@@ -14,7 +14,7 @@ interface CategoryLike {
 }
 
 interface CreditPeriodGroupCardProps {
-  period: PeriodGroup;
+  period: PeriodGroup<TransactionRow>;
   isExpanded: boolean;
   onToggle: () => void;
   categories: CategoryLike[];

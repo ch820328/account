@@ -1,13 +1,11 @@
 import {
   type Database,
   forecastSettings,
-  installmentSchedules,
   loanPaymentSchedules,
   loanPaymentTiers,
   loanRateAdjustments,
   payrollLines,
   payrollProfiles,
-  recurringRules,
   rsuGrants,
   rsuVests,
 } from "@acc/db";
@@ -96,30 +94,6 @@ export async function upcomingScheduled(
   const end = addDaysIso(today, days);
   const items: UpcomingItem[] = [];
 
-  const rules = await db
-    .select()
-    .from(recurringRules)
-    .where(and(eq(recurringRules.userId, userId), eq(recurringRules.active, true)));
-  for (const r of rules) {
-    let curDate = r.nextRunDate;
-    while (curDate <= end) {
-      if (r.endDate && curDate > r.endDate) break;
-      items.push({
-        date: curDate,
-        name: r.name,
-        kind: r.kind,
-        amountMinor: r.amountMinor,
-        currency: r.currency,
-        sourceAccountId: (r.kind === "expense" || r.kind === "transfer") ? r.accountId : undefined,
-        transferAccountId: r.transferAccountId || undefined,
-        categoryId: r.categoryId || undefined,
-        ruleId: r.id,
-        autoCommit: r.autoCommit,
-      });
-      curDate = computeNextDateIso(curDate, r.frequency, r.interval || 1, r.dayOfMonth);
-    }
-  }
-
   const profiles = await db
     .select()
     .from(payrollProfiles)
@@ -152,31 +126,6 @@ export async function upcomingScheduled(
         });
         curDate = computeNextDateIso(curDate, "monthly", 1, p.dayOfMonth);
       }
-    }
-  }
-
-  const installments = await db
-    .select()
-    .from(installmentSchedules)
-    .where(and(eq(installmentSchedules.userId, userId), eq(installmentSchedules.active, true)));
-  for (const i of installments) {
-    let curDate = i.nextRunDate;
-    let completed = i.completedPeriods;
-    const total = i.totalPeriods;
-    while (curDate <= end) {
-      if (total != null && completed >= total) break;
-      items.push({
-        date: curDate,
-        name: i.name,
-        kind: "expense",
-        amountMinor: i.amountMinor,
-        currency: i.currency,
-        sourceAccountId: i.accountId,
-        categoryId: i.categoryId || undefined,
-        installmentScheduleId: i.id,
-      });
-      completed++;
-      curDate = computeNextDateIso(curDate, "monthly", 1, i.dayOfMonth);
     }
   }
 

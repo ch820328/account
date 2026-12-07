@@ -7,7 +7,6 @@ import { useSession } from "@/lib/auth-client";
 import { todayYearMonth } from "@/lib/labels";
 
 import dynamic from "next/dynamic";
-import { TopBar } from "@/components/TopBar";
 import { TransactionList } from "@/components/TransactionList";
 import { CreditTransactionGroupedList } from "@/components/CreditTransactionGroupedList";
 import { CreditCardSelector } from "@/components/CreditCardSelector";
@@ -350,7 +349,6 @@ export default function HomePage() {
   if (isPending || !session?.user) {
     return (
       <>
-        <TopBar />
         <SkeletonDashboard />
       </>
     );
@@ -358,7 +356,6 @@ export default function HomePage() {
 
   return (
     <>
-      <TopBar />
       <div style={{ width: "100%", margin: "0 auto", padding: "20px 4px 90px" }}>
         
         {/* Month Selector & Page Title Header */}

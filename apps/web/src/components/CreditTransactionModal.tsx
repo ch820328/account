@@ -127,7 +127,6 @@ export function CreditTransactionModal({
   };
 
   const createTransaction = trpc.transactions.create.useMutation();
-  const createInstallment = trpc.installments.create.useMutation();
 
   if (!open) return null;
 
@@ -145,50 +144,24 @@ export function CreditTransactionModal({
     setSubmitting(true);
 
     try {
-      if (mode === "single") {
-        if (!amount || parseFloat(amount) <= 0) {
-          setError("請輸入大於 0 的消費金額");
-          setSubmitting(false);
-          return;
-        }
-
-        const occurredDate = new Date(`${date}T12:00:00`);
-
-        await createTransaction.mutateAsync({
-          accountId,
-          categoryId: categoryId || undefined,
-          type: "expense",
-          amount,
-          currency: selectedCard?.currency || "TWD",
-          occurredAt: occurredDate,
-          note: note.trim() || undefined,
-          statementMonth: statementMonth.trim() || undefined,
-        });
-      } else {
-        // Installment
-        if (!instName.trim()) {
-          setError("請輸入分期項目名稱");
-          setSubmitting(false);
-          return;
-        }
-        if (!instPeriodAmount || parseFloat(instPeriodAmount) <= 0) {
-          setError("請輸入每期分期金額");
-          setSubmitting(false);
-          return;
-        }
-
-        await createInstallment.mutateAsync({
-          accountId,
-          name: instName.trim(),
-          amount: instPeriodAmount,
-          currency: selectedCard?.currency || "TWD",
-          totalPeriods: instPeriods,
-          dayOfMonth: instDayOfMonth,
-          firstMonth: instFirstMonth.trim() || undefined,
-          categoryId: instCategoryId || undefined,
-          note: instNote.trim() || undefined,
-        });
+      if (!amount || parseFloat(amount) <= 0) {
+        setError("請輸入大於 0 的消費金額");
+        setSubmitting(false);
+        return;
       }
+
+      const occurredDate = new Date(`${date}T12:00:00`);
+
+      await createTransaction.mutateAsync({
+        accountId,
+        categoryId: categoryId || undefined,
+        type: "expense",
+        amount,
+        currency: selectedCard?.currency || "TWD",
+        occurredAt: occurredDate,
+        note: note.trim() || undefined,
+        statementMonth: statementMonth.trim() || undefined,
+      });
 
       // Invalidate queries
       await Promise.all([
@@ -196,7 +169,6 @@ export function CreditTransactionModal({
         utils.transactions.upcoming.invalidate(),
         utils.transactions.monthlyBreakdown.invalidate(),
         utils.accounts.listWithBalances.invalidate(),
-        utils.installments.list.invalidate(),
         utils.netWorth.summary.invalidate(),
       ]);
 
@@ -266,7 +238,7 @@ export function CreditTransactionModal({
               <span>💳</span> 新增信用卡消費
             </h3>
             <p className="muted" style={{ margin: "4px 0 0", fontSize: 12 }}>
-              手動記錄單筆信用卡刷卡消費，或建立多期分期付款排程
+              手動記錄單筆信用卡刷卡消費
             </p>
           </div>
           <button
@@ -276,50 +248,6 @@ export function CreditTransactionModal({
             onClick={onClose}
           >
             ✕
-          </button>
-        </div>
-
-        {/* Tab Switcher: Single vs Installment */}
-        <div
-          style={{
-            display: "flex",
-            borderBottom: "1px solid var(--border)",
-            background: "rgba(0, 0, 0, 0.2)",
-            padding: "6px 24px",
-            gap: 12,
-          }}
-        >
-          <button
-            type="button"
-            className="btn ghost"
-            style={{
-              padding: "7px 18px",
-              fontSize: 13,
-              fontWeight: mode === "single" ? 700 : 500,
-              background: mode === "single" ? "rgba(99, 102, 241, 0.25)" : "transparent",
-              border: mode === "single" ? "1px solid var(--primary)" : "1px solid transparent",
-              color: mode === "single" ? "var(--fg)" : "var(--muted)",
-              borderRadius: 8,
-            }}
-            onClick={() => setMode("single")}
-          >
-            🛒 一般單筆刷卡
-          </button>
-          <button
-            type="button"
-            className="btn ghost"
-            style={{
-              padding: "7px 18px",
-              fontSize: 13,
-              fontWeight: mode === "installment" ? 700 : 500,
-              background: mode === "installment" ? "rgba(99, 102, 241, 0.25)" : "transparent",
-              border: mode === "installment" ? "1px solid var(--primary)" : "1px solid transparent",
-              color: mode === "installment" ? "var(--fg)" : "var(--muted)",
-              borderRadius: 8,
-            }}
-            onClick={() => setMode("installment")}
-          >
-            📅 信用卡分期付款排程
           </button>
         </div>
 

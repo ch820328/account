@@ -1,7 +1,6 @@
 "use client";
 
 import { Amount } from "@/components/Amount";
-import { TopBar } from "@/components/TopBar";
 import { Skeleton, SkeletonList } from "@/components/Skeleton";
 import { AccountOptions } from "@/components/AccountOptions";
 import { AmountInput } from "@/components/AmountInput";
@@ -74,7 +73,6 @@ export default function LendingPage() {
   if (!ready) {
     return (
       <>
-        <TopBar />
         <div className="container">
           <Skeleton width={120} height={28} style={{ marginBottom: 20 }} />
           <SkeletonList rows={4} />
@@ -88,7 +86,6 @@ export default function LendingPage() {
 
   return (
     <>
-      <TopBar />
       <div className="container">
         <h2 style={{ marginTop: 0 }}>借貸管理</h2>
         <p className="muted" style={{ margin: "0 0 16px" }}>
