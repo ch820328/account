@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { CategoryOptions } from "@/components/CategoryOptions";
+import { SplitAndTagModal } from "@/components/transactions/SplitAndTagModal";
 import type { TransactionRow } from "@/components/TransactionList";
 
 interface CategoryLike {
@@ -38,6 +39,7 @@ export function EditCreditTransactionModal({
   const [categoryId, setCategoryId] = useState("");
   const [statementMonth, setStatementMonth] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [splitTagOpen, setSplitTagOpen] = useState(false);
 
   const updateMutation = trpc.transactions.update.useMutation({
     onSuccess: async () => {
@@ -445,31 +447,50 @@ export function EditCreditTransactionModal({
           )}
 
           {/* Actions */}
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)", flexWrap: "wrap" }}>
             <button
               type="button"
               className="btn ghost"
-              onClick={onClose}
-              disabled={updateMutation.isPending}
+              style={{ fontSize: 12.5 }}
+              onClick={() => setSplitTagOpen(true)}
             >
-              取消
+              🏷️ 標籤 / 單筆拆帳
             </button>
-            <button
-              type="submit"
-              className="btn"
-              disabled={updateMutation.isPending}
-              style={{
-                background: updateMutation.isPending ? "var(--muted)" : "var(--primary)",
-                color: "#fff",
-                fontWeight: 700,
-                padding: "8px 20px",
-              }}
-            >
-              {updateMutation.isPending ? "儲存中..." : "儲存修改"}
-            </button>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={onClose}
+                disabled={updateMutation.isPending}
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="btn"
+                disabled={updateMutation.isPending}
+                style={{
+                  background: updateMutation.isPending ? "var(--muted)" : "var(--primary)",
+                  color: "#fff",
+                  fontWeight: 700,
+                  padding: "8px 20px",
+                }}
+              >
+                {updateMutation.isPending ? "儲存中..." : "儲存修改"}
+              </button>
+            </div>
           </div>
         </form>
       </div>
+      {splitTagOpen && (
+        <SplitAndTagModal
+          transactionId={transaction.id}
+          title={transaction.note || transaction.statementSummary || "交易明細"}
+          amountMinor={transaction.amountMinor}
+          currency={transaction.currency}
+          onClose={() => setSplitTagOpen(false)}
+        />
+      )}
     </div>
   );
 }

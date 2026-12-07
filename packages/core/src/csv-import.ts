@@ -1,8 +1,9 @@
-import { type Database, accounts, annualBudgets, categories, transactions } from "@acc/db";
-import { and, eq, gte, isNull, lt, lte, ne, or } from "drizzle-orm";
+import { type Database, accounts, annualBudgets, categories, categorizationRules, transactions } from "@acc/db";
+import { and, asc, eq, gte, isNull, lt, lte, ne, or } from "drizzle-orm";
 import { matchAnnualBudgetTx, parseMatchKeywords } from "./annual-budgets";
 import { guessCategoryFromMerchant } from "./categories";
 import { getTaipeiDateIso, getTaipeiDateParts } from "./dates";
+import { matchCategorizationRule } from "./rules-and-export";
 
 export interface CsvImportRowInput {
   occurredAt: string | Date;
@@ -249,7 +250,7 @@ export async function importAccountTransactions(
   const queryStart = new Date(minTs - 2 * 86400 * 1000);
   const queryEnd = new Date(maxTs + 2 * 86400 * 1000);
 
-  const [existingTxs, userCategories] = await Promise.all([
+  const [existingTxs, userCategories, userRules] = await Promise.all([
     db
       .select({
         id: transactions.id,
@@ -266,6 +267,7 @@ export async function importAccountTransactions(
         and(
           eq(transactions.userId, userId),
           eq(transactions.accountId, accountId),
+          isNull(transactions.deletedAt),
           gte(transactions.occurredAt, queryStart),
           lte(transactions.occurredAt, queryEnd),
         ),
@@ -274,7 +276,18 @@ export async function importAccountTransactions(
       .select({ id: categories.id, name: categories.name })
       .from(categories)
       .where(eq(categories.userId, userId)),
+    db
+      .select()
+      .from(categorizationRules)
+      .where(and(eq(categorizationRules.userId, userId), eq(categorizationRules.enabled, true)))
+      .orderBy(asc(categorizationRules.priority)),
   ]);
+
+  const classifyText = (text: string) => {
+    const ruleHit = matchCategorizationRule(text, userRules);
+    if (ruleHit) return { categoryId: ruleHit.categoryId, noteOverride: ruleHit.noteOverride };
+    return { categoryId: guessCategoryFromMerchant(text, userCategories), noteOverride: null };
+  };
 
   // Index existing transactions by Taipei date + amount for fast lookup, plus keep list for ±24h tolerance
   const existingByAmount = new Map<string, typeof existingTxs>();
@@ -365,7 +378,7 @@ export async function importAccountTransactions(
             : matchedSummary;
         const nextCat =
           hasBetterSummary || !matched.categoryId
-            ? guessCategoryFromMerchant(upgradedSummary ?? "", userCategories) ?? matched.categoryId
+            ? classifyText(upgradedSummary ?? "").categoryId ?? matched.categoryId
             : matched.categoryId;
         toUpdate.push({
           id: matched.id,
@@ -380,16 +393,17 @@ export async function importAccountTransactions(
       continue;
     }
 
+    const classified = classifyText(summaryTrimmed);
     toInsert.push({
       userId,
       accountId,
-      categoryId: guessCategoryFromMerchant(summaryTrimmed, userCategories),
+      categoryId: classified.categoryId,
       type: row.type ?? "expense",
       amountMinor,
       currency: row.currency || acct.currency,
       occurredAt: d,
       statementSummary: summaryTrimmed || null,
-      note: userNoteTrimmed || null,
+      note: userNoteTrimmed || classified.noteOverride || null,
       source: inferCsvTransactionSource(summaryTrimmed, defaultSource),
       statementMonth: incomingStmt,
     });

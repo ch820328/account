@@ -1,5 +1,5 @@
-import { type Database, accounts, categories, transactions } from "@acc/db";
-import { and, asc, eq, ne, or } from "drizzle-orm";
+import { type Database, accounts, categories, transactions, transactionSplits } from "@acc/db";
+import { and, asc, eq, inArray, ne, or } from "drizzle-orm";
 import { isLiabilityAccount } from "./accounts";
 import { normalizeNoteForDedup } from "./csv-import";
 import { getBaseCurrency } from "./currency";
@@ -489,6 +489,7 @@ export async function monthCategoryTotals(
     db.select().from(categories).where(eq(categories.userId, userId)),
     db
       .select({
+        id: transactions.id,
         type: transactions.type,
         categoryId: transactions.categoryId,
         amountMinor: transactions.amountMinor,
@@ -510,10 +511,35 @@ export async function monthCategoryTotals(
       ),
   ]);
 
+  // Expand any split transactions into their sub-category legs
+  const txIds = rows.map((r) => r.id);
+  const splitRows =
+    txIds.length > 0
+      ? await db
+          .select({
+            transactionId: transactionSplits.transactionId,
+            categoryId: transactionSplits.categoryId,
+            amountMinor: transactionSplits.amountMinor,
+          })
+          .from(transactionSplits)
+          .where(inArray(transactionSplits.transactionId, txIds))
+      : [];
+  const splitsByTxId = new Map<string, typeof splitRows>();
+  for (const sp of splitRows) {
+    const arr = splitsByTxId.get(sp.transactionId) ?? [];
+    arr.push(sp);
+    splitsByTxId.set(sp.transactionId, arr);
+  }
+  const expandedRows = rows.flatMap((r) => {
+    const sp = splitsByTxId.get(r.id);
+    if (!sp || sp.length === 0) return [r];
+    return sp.map((s) => ({ ...r, categoryId: s.categoryId, amountMinor: s.amountMinor }));
+  });
+
   const catMap = new Map(allCats.map((c) => [c.id, c]));
 
   const byCatKey = new Map<string, CategoryTotal>();
-  for (const r of rows) {
+  for (const r of expandedRows) {
     let name = "未分類";
     let parentName = "待分類項目";
     const catId: string | null = r.categoryId;
@@ -579,6 +605,7 @@ export async function monthExpenseByCategoryId(
 
   const rows = await db
     .select({
+      id: transactions.id,
       type: transactions.type,
       amountMinor: transactions.amountMinor,
       currency: transactions.currency,
@@ -598,8 +625,32 @@ export async function monthExpenseByCategoryId(
       ),
     );
 
+  const txIds = rows.map((r) => r.id);
+  const splitRows =
+    txIds.length > 0
+      ? await db
+          .select({
+            transactionId: transactionSplits.transactionId,
+            categoryId: transactionSplits.categoryId,
+            amountMinor: transactionSplits.amountMinor,
+          })
+          .from(transactionSplits)
+          .where(inArray(transactionSplits.transactionId, txIds))
+      : [];
+  const splitsByTxId = new Map<string, typeof splitRows>();
+  for (const sp of splitRows) {
+    const arr = splitsByTxId.get(sp.transactionId) ?? [];
+    arr.push(sp);
+    splitsByTxId.set(sp.transactionId, arr);
+  }
+  const expandedRows = rows.flatMap((r) => {
+    const sp = splitsByTxId.get(r.id);
+    if (!sp || sp.length === 0) return [r];
+    return sp.map((s) => ({ ...r, categoryId: s.categoryId, amountMinor: s.amountMinor }));
+  });
+
   const byId = new Map<string, bigint>();
-  for (const r of rows) {
+  for (const r of expandedRows) {
     if (!r.categoryId) continue;
     const rawAmt = toBaseMinor(r.amountMinor, r.currency, base, rates);
     const signedAmt = r.type === "income" ? -rawAmt : rawAmt;
@@ -631,6 +682,7 @@ export async function categoryExpenseTotals(
   const yearStr = String(year);
   const rows = await db
     .select({
+      id: transactions.id,
       type: transactions.type,
       amountMinor: transactions.amountMinor,
       currency: transactions.currency,
@@ -650,8 +702,32 @@ export async function categoryExpenseTotals(
       ),
     );
 
+  const txIds = rows.map((r) => r.id);
+  const splitRows =
+    txIds.length > 0
+      ? await db
+          .select({
+            transactionId: transactionSplits.transactionId,
+            categoryId: transactionSplits.categoryId,
+            amountMinor: transactionSplits.amountMinor,
+          })
+          .from(transactionSplits)
+          .where(inArray(transactionSplits.transactionId, txIds))
+      : [];
+  const splitsByTxId = new Map<string, typeof splitRows>();
+  for (const sp of splitRows) {
+    const arr = splitsByTxId.get(sp.transactionId) ?? [];
+    arr.push(sp);
+    splitsByTxId.set(sp.transactionId, arr);
+  }
+  const expandedRows = rows.flatMap((r) => {
+    const sp = splitsByTxId.get(r.id);
+    if (!sp || sp.length === 0) return [r];
+    return sp.map((s) => ({ ...r, categoryId: s.categoryId, amountMinor: s.amountMinor }));
+  });
+
   const byCatKey = new Map<string, CategoryTotal>();
-  for (const r of rows) {
+  for (const r of expandedRows) {
     let name = "未分類";
     let parentName = "一般支出";
     const catId: string | null = r.categoryId;

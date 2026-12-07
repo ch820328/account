@@ -16,6 +16,8 @@ import { dcaRouter } from "./dca";
 import { attachmentsRouter } from "./attachments";
 import { quickButtonsRouter } from "./quick-buttons";
 import { annualBudgetsRouter } from "./annual-budgets";
+import { rulesRouter } from "./rules";
+import { tagsRouter } from "./tags";
 
 export const appRouter = router({
   accounts: accountsRouter,
@@ -35,6 +37,8 @@ export const appRouter = router({
   attachments: attachmentsRouter,
   quickButtons: quickButtonsRouter,
   annualBudgets: annualBudgetsRouter,
+  rules: rulesRouter,
+  tags: tagsRouter,
 });
 
 export type AppRouter = typeof appRouter;

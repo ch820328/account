@@ -9,6 +9,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { niceConfirm } from "@/lib/confirm";
 
 import { FIXED_EXPENSE_PILLARS, isFixedPillar, getPillarSortIndex } from "@/lib/categories";
+import { RulesManagerPanel } from "@/components/categories/RulesManagerPanel";
+import { TagsManagerPanel } from "@/components/categories/TagsManagerPanel";
 
 export default function CategoriesPage() {
   const { data: session, isPending } = useSession();
@@ -17,6 +19,7 @@ export default function CategoriesPage() {
 
   const categories = trpc.categories.list.useQuery(undefined, { enabled: !!session?.user });
   const [modalOpen, setModalOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"tree" | "rules" | "tags">("tree");
 
   const seedDefaults = trpc.categories.seedDefaults.useMutation({
     onSuccess: () => utils.categories.list.invalidate(),
@@ -55,26 +58,50 @@ export default function CategoriesPage() {
               支出以核心大類為根架構（含食衣住行育樂、家庭扶養、醫療保險、貸款、稅費與零用金），支援兩層子分類（如：稅費 ➔ 所得稅，或 貸款 ➔ 房貸支出）。
             </p>
           </div>
-          <div className="row-inline" style={{ gap: 10 }}>
-            <button
-              type="button"
-              className="btn"
-              style={{ background: "#2563eb", color: "#fff", padding: "10px 18px", fontWeight: "bold", fontSize: 14 }}
-              onClick={() => setModalOpen(true)}
-            >
-              ✏️ 編輯與管理分類 (開啟對話框)
-            </button>
-            <button
-              type="button"
-              className="btn ghost"
-              onClick={() => seedDefaults.mutate()}
-              disabled={seedDefaults.isPending}
-            >
-              {seedDefaults.isPending ? "補上中…" : "補齊預設分類"}
-            </button>
+          <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+            {([
+              { id: "tree", label: "📂 分類架構" },
+              { id: "rules", label: "⚙️ 自動分類規則" },
+              { id: "tags", label: "🏷️ 標籤管理" },
+            ] as const).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={activeTab === t.id ? "btn" : "btn ghost"}
+                style={{ padding: "8px 14px", fontSize: 13 }}
+                onClick={() => setActiveTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+            {activeTab === "tree" && (
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ background: "#2563eb", color: "#fff", padding: "8px 14px", fontWeight: "bold", fontSize: 13 }}
+                  onClick={() => setModalOpen(true)}
+                >
+                  ✏️ 編輯分類樹
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => seedDefaults.mutate()}
+                  disabled={seedDefaults.isPending}
+                >
+                  {seedDefaults.isPending ? "補上中…" : "補齊預設分類"}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
+        {activeTab === "rules" ? (
+          <RulesManagerPanel />
+        ) : activeTab === "tags" ? (
+          <TagsManagerPanel />
+        ) : (
         <div className="grid cols-2" style={{ marginTop: 16 }}>
           <div className="ff3-card">
             <div className="section-title" style={{ marginTop: 0, marginBottom: 14, fontSize: 16, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
@@ -89,6 +116,7 @@ export default function CategoriesPage() {
             <CategoryList items={income} />
           </div>
         </div>
+        )}
 
         {/* Multi-Level Tree Popup Modal */}
         {modalOpen && (

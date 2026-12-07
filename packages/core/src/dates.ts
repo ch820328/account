@@ -90,12 +90,15 @@ export function offsetMonthKey(monthStr: string, offsetMonths: number): string {
  */
 export function buildMonthTxFilter(monthStr: string): SQL {
   const { start, end } = getTaipeiMonthBounds(monthStr);
-  return or(
-    eq(transactions.statementMonth, monthStr),
-    and(
-      or(isNull(transactions.statementMonth), eq(transactions.statementMonth, "")),
-      gte(transactions.occurredAt, start),
-      lt(transactions.occurredAt, end),
+  return and(
+    isNull(transactions.deletedAt),
+    or(
+      eq(transactions.statementMonth, monthStr),
+      and(
+        or(isNull(transactions.statementMonth), eq(transactions.statementMonth, "")),
+        gte(transactions.occurredAt, start),
+        lt(transactions.occurredAt, end),
+      ),
     ),
   )!;
 }
@@ -108,23 +111,29 @@ export function buildMonthRangeTxFilter(startMonthStr: string, endMonthStr?: str
   const { start } = getTaipeiMonthBounds(startMonthStr);
   if (endMonthStr) {
     const { end } = getTaipeiMonthBounds(endMonthStr);
-    return or(
-      and(
-        gte(transactions.statementMonth, startMonthStr),
-        lte(transactions.statementMonth, endMonthStr),
-      ),
-      and(
-        or(isNull(transactions.statementMonth), eq(transactions.statementMonth, "")),
-        gte(transactions.occurredAt, start),
-        lt(transactions.occurredAt, end),
+    return and(
+      isNull(transactions.deletedAt),
+      or(
+        and(
+          gte(transactions.statementMonth, startMonthStr),
+          lte(transactions.statementMonth, endMonthStr),
+        ),
+        and(
+          or(isNull(transactions.statementMonth), eq(transactions.statementMonth, "")),
+          gte(transactions.occurredAt, start),
+          lt(transactions.occurredAt, end),
+        ),
       ),
     )!;
   }
-  return or(
-    gte(transactions.statementMonth, startMonthStr),
-    and(
-      or(isNull(transactions.statementMonth), eq(transactions.statementMonth, "")),
-      gte(transactions.occurredAt, start),
+  return and(
+    isNull(transactions.deletedAt),
+    or(
+      gte(transactions.statementMonth, startMonthStr),
+      and(
+        or(isNull(transactions.statementMonth), eq(transactions.statementMonth, "")),
+        gte(transactions.occurredAt, start),
+      ),
     ),
   )!;
 }

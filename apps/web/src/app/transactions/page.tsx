@@ -16,6 +16,8 @@ import { ImportCsvModal } from "@/components/ImportCsvModal";
 import { CreditTransactionGroupedList } from "@/components/CreditTransactionGroupedList";
 import { CreditCardSelector } from "@/components/CreditCardSelector";
 import { CreditTransactionModal } from "@/components/CreditTransactionModal";
+import { BulkActionBar, ExportDataButtons } from "@/components/transactions/BulkActionBar";
+import { SplitAndTagModal } from "@/components/transactions/SplitAndTagModal";
 
 const PAGE = 50;
 type Cursor = { occurredAt: string; id: string } | null;
@@ -47,10 +49,19 @@ function TransactionsInner() {
 
   // Shared filters
   const [categoryId, setCategoryId] = useState(params.get("category") ?? "");
+  const [tagId, setTagId] = useState(params.get("tag") ?? "");
   const [month, setMonth] = useState(initialMonth);
   const [search, setSearch] = useState("");
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [creditModalOpen, setCreditModalOpen] = useState(false);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [splitTarget, setSplitTarget] = useState<{
+    id: string;
+    title: string;
+    amountMinor: bigint;
+    currency: string;
+  } | null>(null);
 
   // Single view state (for viewing all transactions, incomes, transfers)
   const [type, setType] = useState<"" | "income" | "expense" | "transfer">(
@@ -69,6 +80,7 @@ function TransactionsInner() {
 
   const accounts = trpc.accounts.list.useQuery(undefined, { enabled: ready });
   const categories = trpc.categories.list.useQuery(undefined, { enabled: ready });
+  const tagsQuery = trpc.tags.list.useQuery(undefined, { enabled: ready });
   const upcoming = trpc.transactions.upcoming.useQuery(undefined, { enabled: ready });
   const utils = trpc.useUtils();
 
@@ -106,10 +118,11 @@ function TransactionsInner() {
       type: type || undefined,
       accountIds: singleAccountId ? (singleAccountId.includes(",") ? singleAccountId.split(",") : singleAccountId) : undefined,
       categoryId: categoryId || undefined,
+      tagId: tagId || undefined,
       month: month || undefined,
       search: search.trim() || undefined,
     }),
-    [type, singleAccountId, categoryId, month, search, currentSingleCursor],
+    [type, singleAccountId, categoryId, tagId, month, search, currentSingleCursor],
   );
   const singleList = trpc.transactions.list.useQuery(singleFilters, {
     enabled: ready && viewMode === "single",
@@ -123,10 +136,11 @@ function TransactionsInner() {
       accountIds: generalAccountId ? [generalAccountId] : undefined,
       excludeAccountTypes: generalAccountId ? undefined : (["credit"] as Array<"credit">),
       categoryId: categoryId || undefined,
+      tagId: tagId || undefined,
       month: month || undefined,
       search: search.trim() || undefined,
     }),
-    [generalAccountId, categoryId, month, search],
+    [generalAccountId, categoryId, tagId, month, search],
   );
   const generalList = trpc.transactions.list.useQuery(generalFilters, {
     enabled: ready && viewMode === "split",
@@ -147,10 +161,11 @@ function TransactionsInner() {
       accountIds: creditCardId ? [creditCardId] : undefined,
       accountTypes: creditCardId ? undefined : (["credit"] as Array<"credit">),
       categoryId: categoryId || undefined,
+      tagId: tagId || undefined,
       month: month || undefined,
       search: search.trim() || undefined,
     }),
-    [creditCardId, categoryId, month, search],
+    [creditCardId, categoryId, tagId, month, search],
   );
   const creditList = trpc.transactions.list.useQuery(creditFilters, {
     enabled: ready && viewMode === "split",
@@ -319,13 +334,14 @@ function TransactionsInner() {
             </p>
           </div>
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <ExportDataButtons month={month || undefined} type={type || undefined} />
             <button
               type="button"
               className="btn"
               onClick={() => setImportModalOpen(true)}
               style={{ fontSize: 13, padding: "8px 16px" }}
             >
-              📥 匯入中信 / 信用卡 CSV
+              📥 匯入銀行 / 信用卡帳單
             </button>
           </div>
         </div>
@@ -389,7 +405,7 @@ function TransactionsInner() {
               </button>
             </div>
 
-            {(categoryId || month || search || (viewMode === "single" && (type || singleAccountId))) && (
+            {(categoryId || tagId || month || search || (viewMode === "single" && (type || singleAccountId))) && (
               <button
                 type="button"
                 className="btn ghost"
@@ -399,6 +415,7 @@ function TransactionsInner() {
                   setGeneralAccountId("");
                   setCreditCardId("");
                   setCategoryId("");
+                  setTagId("");
                   setMonth("");
                   setSearch("");
                   resetAllPages();
@@ -416,7 +433,7 @@ function TransactionsInner() {
           </div>
 
           {/* Filter Controls Row */}
-          <div className="grid cols-3" style={{ gap: 12 }}>
+          <div className="grid cols-4" style={{ gap: 12 }}>
             <label>
               月份
               <select
@@ -449,6 +466,24 @@ function TransactionsInner() {
                 {viewMode === "single" && (
                   <CategoryOptions categories={categories.data ?? []} kind="income" omitNone />
                 )}
+              </select>
+            </label>
+
+            <label>
+              標籤 (#Tag)
+              <select
+                value={tagId}
+                onChange={(e) => {
+                  setTagId(e.target.value);
+                  resetAllPages();
+                }}
+              >
+                <option value="">全部標籤</option>
+                {(tagsQuery.data ?? []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    #{t.name} ({t.txCount})
+                  </option>
+                ))}
               </select>
             </label>
 
@@ -739,16 +774,149 @@ function TransactionsInner() {
           </div>
         )}
 
-        {/* VIEW 2: Single View (傳統單欄全清單模式) */}
+        {/* VIEW 2: Single View (傳統單欄全清單模式 + 批次編輯 / 拆帳 / 標籤) */}
         {viewMode === "single" && (
           <div className="card" style={{ padding: 18 }}>
-            <TransactionList
-              data={singleList.data?.items}
-              loading={singleList.isLoading}
-              accounts={allAccounts}
-              categories={categories.data}
-              invalidate={invalidateAll}
-            />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <button
+                  type="button"
+                  className={bulkMode ? "btn" : "btn ghost"}
+                  style={{ fontSize: 12, padding: "5px 12px" }}
+                  onClick={() => {
+                    setBulkMode((v) => !v);
+                    setSelectedIds([]);
+                  }}
+                >
+                  {bulkMode ? "✓ 結束批次選取" : "☑️ 批次編輯 / 拆帳模式"}
+                </button>
+                {bulkMode && (singleList.data?.items?.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    style={{ fontSize: 12, padding: "5px 10px" }}
+                    onClick={() => {
+                      const allIds = (singleList.data?.items ?? []).map((x) => x.id);
+                      setSelectedIds(selectedIds.length === allIds.length ? [] : allIds);
+                    }}
+                  >
+                    {selectedIds.length === (singleList.data?.items?.length ?? 0) ? "取消全選" : "全選本頁"}
+                  </button>
+                )}
+              </div>
+              <span className="muted" style={{ fontSize: 12 }}>
+                支援批次改分類、套用標籤、批次移至回收桶，或單筆拆帳
+              </span>
+            </div>
+
+            {bulkMode && (
+              <BulkActionBar
+                selectedIds={selectedIds}
+                onClear={() => setSelectedIds([])}
+                onDone={invalidateAll}
+              />
+            )}
+
+            {bulkMode ? (
+              <div className="list">
+                {(singleList.data?.items ?? []).map((tx) => {
+                  const checked = selectedIds.includes(tx.id);
+                  return (
+                    <div
+                      key={tx.id}
+                      className="row"
+                      style={{
+                        background: checked ? "rgba(59,130,246,0.12)" : undefined,
+                        borderColor: checked ? "rgba(59,130,246,0.45)" : undefined,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedIds((prev) =>
+                              prev.includes(tx.id) ? prev.filter((id) => id !== tx.id) : [...prev, tx.id],
+                            )
+                          }
+                          style={{ width: 16, height: 16 }}
+                        />
+                        <div className="meta" style={{ minWidth: 0 }}>
+                          <span className="primary">
+                            {tx.note || tx.statementSummary || "(無備註)"}
+                            {tx.splitCount > 0 && (
+                              <span className="badge" style={{ marginLeft: 6 }}>
+                                ✂️ 已拆 {tx.splitCount} 筆
+                              </span>
+                            )}
+                            {tx.tags.map((tg) => (
+                              <span
+                                key={tg.id}
+                                style={{
+                                  marginLeft: 6,
+                                  padding: "1px 7px",
+                                  borderRadius: 999,
+                                  fontSize: 11,
+                                  background: `${tg.color}22`,
+                                  color: tg.color,
+                                }}
+                              >
+                                #{tg.name}
+                              </span>
+                            ))}
+                          </span>
+                          <span className="secondary">
+                            {new Date(tx.occurredAt).toISOString().slice(0, 10)} · {tx.accountName} · {tx.categoryName ?? "未分類"}
+                          </span>
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <span className={tx.type === "income" ? "income" : "expense"} style={{ fontWeight: 700, fontFamily: "monospace" }}>
+                          {tx.type === "income" ? "+" : "-"}
+                          {fmt(tx.amountMinor, tx.currency)}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          style={{ fontSize: 11.5, padding: "4px 8px" }}
+                          onClick={() =>
+                            setSplitTarget({
+                              id: tx.id,
+                              title: tx.note || tx.statementSummary || "交易明細",
+                              amountMinor: tx.amountMinor,
+                              currency: tx.currency,
+                            })
+                          }
+                        >
+                          🏷️ 拆帳/標籤
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <TransactionList
+                data={singleList.data?.items}
+                loading={singleList.isLoading}
+                accounts={allAccounts}
+                categories={categories.data}
+                invalidate={invalidateAll}
+              />
+            )}
+
+            {splitTarget && (
+              <SplitAndTagModal
+                transactionId={splitTarget.id}
+                title={splitTarget.title}
+                amountMinor={splitTarget.amountMinor}
+                currency={splitTarget.currency}
+                onClose={() => {
+                  setSplitTarget(null);
+                  invalidateAll();
+                }}
+              />
+            )}
 
             <div
               className="row-inline"
