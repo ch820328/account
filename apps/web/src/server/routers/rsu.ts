@@ -70,21 +70,33 @@ export const rsuRouter = router({
     });
 
     const priceMap = new Map<string, { price: string; currency: string }>();
-    for (const pair of uniquePairs) {
-      const [inst] = await ctx.db
+    if (uniquePairs.length > 0) {
+      const matchedInsts = await ctx.db
         .select()
         .from(instruments)
-        .where(and(eq(instruments.symbol, pair.symbol), eq(instruments.market, pair.market)))
-        .limit(1);
-      if (inst) {
-        const [snap] = await ctx.db
+        .where(
+          or(
+            ...uniquePairs.map((pair) =>
+              and(eq(instruments.symbol, pair.symbol), eq(instruments.market, pair.market)),
+            ),
+          ),
+        );
+
+      if (matchedInsts.length > 0) {
+        const instById = new Map(matchedInsts.map((i) => [i.id, i]));
+        const allSnaps = await ctx.db
           .select()
           .from(priceSnapshots)
-          .where(eq(priceSnapshots.instrumentId, inst.id))
-          .orderBy(desc(priceSnapshots.asOf), desc(priceSnapshots.createdAt))
-          .limit(1);
-        if (snap) {
-          priceMap.set(`${pair.symbol}_${pair.market}`, { price: snap.price, currency: snap.currency });
+          .where(inArray(priceSnapshots.instrumentId, matchedInsts.map((i) => i.id)))
+          .orderBy(desc(priceSnapshots.asOf), desc(priceSnapshots.createdAt));
+
+        for (const snap of allSnaps) {
+          const inst = instById.get(snap.instrumentId);
+          if (!inst) continue;
+          const key = `${inst.symbol}_${inst.market}`;
+          if (!priceMap.has(key)) {
+            priceMap.set(key, { price: snap.price, currency: snap.currency });
+          }
         }
       }
     }

@@ -46,6 +46,9 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Push DB schema
+        run: pnpm --filter @acc/db push --force
+
       - name: Test
         run: pnpm test
 

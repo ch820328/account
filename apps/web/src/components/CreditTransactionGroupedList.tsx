@@ -5,7 +5,7 @@ import { SkeletonList } from "@/components/Skeleton";
 import { ZeroState } from "@/components/ZeroState";
 import type { TransactionRow } from "@/components/TransactionList";
 import { trpc } from "@/lib/trpc";
-import { niceConfirm } from "@/lib/confirm";
+import { niceConfirm, niceToast } from "@/lib/confirm";
 import { CategoryPickerModal } from "@/components/CategoryPickerModal";
 import { groupCreditTransactions } from "@acc/core/credit-grouping";
 import { CreditPeriodGroupCard } from "@/components/credit/CreditPeriodGroupCard";
@@ -70,7 +70,7 @@ export function CreditTransactionGroupedList({
         categoryId: newCategoryId,
       });
     } catch (err) {
-      alert((err as Error).message || "修改分類失敗");
+      void niceToast((err as Error).message || "修改分類失敗", "error");
     }
   };
 
@@ -92,7 +92,7 @@ export function CreditTransactionGroupedList({
     try {
       await deleteMutation.mutateAsync({ id: t.id });
     } catch (err) {
-      alert((err as Error).message || "刪除失敗");
+      void niceToast((err as Error).message || "刪除失敗", "error");
     }
   };
 

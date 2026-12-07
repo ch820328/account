@@ -1,6 +1,7 @@
 "use client";
 
 import { trpc } from "@/lib/trpc";
+import { niceToast } from "@/lib/confirm";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { AccountOptions } from "@/components/AccountOptions";
 import { AmountInput } from "@/components/AmountInput";
@@ -45,7 +46,7 @@ export function DashboardPendingExpenses({
       if (onSettled) onSettled();
     },
     onError: (err) => {
-      alert(`扣款失敗：${err.message}`);
+      void niceToast(`扣款失敗：${err.message}`, "error");
     },
   });
 

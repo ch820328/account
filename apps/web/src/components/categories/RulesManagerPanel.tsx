@@ -1,6 +1,7 @@
 "use client";
 
 import { CategoryOptions } from "@/components/CategoryOptions";
+import { niceConfirm } from "@/lib/confirm";
 import { fmt } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
 import { useState } from "react";
@@ -231,8 +232,9 @@ export function RulesManagerPanel() {
               type="button"
               className="btn"
               disabled={applyRules.isPending || rules.length === 0}
-              onClick={() => {
-                if (window.confirm("確定套用所有啟用規則更新既有交易？")) {
+              onClick={async () => {
+                const ok = await niceConfirm("套用分類規則", "確定套用所有啟用規則更新既有交易？");
+                if (ok) {
                   applyRules.mutate({ dryRun: false, onlyUncategorized });
                 }
               }}
@@ -312,8 +314,9 @@ export function RulesManagerPanel() {
                     type="button"
                     className="btn ghost"
                     style={{ padding: "4px 8px", fontSize: 12, color: "var(--expense)" }}
-                    onClick={() => {
-                      if (window.confirm(`確定刪除規則「${r.name}」？`)) {
+                    onClick={async () => {
+                      const ok = await niceConfirm("刪除分類規則", `確定刪除規則「${r.name}」？`, "danger");
+                      if (ok) {
                         deleteRule.mutate({ id: r.id });
                       }
                     }}

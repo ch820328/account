@@ -1,6 +1,7 @@
 "use client";
 
 import { Amount } from "@/components/Amount";
+import { niceConfirm } from "@/lib/confirm";
 import { fmt } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
 import { useState } from "react";
@@ -265,8 +266,9 @@ export function SinkingFundsPanel() {
                       type="button"
                       className="btn ghost"
                       style={{ fontSize: 11.5, padding: "4px 8px", color: "var(--expense)", marginLeft: "auto" }}
-                      onClick={() => {
-                        if (window.confirm(`確定刪除儲蓄罐「${f.name}」？`)) {
+                      onClick={async () => {
+                        const ok = await niceConfirm("刪除儲蓄罐", `確定刪除儲蓄罐「${f.name}」？`, "danger");
+                        if (ok) {
                           deleteFund.mutate({ id: f.id });
                         }
                       }}

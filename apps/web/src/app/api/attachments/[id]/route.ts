@@ -29,7 +29,8 @@ export async function GET(
       return NextResponse.json({ error: "找不到檔案" }, { status: 404 });
     }
 
-    const filePath = path.join(UPLOAD_DIR, att.fileKey);
+    const safeFileKey = path.basename(att.fileKey);
+    const filePath = path.join(UPLOAD_DIR, safeFileKey);
     const fileBuffer = await fs.readFile(filePath);
 
     // Encode filename for Content-Disposition header
@@ -40,6 +41,7 @@ export async function GET(
       headers: {
         "Content-Type": att.contentType,
         "Content-Disposition": `inline; filename*=UTF-8''${encodedName}`,
+        "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, max-age=3600",
       },
     });

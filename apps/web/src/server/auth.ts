@@ -6,7 +6,7 @@ import { username } from "better-auth/plugins";
 import { getTrustedOrigins } from "@/lib/trusted-origins";
 
 const SESSION_EXPIRES_SECONDS =
-  Number(process.env.SESSION_EXPIRES_DAYS ?? 7) * 24 * 60 * 60;
+  Number(process.env.SESSION_EXPIRES_DAYS ?? 30) * 24 * 60 * 60;
 /** Sliding window: extend expiresAt to now + expiresIn when session is used after this idle gap. */
 const SESSION_UPDATE_SECONDS = Number(process.env.SESSION_UPDATE_MINUTES ?? 15) * 60;
 
@@ -27,7 +27,7 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: false,
-    minPasswordLength: 5,
+    minPasswordLength: 6,
   },
   plugins: [
     username({

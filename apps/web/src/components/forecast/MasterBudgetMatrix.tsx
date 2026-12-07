@@ -3,6 +3,7 @@ import type { BudgetItem } from "./types";
 import { parseMonthsList } from "./MonthSelector";
 import { BillCycleModal } from "./BillCycleModal";
 import { trpc } from "@/lib/trpc";
+import { niceToast } from "@/lib/confirm";
 import { MatrixHeader, MatrixTableHead } from "./matrix/MatrixHeader";
 import { MatrixFixedSection } from "./matrix/MatrixFixedSection";
 import { MatrixRollingSection } from "./matrix/MatrixRollingSection";
@@ -43,7 +44,7 @@ export function MasterBudgetMatrix({
       if (onSettled) onSettled();
     },
     onError: (err) => {
-      alert(`扣款失敗：${err.message}`);
+      void niceToast(`扣款失敗：${err.message}`, "error");
     },
   });
 
@@ -58,7 +59,7 @@ export function MasterBudgetMatrix({
       if (onSettled) onSettled();
     },
     onError: (err) => {
-      alert(`更新付款狀態失敗：${err.message}`);
+      void niceToast(`更新付款狀態失敗：${err.message}`, "error");
     },
   });
 

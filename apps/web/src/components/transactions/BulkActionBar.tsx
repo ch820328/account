@@ -1,6 +1,7 @@
 "use client";
 
 import { CategoryOptions } from "@/components/CategoryOptions";
+import { niceConfirm } from "@/lib/confirm";
 import { trpc } from "@/lib/trpc";
 import { useState } from "react";
 
@@ -147,8 +148,13 @@ export function BulkActionBar({
           className="btn ghost"
           style={{ fontSize: 12, padding: "6px 10px", color: "var(--expense)" }}
           disabled={batchDelete.isPending}
-          onClick={() => {
-            if (window.confirm(`確定將所選 ${selectedIds.length} 筆交易移至回收桶？（可在設定頁還原）`)) {
+          onClick={async () => {
+            const ok = await niceConfirm(
+              "批次刪除交易",
+              `確定將所選 ${selectedIds.length} 筆交易移至回收桶？（可在設定頁還原）`,
+              "danger",
+            );
+            if (ok) {
               batchDelete.mutate({ ids: selectedIds });
             }
           }}

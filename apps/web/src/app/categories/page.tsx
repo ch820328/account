@@ -4,7 +4,7 @@ import { useSession } from "@/lib/auth-client";
 import { trpc } from "@/lib/trpc";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
-import { niceConfirm } from "@/lib/confirm";
+import { niceConfirm, niceToast } from "@/lib/confirm";
 
 import { FIXED_EXPENSE_PILLARS, isFixedPillar, getPillarSortIndex } from "@/lib/categories";
 import { RulesManagerPanel } from "@/components/categories/RulesManagerPanel";
@@ -323,7 +323,7 @@ function CategoryTreeModal({
         setDraftList((prev) => [...prev, created]);
       }
     },
-    onError: (err) => alert(`新增失敗: ${err.message}`),
+    onError: (err) => { void niceToast(`新增失敗: ${err.message}`, "error"); },
   });
 
   const removeCat = trpc.categories.delete.useMutation({
@@ -340,7 +340,7 @@ function CategoryTreeModal({
       onClose();
     },
     onError: (err) => {
-      alert(`儲存失敗: ${err.message}`);
+      void niceToast(`儲存失敗: ${err.message}`, "error");
       setSaving(false);
     },
   });
@@ -349,7 +349,7 @@ function CategoryTreeModal({
     const trimmed = newCatName.trim();
     if (!trimmed) return;
     if (kind === "expense" && !newCatParentId) {
-      alert("支出分類必須選擇隸屬於核心大類或其子群組！");
+      void niceToast("支出分類必須選擇隸屬於核心大類或其子群組！", "warning");
       return;
     }
     createCat.mutate({

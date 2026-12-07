@@ -1,6 +1,7 @@
 "use client";
 
 import { Amount } from "@/components/Amount";
+import { niceConfirm } from "@/lib/confirm";
 import { trpc } from "@/lib/trpc";
 import { useState } from "react";
 
@@ -202,8 +203,9 @@ export function DcaSchedulePanel() {
                   className="btn ghost"
                   style={{ padding: "4px 8px", fontSize: 12, color: "var(--expense)" }}
                   disabled={removeDca.isPending}
-                  onClick={() => {
-                    if (window.confirm(`確定刪除定期定額「${d.name}」？`)) {
+                  onClick={async () => {
+                    const ok = await niceConfirm("刪除定期定額", `確定刪除定期定額「${d.name}」？`, "danger");
+                    if (ok) {
                       removeDca.mutate({ id: d.id });
                     }
                   }}

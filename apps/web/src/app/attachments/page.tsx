@@ -139,7 +139,7 @@ export default function AttachmentsPage() {
           <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 14, display: "flex", alignItems: "center", gap: 8 }}>
             <span>上傳新檔案</span>
             <span style={{ fontSize: 12, fontWeight: 400, color: "var(--muted)" }}>
-              (支援 PDF、JPG、PNG、WEBP 等單據格式，上限 25MB)
+              (支援 PDF、JPG、PNG、WEBP、HEIC 等單據格式，上限 10MB)
             </span>
           </div>
 
@@ -202,7 +202,7 @@ export default function AttachmentsPage() {
                       <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--accent)" }}>
                         點擊選取檔案 或 拖曳至此
                       </div>
-                      <div style={{ fontSize: 11, color: "var(--muted)" }}>支援 PDF, 圖片格式 (上限 25MB)</div>
+                      <div style={{ fontSize: 11, color: "var(--muted)" }}>支援 PDF, 圖片格式 (上限 10MB)</div>
                     </div>
                   </div>
                 ) : (

@@ -29,9 +29,6 @@ importers:
       '@acc/money':
         specifier: workspace:*
         version: link:../../packages/money
-      '@acc/rpc':
-        specifier: workspace:*
-        version: link:../../packages/rpc
       '@tanstack/react-query':
         specifier: ^5.62.0
         version: 5.101.2(react@19.2.7)
@@ -174,31 +171,6 @@ importers:
       vitest:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@22.20.0)
-
-  packages/rpc:
-    dependencies:
-      '@acc/core':
-        specifier: workspace:*
-        version: link:../core
-      '@acc/db':
-        specifier: workspace:*
-        version: link:../db
-      '@trpc/client':
-        specifier: ^11.0.0
-        version: 11.18.0(@trpc/server@11.18.0(typescript@5.9.3))(typescript@5.9.3)
-      '@trpc/server':
-        specifier: ^11.0.0
-        version: 11.18.0(typescript@5.9.3)
-      superjson:
-        specifier: ^2.2.1
-        version: 2.2.6
-      zod:
-        specifier: ^3.24.0
-        version: 3.25.76
-    devDependencies:
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
 
 packages:
 

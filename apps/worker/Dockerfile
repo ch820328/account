@@ -16,7 +16,6 @@ COPY apps/worker/package.json apps/worker/
 COPY packages/money/package.json packages/money/
 COPY packages/db/package.json packages/db/
 COPY packages/core/package.json packages/core/
-COPY packages/rpc/package.json packages/rpc/
 RUN pnpm install --frozen-lockfile --ignore-scripts
 
 FROM deps AS runtime

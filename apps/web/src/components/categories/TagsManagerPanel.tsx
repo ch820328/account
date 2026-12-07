@@ -1,5 +1,6 @@
 "use client";
 
+import { niceConfirm } from "@/lib/confirm";
 import { fmt } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
 import { useState } from "react";
@@ -104,8 +105,9 @@ export function TagsManagerPanel() {
                 type="button"
                 className="btn ghost"
                 style={{ padding: "4px 8px", fontSize: 12, color: "var(--expense)" }}
-                onClick={() => {
-                  if (window.confirm(`確定刪除標籤 #${t.name}？（不會刪除交易本身）`)) {
+                onClick={async () => {
+                  const ok = await niceConfirm("刪除標籤", `確定刪除標籤 #${t.name}？（不會刪除交易本身）`, "danger");
+                  if (ok) {
                     deleteTag.mutate({ id: t.id });
                   }
                 }}

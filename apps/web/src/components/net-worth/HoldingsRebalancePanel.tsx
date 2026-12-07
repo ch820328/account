@@ -1,6 +1,7 @@
 "use client";
 
 import { Amount } from "@/components/Amount";
+import { niceConfirm } from "@/lib/confirm";
 import { fmt, toMajor } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
 import { useMemo, useState } from "react";
@@ -304,8 +305,9 @@ export function HoldingsRebalancePanel({ buckets }: { buckets: NetWorthAssetBuck
                     className="btn ghost"
                     style={{ padding: "4px 8px", fontSize: 12, color: "var(--expense)" }}
                     disabled={removeHolding.isPending}
-                    onClick={() => {
-                      if (window.confirm(`確定移除 ${h.symbol} (${h.name}) 持倉紀錄？`)) {
+                    onClick={async () => {
+                      const ok = await niceConfirm("移除持倉紀錄", `確定移除 ${h.symbol} (${h.name}) 持倉紀錄？`, "danger");
+                      if (ok) {
                         removeHolding.mutate({ id: h.id });
                       }
                     }}

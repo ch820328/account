@@ -1,6 +1,7 @@
 "use client";
 import { ExportDataButtons } from "@/components/transactions/BulkActionBar";
 import { authClient, useSession } from "@/lib/auth-client";
+import { niceConfirm } from "@/lib/confirm";
 import { fmt } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
 import { Skeleton, SkeletonList } from "@/components/Skeleton";
@@ -85,8 +86,8 @@ export default function SettingsPage() {
     e.preventDefault();
     setError(null);
     setOk(false);
-    if (next.length < 12) {
-      setError("為確保財務資料安全，新密碼至少需 12 碼（建議混用英文大小寫、數字與符號）");
+    if (next.length < 6) {
+      setError("新密碼至少需 6 碼");
       return;
     }
     if (next !== confirm) {
@@ -235,8 +236,9 @@ export default function SettingsPage() {
                     type="button"
                     className="btn ghost"
                     style={{ fontSize: 12, color: "var(--expense)" }}
-                    onClick={() => {
-                      if (window.confirm(`確定撤銷 Token「${t.name}」？`)) {
+                    onClick={async () => {
+                      const ok = await niceConfirm("撤銷 API Token", `確定撤銷 Token「${t.name}」？`, "danger");
+                      if (ok) {
                         revokeToken.mutate({ id: t.id });
                       }
                     }}
@@ -285,8 +287,9 @@ export default function SettingsPage() {
                       className="btn ghost"
                       style={{ fontSize: 12, padding: "4px 10px", color: "var(--expense)" }}
                       disabled={permanentDeleteTx.isPending}
-                      onClick={() => {
-                        if (window.confirm("確定永久刪除這筆交易？此操作無法復原。")) {
+                      onClick={async () => {
+                        const ok = await niceConfirm("永久清除交易", "確定永久刪除這筆交易？此操作無法復原。", "danger");
+                        if (ok) {
                           permanentDeleteTx.mutate({ id: tx.id });
                         }
                       }}
@@ -301,7 +304,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Change Password */}
-        <div className="section-title">變更密碼（安全門檻：至少 12 碼）</div>
+        <div className="section-title">變更密碼（至少 6 碼）</div>
         <form className="card" onSubmit={submit}>
           <label>
             目前密碼
@@ -318,11 +321,11 @@ export default function SettingsPage() {
             <input
               type="password"
               required
-              minLength={12}
+              minLength={6}
               value={next}
               onChange={(e) => setNext(e.target.value)}
               autoComplete="new-password"
-              placeholder="至少 12 碼（建議混用大小寫、數字與符號）"
+              placeholder="至少 6 碼"
             />
           </label>
           <label>
@@ -330,7 +333,7 @@ export default function SettingsPage() {
             <input
               type="password"
               required
-              minLength={12}
+              minLength={6}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
               autoComplete="new-password"
