@@ -48,6 +48,7 @@ export function TopBar() {
         <Link href="/budgets">預算</Link>
         <Link href="/payroll">薪資</Link>
         <Link href="/accounts">帳戶</Link>
+        <Link href="/net-worth">淨資產</Link>
         <Link href="/reports">報表</Link>
         <Link href="/audit">查帳</Link>
         <Link href="/lending">借貸</Link>

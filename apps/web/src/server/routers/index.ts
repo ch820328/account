@@ -2,7 +2,6 @@ import { router } from "../trpc";
 import { accountsRouter } from "./accounts";
 import { budgetsRouter } from "./budgets";
 import { categoriesRouter } from "./categories";
-import { forecastRouter } from "./forecast";
 import { holdingsRouter } from "./holdings";
 import { installmentsRouter } from "./installments";
 import { loanPaymentsRouter } from "./loan-payments";
@@ -22,7 +21,6 @@ export const appRouter = router({
   accounts: accountsRouter,
   budgets: budgetsRouter,
   categories: categoriesRouter,
-  forecast: forecastRouter,
   holdings: holdingsRouter,
   installments: installmentsRouter,
   loanPayments: loanPaymentsRouter,

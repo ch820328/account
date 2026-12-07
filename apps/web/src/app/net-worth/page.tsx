@@ -1,7 +1,9 @@
 "use client";
 
 import { Amount } from "@/components/Amount";
-import { DonutChart, LineChart } from "@/components/Charts";
+import { LineChart } from "@/components/Charts";
+import { DcaSchedulePanel } from "@/components/net-worth/DcaSchedulePanel";
+import { HoldingsRebalancePanel } from "@/components/net-worth/HoldingsRebalancePanel";
 import { Skeleton, SkeletonCard, SkeletonList } from "@/components/Skeleton";
 import { TopBar } from "@/components/TopBar";
 import { useSession } from "@/lib/auth-client";
@@ -9,7 +11,7 @@ import { fmt, toMajor } from "@/lib/format";
 import { accountSideLabel } from "@/lib/labels";
 import { trpc } from "@/lib/trpc";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 /** Renders a colored MoM or YoY delta badge. */
 function DeltaBadge({
@@ -44,6 +46,7 @@ function DeltaBadge({
 export default function NetWorthPage() {
   const { data: session, isPending } = useSession();
   const router = useRouter();
+  const [activeTab, setActiveTab] = useState<"overview" | "holdings" | "dca">("overview");
   const summary = trpc.netWorth.summary.useQuery(undefined, {
     enabled: !!session?.user,
   });
@@ -89,10 +92,14 @@ export default function NetWorthPage() {
     // Cash, bank, and liabilities split by TWD vs foreign currency
     let twdCash = 0n;
     let foreignCash = 0n;
+    let rsuAccountMinor = 0n;
     let twdLiabilities = 0n;
     let foreignLiabilities = 0n;
     
     for (const acct of data.accounts) {
+      if (acct.type === "rsu" && !acct.isLiability) {
+        rsuAccountMinor += acct.netMinorBase;
+      }
       if (acct.currency.toUpperCase() === base) {
         if (acct.isLiability) twdLiabilities += acct.netMinorBase;
         else twdCash += acct.netMinorBase;
@@ -120,6 +127,7 @@ export default function NetWorthPage() {
     return {
       twdCash,
       foreignCash,
+      rsuAccountMinor,
       twStocks,
       usStocks,
       twdLiabilities,
@@ -143,17 +151,52 @@ export default function NetWorthPage() {
     <>
       <TopBar />
       <div className="container">
-        <h2 style={{ margin: "0 0 4px" }}>淨資產</h2>
-        <p className="muted" style={{ margin: "0 0 20px", fontSize: 14 }}>
-          資產 − 負債，換算為 {base}
-        </p>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap", marginBottom: 18 }}>
+          <div>
+            <h2 style={{ margin: "0 0 4px" }}>淨資產與投資組合</h2>
+            <p className="muted" style={{ margin: 0, fontSize: 14 }}>
+              資產 − 負債、台美股持倉再平衡與定期定額管理（基準幣別：{base}）
+            </p>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {([
+              { id: "overview", label: "📊 淨資產總覽" },
+              { id: "holdings", label: "📈 持倉與再平衡" },
+              { id: "dca", label: "🔁 定期定額 (DCA)" },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className={activeTab === tab.id ? "btn" : "btn ghost"}
+                style={{ padding: "7px 14px", fontSize: 13 }}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
-        {summary.isLoading ? (
+        {activeTab === "dca" ? (
+          <DcaSchedulePanel />
+        ) : summary.isLoading ? (
           <div className="grid cols-3">
             <SkeletonCard />
             <SkeletonCard />
             <SkeletonCard />
           </div>
+        ) : data && activeTab === "holdings" && allocationSegments ? (
+          <HoldingsRebalancePanel
+            buckets={{
+              baseCurrency: base,
+              twdCashMinor: allocationSegments.twdCash,
+              foreignCashMinor: allocationSegments.foreignCash,
+              twStocksMinor: allocationSegments.twStocks,
+              usStocksMinor: allocationSegments.usStocks,
+              rsuAccountMinor: allocationSegments.rsuAccountMinor,
+              netWorthMinor: data.totalMinor,
+            }}
+          />
         ) : data ? (
           <>
             {/* ── Hero: total + MoM/YoY delta ── */}

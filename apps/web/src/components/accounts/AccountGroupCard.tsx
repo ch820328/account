@@ -208,7 +208,7 @@ export function AccountGroupCard({
               )}
             </div>
             {a.type === "rsu" ? (
-              <Link className="btn ghost" href="/schedule" style={{ padding: "6px 10px", fontSize: "12px", whiteSpace: "nowrap" }}>
+              <Link className="btn ghost" href="/payroll" style={{ padding: "6px 10px", fontSize: "12px", whiteSpace: "nowrap" }}>
                 管理
               </Link>
             ) : (
@@ -603,7 +603,7 @@ export function AccountGroupCard({
                     )}
 
                     {a.type === "rsu" ? (
-                      <Link className="btn ghost" href="/schedule" style={{ padding: "5px 10px", fontSize: "12px", whiteSpace: "nowrap" }}>
+                      <Link className="btn ghost" href="/payroll" style={{ padding: "5px 10px", fontSize: "12px", whiteSpace: "nowrap" }}>
                         管理
                       </Link>
                     ) : (

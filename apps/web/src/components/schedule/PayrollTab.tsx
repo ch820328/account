@@ -219,7 +219,6 @@ export function PayrollTab() {
     Promise.all([
       utils.payroll.list.invalidate(),
       utils.payroll.history.invalidate(),
-      utils.forecast.projection.invalidate(),
       utils.budgets.list.invalidate(),
       utils.budgets.getCompensationAssumptions.invalidate(),
       utils.annualBudgets.list.invalidate(),

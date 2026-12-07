@@ -74,7 +74,6 @@ export function RsuTab() {
   const invalidate = () =>
     Promise.all([
       utils.rsu.list.invalidate(),
-      utils.forecast.projection.invalidate(),
       utils.budgets.list.invalidate(),
       utils.annualBudgets.list.invalidate(),
     ]);
@@ -215,7 +214,6 @@ function RsuItem({
     Promise.all([
       utils.rsu.list.invalidate(),
       utils.netWorth.summary.invalidate(),
-      utils.forecast.projection.invalidate(),
       utils.holdings.list.invalidate(),
     ]);
 
@@ -1221,7 +1219,6 @@ function CustomRsuCalculator({
   const invalidate = () =>
     Promise.all([
       utils.rsu.list.invalidate(),
-      utils.forecast.projection.invalidate(),
       utils.budgets.list.invalidate(),
       utils.annualBudgets.list.invalidate(),
     ]);

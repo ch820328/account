@@ -31,7 +31,6 @@ export function LoanTab() {
     onSuccess: () => {
       baseRateQuery.refetch();
       utils.loanPayments.list.invalidate();
-      utils.forecast.projection.invalidate();
     },
   });
   const [localBaseRate, setLocalBaseRate] = useState("1.85");
@@ -81,7 +80,6 @@ export function LoanTab() {
       utils.accounts.list.invalidate(),
       utils.accounts.listWithBalances.invalidate(),
       utils.netWorth.summary.invalidate(),
-      utils.forecast.projection.invalidate(),
     ]);
 
   const create = trpc.loanPayments.createWithLiability.useMutation();

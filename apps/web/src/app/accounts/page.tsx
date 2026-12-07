@@ -66,7 +66,6 @@ export default function AccountsPage() {
       utils.accounts.listWithBalances.invalidate(),
       utils.accounts.list.invalidate(),
       utils.netWorth.summary.invalidate(),
-      utils.forecast.projection.invalidate(),
       utils.rsu.list.invalidate(),
     ]);
 
