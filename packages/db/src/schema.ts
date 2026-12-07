@@ -101,7 +101,9 @@ export const TRANSACTION_SOURCES = [
   "rsu",
   "csv",
   "einvoice",
+  "quick_api",
 ] as const;
+export const RULE_MATCH_TYPES = ["contains", "regex"] as const;
 export const FREQUENCIES = ["daily", "weekly", "monthly", "yearly"] as const;
 export const PAYROLL_LINE_KINDS = ["earning", "deduction"] as const;
 export const RSU_VEST_STATUSES = ["pending", "vested", "sold"] as const;
@@ -598,6 +600,8 @@ export const transactions = pgTable(
       () => loanPaymentSchedules.id,
       { onDelete: "set null" },
     ),
+    /** Soft-delete timestamp for Undo / Trash recovery (NULL = active). */
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
@@ -983,3 +987,145 @@ export type EinvoiceCarrier = typeof einvoiceCarriers.$inferSelect;
 export type NewEinvoiceCarrier = typeof einvoiceCarriers.$inferInsert;
 export type Einvoice = typeof einvoices.$inferSelect;
 export type NewEinvoice = typeof einvoices.$inferInsert;
+
+/* ------------------------------------------------------------------ */
+/* Phase 2 Roadmap Tables: Rules, Tags, Splits, Sinking Funds, Tokens */
+/* ------------------------------------------------------------------ */
+
+export const categorizationRules = pgTable(
+  "categorization_rules",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    pattern: text("pattern").notNull(),
+    matchType: text("match_type")
+      .notNull()
+      .$type<(typeof RULE_MATCH_TYPES)[number]>()
+      .default("contains"),
+    categoryId: uuid("category_id")
+      .notNull()
+      .references(() => categories.id, { onDelete: "cascade" }),
+    noteOverride: text("note_override"),
+    priority: integer("priority").notNull().default(100),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    userPriorityIdx: index("categorization_rules_user_priority_idx").on(
+      t.userId,
+      t.priority,
+    ),
+  }),
+);
+
+export const tags = pgTable(
+  "tags",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 48 }).notNull(),
+    color: varchar("color", { length: 24 }).notNull().default("#38bdf8"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    userNameUnique: unique("tags_user_name_unique").on(t.userId, t.name),
+  }),
+);
+
+export const transactionTags = pgTable(
+  "transaction_tags",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => transactions.id, { onDelete: "cascade" }),
+    tagId: uuid("tag_id")
+      .notNull()
+      .references(() => tags.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    txTagUnique: unique("transaction_tags_tx_tag_unique").on(t.transactionId, t.tagId),
+    tagIdx: index("transaction_tags_tag_idx").on(t.tagId),
+  }),
+);
+
+export const transactionSplits = pgTable(
+  "transaction_splits",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => transactions.id, { onDelete: "cascade" }),
+    categoryId: uuid("category_id").references(() => categories.id, { onDelete: "set null" }),
+    amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    txIdx: index("transaction_splits_tx_idx").on(t.transactionId),
+  }),
+);
+
+export const sinkingFunds = pgTable(
+  "sinking_funds",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    icon: text("icon").notNull().default("🎯"),
+    color: varchar("color", { length: 24 }).notNull().default("#38bdf8"),
+    targetAmountMinor: bigint("target_amount_minor", { mode: "bigint" }).notNull(),
+    allocatedAmountMinor: bigint("allocated_amount_minor", { mode: "bigint" })
+      .notNull()
+      .default(sql`0`),
+    monthlyContributionMinor: bigint("monthly_contribution_minor", { mode: "bigint" })
+      .notNull()
+      .default(sql`0`),
+    targetDate: date("target_date"),
+    accountId: uuid("account_id").references(() => accounts.id, { onDelete: "set null" }),
+    note: text("note"),
+    archived: boolean("archived").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    userIdx: index("sinking_funds_user_idx").on(t.userId),
+  }),
+);
+
+export const apiTokens = pgTable(
+  "api_tokens",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 64 }).notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    tokenPrefix: varchar("token_prefix", { length: 16 }).notNull(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    userIdx: index("api_tokens_user_idx").on(t.userId),
+  }),
+);
+
+export type CategorizationRule = typeof categorizationRules.$inferSelect;
+export type NewCategorizationRule = typeof categorizationRules.$inferInsert;
+export type Tag = typeof tags.$inferSelect;
+export type TransactionTag = typeof transactionTags.$inferSelect;
+export type TransactionSplit = typeof transactionSplits.$inferSelect;
+export type SinkingFund = typeof sinkingFunds.$inferSelect;
+export type ApiToken = typeof apiTokens.$inferSelect;
