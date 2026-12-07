@@ -3,7 +3,7 @@ const nextConfig = {
   output: "standalone",
   reactStrictMode: true,
   // Internal workspace packages are shipped as TypeScript source.
-  transpilePackages: ["@acc/money", "@acc/db", "@acc/core", "@acc/rpc"],
+  transpilePackages: ["@acc/money", "@acc/db", "@acc/core"],
   // Keep native/node-only deps out of the bundle.
   serverExternalPackages: ["postgres"],
   allowedDevOrigins: ["192.168.0.114", "192.168.68.54", "192.168.0.*", "192.168.68.*", "localhost", "account.sepancorp.com"],
