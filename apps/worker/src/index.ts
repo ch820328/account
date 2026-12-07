@@ -1,5 +1,6 @@
 import "dotenv/config";
 import {
+  collectAllUsersFinancialRadar,
   generateDueInstallments,
   generateDueLoanPayments,
   generateDuePayrolls,
@@ -36,26 +37,26 @@ const TZ = process.env.TZ ?? "Asia/Taipei";
 // Discord-compatible (content field). Set ALERT_WEBHOOK_FIELD to "text"
 // for Slack-compatible format.
 // ---------------------------------------------------------------------------
-async function sendFailureAlert(name: string, message: string): Promise<void> {
+async function sendWebhookMessage(text: string): Promise<void> {
   const url = process.env.ALERT_WEBHOOK_URL;
   if (!url) return;
-
-  const timestamp = new Date().toLocaleString("zh-TW", { timeZone: TZ });
   const field = process.env.ALERT_WEBHOOK_FIELD === "text" ? "text" : "content";
-  const body = {
-    [field]: `📛 **[會計系統] Worker 任務失敗**\n任務：${name}\n錯誤：${message}\n時間：${timestamp}`,
-  };
-
   try {
     await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ [field]: text }),
     });
   } catch (alertErr) {
-    // Never let alert failure crash the worker
-    console.error("[worker] Failed to send alert webhook:", alertErr);
+    console.error("[worker] Failed to send webhook message:", alertErr);
   }
+}
+
+async function sendFailureAlert(name: string, message: string): Promise<void> {
+  const timestamp = new Date().toLocaleString("zh-TW", { timeZone: TZ });
+  await sendWebhookMessage(
+    `📛 **[會計系統] Worker 任務失敗**\n任務：${name}\n錯誤：${message}\n時間：${timestamp}`,
+  );
 }
 
 // Deterministic 32-bit integer hash for PostgreSQL advisory locks per job name
@@ -151,6 +152,15 @@ function startCronJobs() {
   schedule("db-backup", process.env.BACKUP_CRON ?? "0 3 * * *", async () => {
     const key = await backupDatabaseToR2();
     return key ? `已上傳 ${key}` : "略過（未設定 R2）";
+  });
+
+  // Daily proactive financial radar (09:00 Asia/Taipei): card dues, budget 80%/100%, price hikes, GSU vest, monthly recon.
+  schedule("financial-radar", process.env.RADAR_CRON ?? "0 9 * * *", async () => {
+    const res = await collectAllUsersFinancialRadar(db);
+    for (const msg of res.messages) {
+      await sendWebhookMessage(msg);
+    }
+    return `掃描 ${res.userCount} 位使用者，發出 ${res.alertCount} 則提醒`;
   });
 
   console.log("[worker] leader lock acquired. Waiting for scheduled jobs…");

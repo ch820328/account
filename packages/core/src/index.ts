@@ -29,3 +29,4 @@ export * from "./category-envelopes";
 export * from "./credit-grouping";
 export * from "./rules-and-export";
 export * from "./einvoice-parser";
+export * from "./financial-radar";
