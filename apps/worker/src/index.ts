@@ -11,7 +11,7 @@ import {
   refreshPrices,
   snapshotAllUsersNetWorth,
 } from "@acc/core";
-import { db } from "@acc/db";
+import { db, sqlClient } from "@acc/db";
 import cron from "node-cron";
 import { backupDatabaseToR2 } from "./backup";
 
@@ -58,22 +58,58 @@ async function sendFailureAlert(name: string, message: string): Promise<void> {
   }
 }
 
+// Deterministic 32-bit integer hash for PostgreSQL advisory locks per job name
+function jobLockKey(name: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) {
+    h ^= name.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  // Keep within signed 32-bit integer range (offset namespace 0x414343 = "ACC")
+  return h | 0;
+}
+
 function schedule(name: string, expr: string, fn: () => Promise<string | void>) {
+  const lockId = jobLockKey(`acc-worker:${name}`);
   cron.schedule(
     expr,
     async () => {
-      const started = Date.now();
-      console.log(`[worker] ${name} starting…`);
+      // Reserve a dedicated PostgreSQL connection to hold a session-level advisory lock,
+      // guaranteeing only ONE worker process executes this cron tick even if multiple
+      // dev terminals or containers are running concurrently.
+      const reserved = await sqlClient.reserve().catch(() => null);
+      if (!reserved) {
+        console.error(`[worker] ${name} failed to reserve DB connection for advisory lock`);
+        return;
+      }
+
+      let acquired = false;
       try {
-        const message = await fn();
-        console.log(`[worker] ${name} done in ${Date.now() - started}ms`);
-        await recordJobRun(db, name, "success", message || undefined).catch(() => {});
-      } catch (err) {
-        const errMsg = (err as Error).message;
-        console.error(`[worker] ${name} failed:`, err);
-        await recordJobRun(db, name, "error", errMsg).catch(() => {});
-        // Send webhook alert (non-blocking)
-        sendFailureAlert(name, errMsg).catch(() => {});
+        const lockRows = await reserved`SELECT pg_try_advisory_lock(${lockId}) AS acquired`;
+        acquired = Boolean(lockRows[0]?.acquired);
+        if (!acquired) {
+          console.log(`[worker] ${name} skipped (already running in another worker instance)`);
+          return;
+        }
+
+        const started = Date.now();
+        console.log(`[worker] ${name} starting…`);
+        try {
+          const message = await fn();
+          console.log(`[worker] ${name} done in ${Date.now() - started}ms`);
+          await recordJobRun(db, name, "success", message || undefined).catch(() => {});
+        } catch (err) {
+          const errMsg = (err as Error).message;
+          console.error(`[worker] ${name} failed:`, err);
+          await recordJobRun(db, name, "error", errMsg).catch(() => {});
+          // Send webhook alert (non-blocking)
+          sendFailureAlert(name, errMsg).catch(() => {});
+        }
+      } finally {
+        if (acquired) {
+          await reserved`SELECT pg_advisory_unlock(${lockId})`.catch(() => {});
+        }
+        reserved.release();
       }
     },
     { timezone: TZ },
@@ -81,39 +117,77 @@ function schedule(name: string, expr: string, fn: () => Promise<string | void>) 
   console.log(`[worker] scheduled "${name}" (${expr}, ${TZ})`);
 }
 
-// Refresh FX rates every day at 06:00.
-schedule("fx-refresh", "0 6 * * *", async () => {
-  const { written } = await refreshFxRates(db);
-  return `${written} 筆匯率更新`;
-});
+function startCronJobs() {
+  // Refresh FX rates every day at 06:00.
+  schedule("fx-refresh", "0 6 * * *", async () => {
+    const { written } = await refreshFxRates(db);
+    return `${written} 筆匯率更新`;
+  });
 
-// Generate due recurring transactions every day at 00:10.
-schedule("recurring-generate", "10 0 * * *", async () => {
-  const recurring = await generateDueRecurringTransactions(db);
-  const payroll = await generateDuePayrolls(db);
-  const rsu = await processDueRsuVests(db);
-  const installments = await generateDueInstallments(db);
-  const loans = await generateDueLoanPayments(db);
-  const dca = await generateDueDcaInvestments(db);
-  return `定期=${recurring.created}, 薪資=${payroll.created}, RSU=${rsu.vested}, 分期=${installments.created}, 貸款=${loans.created}, 定投=${dca.created}`;
-});
+  // Generate due recurring transactions every day at 00:10.
+  schedule("recurring-generate", "10 0 * * *", async () => {
+    const recurring = await generateDueRecurringTransactions(db);
+    const payroll = await generateDuePayrolls(db);
+    const rsu = await processDueRsuVests(db);
+    const installments = await generateDueInstallments(db);
+    const loans = await generateDueLoanPayments(db);
+    const dca = await generateDueDcaInvestments(db);
+    return `定期=${recurring.created}, 薪資=${payroll.created}, RSU=${rsu.vested}, 分期=${installments.created}, 貸款=${loans.created}, 定投=${dca.created}`;
+  });
 
-// Refresh instrument prices every weekday at 18:00 (after TW/US market data).
-schedule("price-refresh", "0 18 * * 1-5", async () => {
-  const { updated, failed } = await refreshPrices(db);
-  return `${updated} 檔更新, ${failed} 檔失敗`;
-});
+  // Refresh instrument prices every weekday at 18:00 (after TW/US market data).
+  schedule("price-refresh", "0 18 * * 1-5", async () => {
+    const { updated, failed } = await refreshPrices(db);
+    return `${updated} 檔更新, ${failed} 檔失敗`;
+  });
 
-// Weekly net-worth snapshot at Sunday 23:59 (end of Sunday).
-schedule("net-worth-snapshot", "59 23 * * 0", async () => {
-  const { users } = await snapshotAllUsersNetWorth(db);
-  return `${users} 位使用者`;
-});
+  // Weekly net-worth snapshot at Sunday 23:59 (end of Sunday).
+  schedule("net-worth-snapshot", "59 23 * * 0", async () => {
+    const { users } = await snapshotAllUsersNetWorth(db);
+    return `${users} 位使用者`;
+  });
 
-// Nightly database backup to Cloudflare R2.
-schedule("db-backup", process.env.BACKUP_CRON ?? "0 3 * * *", async () => {
-  const key = await backupDatabaseToR2();
-  return key ? `已上傳 ${key}` : "略過（未設定 R2）";
-});
+  // Nightly database backup to Cloudflare R2.
+  schedule("db-backup", process.env.BACKUP_CRON ?? "0 3 * * *", async () => {
+    const key = await backupDatabaseToR2();
+    return key ? `已上傳 ${key}` : "略過（未設定 R2）";
+  });
 
-console.log("[worker] started. Waiting for scheduled jobs…");
+  console.log("[worker] leader lock acquired. Waiting for scheduled jobs…");
+}
+
+// Acquire a singleton PostgreSQL session advisory lock on startup so only ONE
+// worker process across the entire machine/cluster ever schedules cron jobs.
+const WORKER_LEADER_LOCK_ID = jobLockKey("acc-worker:leader-singleton");
+
+async function bootstrap() {
+  const leaderConn = await sqlClient.reserve();
+  const rows = await leaderConn`SELECT pg_try_advisory_lock(${WORKER_LEADER_LOCK_ID}) AS acquired`;
+  if (!rows[0]?.acquired) {
+    leaderConn.release();
+    console.log(
+      "[worker] Another worker instance is already active (leader lock held). Standing by idle to prevent duplicate cron runs.",
+    );
+    // Keep process alive quietly so `turbo run dev` doesn't exit/fail other tasks.
+    setInterval(() => {}, 60 * 60 * 1000);
+    return;
+  }
+
+  const cleanup = () => {
+    leaderConn`SELECT pg_advisory_unlock(${WORKER_LEADER_LOCK_ID})`
+      .catch(() => {})
+      .finally(() => {
+        leaderConn.release();
+        process.exit(0);
+      });
+  };
+  process.once("SIGINT", cleanup);
+  process.once("SIGTERM", cleanup);
+
+  startCronJobs();
+}
+
+bootstrap().catch((err) => {
+  console.error("[worker] failed to start:", err);
+  process.exit(1);
+});

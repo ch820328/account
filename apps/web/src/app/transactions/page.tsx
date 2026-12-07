@@ -1,6 +1,7 @@
 "use client";
 
 import { TopBar } from "@/components/TopBar";
+import { SkeletonTransactionsPage } from "@/components/Skeleton";
 import { TransactionList } from "@/components/TransactionList";
 import { AccountOptions } from "@/components/AccountOptions";
 import { CategoryOptions } from "@/components/CategoryOptions";
@@ -25,7 +26,7 @@ export default function TransactionsPage() {
       fallback={
         <>
           <TopBar />
-          <div className="container muted">載入中…</div>
+          <SkeletonTransactionsPage />
         </>
       }
     >
@@ -177,7 +178,7 @@ function TransactionsInner() {
       const matchAcc =
         (u.sourceAccountId && targetCardIds.includes(u.sourceAccountId)) ||
         (u.transferAccountId && targetCardIds.includes(u.transferAccountId));
-      return matchAcc && (u.date.startsWith(thisMonthStr) || !u.paid);
+      return matchAcc && !u.paid && u.date.startsWith(thisMonthStr);
     });
   }, [upcoming.data, creditCardId, creditAccounts, month]);
 
@@ -190,7 +191,7 @@ function TransactionsInner() {
       const matchAcc =
         (u.sourceAccountId && allCardIds.includes(u.sourceAccountId)) ||
         (u.transferAccountId && allCardIds.includes(u.transferAccountId));
-      return matchAcc && (u.date.startsWith(thisMonthStr) || !u.paid);
+      return matchAcc && !u.paid && u.date.startsWith(thisMonthStr);
     });
   }, [upcoming.data, creditAccounts, month]);
 
@@ -291,7 +292,7 @@ function TransactionsInner() {
     return (
       <>
         <TopBar />
-        <div className="container muted">載入中…</div>
+        <SkeletonTransactionsPage />
       </>
     );
   }

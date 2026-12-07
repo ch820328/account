@@ -7,6 +7,9 @@ import { fmt } from "@/lib/format";
 import { Amount } from "@/components/Amount";
 import { CategoryOptions } from "@/components/CategoryOptions";
 import { CategoryPickerModal } from "@/components/CategoryPickerModal";
+import { EditTransactionModal } from "@/components/credit/EditCreditTransactionModal";
+import { partitionRefundedCreditPairs } from "@/lib/credit-refunds";
+import type { TransactionRow } from "@/components/TransactionList";
 
 export interface UpcomingBillItem {
   date: string;
@@ -15,19 +18,34 @@ export interface UpcomingBillItem {
   amountMinor: bigint | string | number;
   currency: string;
   note?: string;
+  paid?: boolean;
 }
 
 export interface PendingBudgetItem {
+  budgetId?: string;
   name: string;
   estimatedAmount: number;
+  originalAllocatedAmount?: number;
+  accrualEstimation?: {
+    lastStartDate: string;
+    lastEndDate: string;
+    lastDays: number;
+    lastAmount: number;
+    dailyRate: number;
+    daysSinceLast: number;
+    accruedAmount: number;
+  } | null;
 }
 
 export interface TransactionListItem {
   id: string;
+  statementSummary?: string | null;
   note?: string | null;
   occurredAt: Date | string;
   amountMinor: bigint | string | number;
   currency: string;
+  accountId?: string | null;
+  accountType?: string | null;
   categoryId?: string | null;
   categoryName?: string | null;
   parentCategoryName?: string | null;
@@ -44,6 +62,7 @@ export interface CategoryOptionItem {
 export type StatModalType =
   | "actual_expense" // 已經發生的開銷
   | "expected_expense" // 預期發生的開銷
+  | "unscheduled_expense" // 非預定開銷
   | "income" // 本月總收入預估
   | "credit" // 信用卡開銷 (含排程)
   | "projected_balance" // 本月預估結餘
@@ -58,6 +77,7 @@ export interface DashboardStatDetailModalProps {
   actualExpenseMinor: bigint;
   expectedExpenseMinor: bigint;
   totalProjectedExpenseMinor: bigint;
+  unscheduledExpenseMinor?: bigint;
   actualIncomeMinor: bigint;
   expectedIncomeMinor: bigint;
   totalProjectedIncomeMinor: bigint;
@@ -77,6 +97,7 @@ export function DashboardStatDetailModal({
   actualExpenseMinor,
   expectedExpenseMinor,
   totalProjectedExpenseMinor,
+  unscheduledExpenseMinor = 0n,
   actualIncomeMinor,
   expectedIncomeMinor,
   totalProjectedIncomeMinor,
@@ -89,43 +110,64 @@ export function DashboardStatDetailModal({
   const utils = trpc.useUtils();
   const [activeTab, setActiveTab] = useState<StatModalType>(initialType);
   const [expenseFilter, setExpenseFilter] = useState<"all" | "credit" | "bank">("all");
+  const [unscheduledCatFilter, setUnscheduledCatFilter] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [pickerTarget, setPickerTarget] = useState<{
     id: string;
     categoryId: string | null;
     note: string;
   } | null>(null);
+  const [editingTx, setEditingTx] = useState<TransactionRow | null>(null);
 
   // Sync tab with initialType when reopened
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialType);
       setSearchTerm("");
+      setUnscheduledCatFilter(null);
     }
   }, [isOpen, initialType]);
 
-  // Handle ESC
+  // Handle ESC (only close when no nested child modal is open)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || editingTx || pickerTarget) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, editingTx, pickerTarget, onClose]);
 
   // Query categories
   const categoriesQuery = trpc.categories.list.useQuery(undefined, { enabled: isOpen });
   const allCategories = categoriesQuery.data ?? [];
 
-  // Query all expenses for current month
+  // Query active FX rates
+  const fxRatesQuery = trpc.accounts.activeFxRates.useQuery(undefined, {
+    enabled: isOpen,
+    staleTime: 5 * 60 * 1000,
+  });
+  const fxRatesMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of fxRatesQuery.data?.rates || []) {
+      map.set(r.currency.toUpperCase(), r.rate);
+    }
+    return map;
+  }, [fxRatesQuery.data?.rates]);
+
+  // Query all transactions for current month (includes credit card refunds so refunded pairs cancel out)
   const expensesQuery = trpc.transactions.list.useQuery(
     {
       month: selectedMonth,
-      type: "expense",
       limit: 500,
     },
-    { enabled: isOpen && (activeTab === "actual_expense" || activeTab === "credit") }
+    { enabled: isOpen && (activeTab === "actual_expense" || activeTab === "credit" || activeTab === "unscheduled_expense") }
+  );
+
+  // Query unscheduled classification for selected month
+  const unscheduledBudgetsQuery = trpc.budgets.list.useQuery(
+    { month: selectedMonth },
+    { enabled: isOpen && activeTab === "unscheduled_expense" }
   );
 
   // Query payroll profiles
@@ -158,15 +200,24 @@ export function DashboardStatDetailModal({
         utils.transactions.monthCategories.invalidate(),
         utils.transactions.monthlyBreakdown.invalidate(),
         utils.transactions.list.invalidate(),
+        utils.budgets.list.invalidate(),
       ]);
       if (onChanged) onChanged();
     },
   });
 
-  // Filtered expense items
+  // Partition exact credit-card charge + refund pairs so cancelled charges don't inflate expenses
+  const { refundedExpenseIds, refundedPairs } = useMemo(() => {
+    const list = expensesQuery.data?.items ?? [];
+    return partitionRefundedCreditPairs(list);
+  }, [expensesQuery.data?.items]);
+
+  // Filtered active expense items (excluding refunded credit card charge pairs)
   const expenseItems = useMemo(() => {
     const list = expensesQuery.data?.items ?? [];
     return list.filter((t) => {
+      if (t.type !== "expense") return false;
+      if (refundedExpenseIds.has(t.id)) return false;
       if (activeTab === "credit" || expenseFilter === "credit") {
         if (t.accountType !== "credit") return false;
       }
@@ -176,13 +227,51 @@ export function DashboardStatDetailModal({
       if (searchTerm.trim()) {
         const query = searchTerm.toLowerCase();
         const noteMatch = (t.note || "").toLowerCase().includes(query);
+        const summaryMatch = (t.statementSummary || "").toLowerCase().includes(query);
         const catMatch = (t.categoryName || "").toLowerCase().includes(query);
         const accMatch = (t.accountName || "").toLowerCase().includes(query);
-        return noteMatch || catMatch || accMatch;
+        return noteMatch || summaryMatch || catMatch || accMatch;
       }
       return true;
     });
-  }, [expensesQuery.data?.items, activeTab, expenseFilter, searchTerm]);
+  }, [expensesQuery.data?.items, refundedExpenseIds, activeTab, expenseFilter, searchTerm]);
+
+  // Map categoryId -> root parent category name for accurate unscheduled category filtering
+  const rootParentNameByCatId = useMemo(() => {
+    const byId = new Map(allCategories.map((c) => [c.id, c]));
+    const out = new Map<string, string>();
+    for (const c of allCategories) {
+      const parent = c.parentId ? byId.get(c.parentId) : c;
+      out.set(c.id, parent?.name ?? c.name);
+    }
+    return out;
+  }, [allCategories]);
+
+  // Filtered unscheduled expense items (matching exact server-side unscheduled classification)
+  const unscheduledMonthTxIdSet = useMemo(() => {
+    const ids = unscheduledBudgetsQuery.data?.unscheduledSummary?.monthTxIds ?? [];
+    return new Set(ids);
+  }, [unscheduledBudgetsQuery.data?.unscheduledSummary?.monthTxIds]);
+
+  const unscheduledExpenseItems = useMemo(() => {
+    const list = expensesQuery.data?.items ?? [];
+    if (unscheduledMonthTxIdSet.size === 0) return [];
+    return list.filter((t) => {
+      if (!unscheduledMonthTxIdSet.has(t.id)) return false;
+      const pName = (t.categoryId ? rootParentNameByCatId.get(t.categoryId) : undefined) || t.categoryName || "未分類";
+      if (unscheduledCatFilter && pName !== unscheduledCatFilter) return false;
+      if (searchTerm.trim()) {
+        const query = searchTerm.toLowerCase();
+        const noteMatch = (t.note || "").toLowerCase().includes(query);
+        const summaryMatch = (t.statementSummary || "").toLowerCase().includes(query);
+        const catMatch = (t.categoryName || "").toLowerCase().includes(query);
+        const parentMatch = pName.toLowerCase().includes(query);
+        const accMatch = (t.accountName || "").toLowerCase().includes(query);
+        return noteMatch || summaryMatch || catMatch || parentMatch || accMatch;
+      }
+      return true;
+    });
+  }, [expensesQuery.data?.items, unscheduledMonthTxIdSet, unscheduledCatFilter, rootParentNameByCatId, searchTerm]);
 
   if (!isOpen) return null;
 
@@ -200,7 +289,11 @@ export function DashboardStatDetailModal({
         padding: "16px",
         animation: "fadeIn 0.15s ease-out",
       }}
-      onClick={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
         style={{
@@ -330,6 +423,29 @@ export function DashboardStatDetailModal({
           </button>
 
           <button
+            onClick={() => setActiveTab("unscheduled_expense")}
+            style={{
+              flexShrink: 0,
+              padding: "8px 14px",
+              borderRadius: 8,
+              border: "1px solid",
+              borderColor: activeTab === "unscheduled_expense" ? "rgba(192, 132, 252, 0.55)" : "transparent",
+              background: activeTab === "unscheduled_expense" ? "rgba(168, 85, 247, 0.18)" : "rgba(255, 255, 255, 0.03)",
+              color: activeTab === "unscheduled_expense" ? "#e9d5ff" : "var(--muted)",
+              fontSize: 13,
+              fontWeight: 600,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span>✨ 非預定開銷</span>
+            <span style={{ fontSize: 11, opacity: 0.8 }}>({fmt(unscheduledExpenseMinor, baseCurrency)})</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab("income")}
             style={{
               flexShrink: 0,
@@ -348,7 +464,7 @@ export function DashboardStatDetailModal({
               whiteSpace: "nowrap",
             }}
           >
-            <span>🟢 預估總收入 (薪資單)</span>
+            <span>🟢 預估總收入 (薪資實領淨額)</span>
             <span style={{ fontSize: 11, opacity: 0.8 }}>({fmt(totalProjectedIncomeMinor, baseCurrency)})</span>
           </button>
 
@@ -495,22 +611,194 @@ export function DashboardStatDetailModal({
               <TransactionListTable
                 items={expenseItems}
                 currency={baseCurrency}
+                fxRates={fxRatesMap}
                 onOpenPicker={(t) =>
                   setPickerTarget({
                     id: t.id,
                     categoryId: t.categoryId ?? null,
-                    note: t.note || "消費紀錄",
+                    note: t.note || t.statementSummary || "消費紀錄",
                   })
                 }
+                onEdit={(t) => setEditingTx(t as unknown as TransactionRow)}
               />
+
+              {/* Cancelled / Refunded Credit Card Pairs (kept in DB for CSV dedup, excluded from totals) */}
+              {refundedPairs.length > 0 && expenseFilter !== "bank" && (
+                <div
+                  style={{
+                    marginTop: 14,
+                    padding: "10px 14px",
+                    borderRadius: 8,
+                    background: "rgba(148, 163, 184, 0.06)",
+                    border: "1px dashed rgba(148, 163, 184, 0.25)",
+                  }}
+                >
+                  <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--muted)", marginBottom: 6 }}>
+                    ↩️ 已退刷抵銷（{refundedPairs.length} 組，淨額 $0 · 不計入本月開銷與收入，保留原紀錄避免匯入帳單時重抓）
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    {refundedPairs.map(({ expense }) => {
+                      const d = new Date(expense.occurredAt);
+                      const dStr = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+                      return (
+                        <div
+                          key={expense.id}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            fontSize: 12,
+                            color: "var(--muted)",
+                            gap: 8,
+                          }}
+                        >
+                          <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            <span style={{ fontFamily: "monospace", marginRight: 8 }}>{dStr}</span>
+                            <span style={{ textDecoration: "line-through", opacity: 0.75 }}>
+                              {expense.note || expense.statementSummary || "信用卡消費"}
+                            </span>
+                          </div>
+                          <span style={{ fontFamily: "monospace", flexShrink: 0, opacity: 0.75 }}>
+                            <span style={{ textDecoration: "line-through", marginRight: 6 }}>
+                              {fmt(BigInt(expense.amountMinor), expense.currency || baseCurrency)}
+                            </span>
+                            <strong style={{ color: "#34d399" }}>已退刷 $0</strong>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
+
+          {/* TAB 1.5: UNSCHEDULED EXPENSE (本月非預定開銷) */}
+          {activeTab === "unscheduled_expense" && (() => {
+            const unsched = unscheduledBudgetsQuery.data?.unscheduledSummary;
+            const monthTotal = unsched?.monthTotalMinor ?? unscheduledExpenseMinor;
+            const avg3 = unsched?.avg3MonthMinor ?? 0n;
+            const monthCatBreakdown = (unsched?.byCategory ?? [])
+              .filter((c) => c.monthMinor > 0n)
+              .sort((a, b) => Number(b.monthMinor - a.monthMinor));
+            const isLoading = expensesQuery.isLoading || unscheduledBudgetsQuery.isLoading;
+
+            return (
+              <div>
+                {/* Summary Cards */}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginBottom: 14 }}>
+                  <div style={{ padding: "12px 16px", borderRadius: 10, background: "rgba(168, 85, 247, 0.12)", border: "1px solid rgba(192, 132, 252, 0.3)" }}>
+                    <div style={{ fontSize: 12, color: "#d8b4fe" }}>✨ {selectedMonth} 非預定開銷（{unscheduledMonthTxIdSet.size} 筆）</div>
+                    <div style={{ fontSize: 22, fontWeight: 800, color: "#e9d5ff", fontFamily: "monospace", marginTop: 4 }}>
+                      <Amount value={monthTotal} currency={baseCurrency} />
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
+                      已排除固定排程、房貸與所得稅
+                    </div>
+                  </div>
+
+                  <div style={{ padding: "12px 16px", borderRadius: 10, background: "rgba(255, 255, 255, 0.03)", border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+                    <div style={{ fontSize: 12, color: "var(--muted)" }}>📊 近三月平均（非預定）</div>
+                    <div style={{ fontSize: 20, fontWeight: 700, color: "#c084fc", fontFamily: "monospace", marginTop: 4 }}>
+                      <Amount value={avg3} currency={baseCurrency} />
+                      <span style={{ fontSize: 11, fontWeight: 400, color: "var(--muted)" }}> /月</span>
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
+                      占本月已發生開銷{" "}
+                      {actualExpenseMinor > 0n
+                        ? `${Math.round((Number(monthTotal) / Number(actualExpenseMinor)) * 100)}%`
+                        : "0%"}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Category Filter Chips + Search Bar */}
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      onClick={() => setUnscheduledCatFilter(null)}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: 6,
+                        border: "1px solid",
+                        borderColor: unscheduledCatFilter === null ? "rgba(192, 132, 252, 0.55)" : "rgba(255, 255, 255, 0.08)",
+                        background: unscheduledCatFilter === null ? "rgba(168, 85, 247, 0.22)" : "transparent",
+                        color: unscheduledCatFilter === null ? "#f3e8ff" : "var(--muted)",
+                        fontSize: 12,
+                        cursor: "pointer",
+                      }}
+                    >
+                      全部大類 ({unscheduledMonthTxIdSet.size})
+                    </button>
+                    {monthCatBreakdown.map((cat) => {
+                      const active = unscheduledCatFilter === cat.parentName;
+                      return (
+                        <button
+                          key={cat.parentId}
+                          type="button"
+                          onClick={() => setUnscheduledCatFilter(active ? null : cat.parentName)}
+                          style={{
+                            padding: "5px 10px",
+                            borderRadius: 6,
+                            border: "1px solid",
+                            borderColor: active ? "rgba(192, 132, 252, 0.55)" : "rgba(255, 255, 255, 0.08)",
+                            background: active ? "rgba(168, 85, 247, 0.22)" : "rgba(0, 0, 0, 0.22)",
+                            color: active ? "#f3e8ff" : "var(--fg)",
+                            fontSize: 12,
+                            cursor: "pointer",
+                            fontFamily: "monospace",
+                          }}
+                        >
+                          {cat.parentName} {fmt(cat.monthMinor, baseCurrency)}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="搜尋非預定消費備註、分類或帳戶..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      background: "rgba(0, 0, 0, 0.3)",
+                      border: "1px solid rgba(255, 255, 255, 0.15)",
+                      color: "var(--fg)",
+                      fontSize: 12,
+                      minWidth: 200,
+                    }}
+                  />
+                </div>
+
+                {isLoading ? (
+                  <div style={{ color: "var(--muted)", fontSize: 12, padding: 16 }}>載入非預定開銷明細中...</div>
+                ) : (
+                  <TransactionListTable
+                    items={unscheduledExpenseItems}
+                    currency={baseCurrency}
+                    fxRates={fxRatesMap}
+                    onOpenPicker={(t) =>
+                      setPickerTarget({
+                        id: t.id,
+                        categoryId: t.categoryId ?? null,
+                        note: t.note || "消費紀錄",
+                      })
+                    }
+                    onEdit={(t) => setEditingTx(t as unknown as TransactionRow)}
+                  />
+                )}
+              </div>
+            );
+          })()}
 
           {/* TAB 2: EXPECTED EXPENSE (預期開銷與預算) */}
           {activeTab === "expected_expense" && (() => {
             const rawUpcoming = (upcomingBillsQuery.data ?? []) as UpcomingBillItem[];
             const expenseBills = rawUpcoming.filter(
-              (b) => b.kind === "expense" || b.kind === "transfer"
+              (b) => (b.kind === "expense" || b.kind === "transfer") && !b.paid
             );
             const thisMonthBills = expenseBills.filter((b) => b.date.startsWith(selectedMonth));
             const nextMonthBills = expenseBills.filter((b) => !b.date.startsWith(selectedMonth));
@@ -620,28 +908,60 @@ export function DashboardStatDetailModal({
                       </h4>
                       {pendingBudgets.length > 0 ? (
                         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                          {pendingBudgets.map((item, idx) => (
-                            <div
-                              key={idx}
-                              style={{
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                padding: "9px 14px",
-                                borderRadius: 8,
-                                background: "rgba(255, 255, 255, 0.03)",
-                                border: "1px solid rgba(56, 189, 248, 0.15)",
-                              }}
-                            >
-                              <div>
-                                <div style={{ fontWeight: 600, fontSize: 13, color: "var(--fg)" }}>{item.name}</div>
-                                <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>{monthNumber} 月預算保留額度</div>
+                          {pendingBudgets.map((item, idx) => {
+                            const hasAccrual = !!item.accrualEstimation;
+                            return (
+                              <div
+                                key={idx}
+                                style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  padding: "9px 14px",
+                                  borderRadius: 8,
+                                  background: hasAccrual ? "rgba(56, 189, 248, 0.05)" : "rgba(255, 255, 255, 0.03)",
+                                  border: hasAccrual ? "1px solid rgba(56, 189, 248, 0.3)" : "1px solid rgba(56, 189, 248, 0.15)",
+                                }}
+                              >
+                                <div>
+                                  <div style={{ fontWeight: 600, fontSize: 13, color: "var(--fg)", display: "flex", alignItems: "center", gap: 6 }}>
+                                    <span>{item.name}</span>
+                                    {hasAccrual && (
+                                      <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 4, background: "rgba(56, 189, 248, 0.18)", color: "#38bdf8", fontWeight: 600 }}>
+                                        ⚡ 按日換算
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
+                                    {hasAccrual && item.accrualEstimation ? (
+                                      <>
+                                        已自上次結算 ({item.accrualEstimation.lastEndDate.slice(5)}) 累計{" "}
+                                        <strong style={{ color: "#38bdf8" }}>{item.accrualEstimation.daysSinceLast} 天</strong>
+                                        （日均 ${item.accrualEstimation.dailyRate}）
+                                        {item.originalAllocatedAmount && (
+                                          <span style={{ opacity: 0.7, marginLeft: 4 }}>
+                                            • 原月額度 ${item.originalAllocatedAmount}
+                                          </span>
+                                        )}
+                                      </>
+                                    ) : (
+                                      `${monthNumber} 月預算保留額度`
+                                    )}
+                                  </div>
+                                </div>
+                                <div style={{ textAlign: "right" }}>
+                                  <div style={{ fontWeight: 700, fontFamily: "monospace", color: "#38bdf8", fontSize: 14 }}>
+                                    $ {item.estimatedAmount}
+                                  </div>
+                                  {hasAccrual && item.originalAllocatedAmount && item.originalAllocatedAmount !== item.estimatedAmount && (
+                                    <div style={{ fontSize: 10, color: "var(--muted)" }}>
+                                      預估應繳
+                                    </div>
+                                  )}
+                                </div>
                               </div>
-                              <div style={{ fontWeight: 700, fontFamily: "monospace", color: "#38bdf8" }}>
-                                $ {item.estimatedAmount}
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       ) : (
                         <div style={{ padding: "12px", borderRadius: 8, background: "rgba(0,0,0,0.2)", color: "var(--muted)", fontSize: 12 }}>
@@ -719,17 +1039,86 @@ export function DashboardStatDetailModal({
           {/* TAB 3: INCOME (預估收入與薪資單結構) */}
           {activeTab === "income" && (
             <div>
-              <div style={{ padding: "16px", borderRadius: 10, background: "rgba(16, 185, 129, 0.1)", border: "1px solid rgba(16, 185, 129, 0.25)", marginBottom: 16 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: "#34d399" }}>本月實領收入淨額（發薪日待到帳）</div>
-                  <div style={{ fontSize: 24, fontWeight: 800, color: "#10b981", fontFamily: "monospace" }}>
-                    <Amount value={totalProjectedIncomeMinor} currency={baseCurrency} />
+              {(() => {
+                const payrollProfiles = payrollQuery.data ?? [];
+                let totalEarnings = 0n;
+                let totalDeductions = 0n;
+                let totalNet = 0n;
+                for (const p of payrollProfiles) {
+                  totalEarnings += p.totals.earningsMinor;
+                  totalDeductions += p.totals.deductionsMinor;
+                  totalNet += p.totals.netMinor;
+                }
+                const displayGross = totalEarnings > 0n ? totalEarnings : totalProjectedIncomeMinor;
+
+                return (
+                  <div
+                    style={{
+                      padding: "18px 20px",
+                      borderRadius: 12,
+                      background: "linear-gradient(180deg, rgba(16, 185, 129, 0.12) 0%, rgba(16, 185, 129, 0.04) 100%)",
+                      border: "1px solid rgba(16, 185, 129, 0.28)",
+                      marginBottom: 16,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
+                      <div>
+                        <div style={{ fontSize: 15, fontWeight: 700, color: "#34d399", display: "flex", alignItems: "center", gap: 6 }}>
+                          <span>💰</span> 本月實領收入淨額（發薪日待入帳）
+                        </div>
+                        <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
+                          儀表板依實領金額（Net Pay）計入本月可支配收入，避免總額造成收支與可支配資金之誤會。
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 26, fontWeight: 800, color: "#10b981", fontFamily: "var(--font-mono, monospace)" }}>
+                        <Amount value={totalProjectedIncomeMinor} currency={baseCurrency} />
+                      </div>
+                    </div>
+
+                    {/* 3-Pill Breakdown: 實領入帳 / 應發總額 / 法定扣除 */}
+                    {totalEarnings > 0n && (
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                          gap: 10,
+                          marginTop: 12,
+                          paddingTop: 12,
+                          borderTop: "1px dashed rgba(16, 185, 129, 0.2)",
+                        }}
+                      >
+                        <div style={{ background: "rgba(16, 185, 129, 0.15)", padding: "8px 12px", borderRadius: 8, border: "1px solid rgba(16, 185, 129, 0.35)" }}>
+                          <div style={{ fontSize: 11, color: "#6ee7b7", fontWeight: 600 }}>實領入帳淨額（儀表板收入）</div>
+                          <div style={{ fontSize: 16, fontWeight: 800, color: "#10b981", fontFamily: "monospace", marginTop: 2 }}>
+                            {fmt(totalNet > 0n ? totalNet : totalProjectedIncomeMinor, baseCurrency)}
+                          </div>
+                        </div>
+
+                        <div style={{ background: "rgba(0,0,0,0.25)", padding: "8px 12px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.1)" }}>
+                          <div style={{ fontSize: 11, color: "var(--muted)" }}>薪資應發總額（計稅總額）</div>
+                          <div style={{ fontSize: 15, fontWeight: 700, color: "var(--fg)", fontFamily: "monospace", marginTop: 2 }}>
+                            + {fmt(totalEarnings, baseCurrency)}
+                          </div>
+                        </div>
+
+                        <div style={{ background: "rgba(0,0,0,0.25)", padding: "8px 12px", borderRadius: 8, border: "1px solid rgba(239, 68, 68, 0.25)" }}>
+                          <div style={{ fontSize: 11, color: "var(--muted)" }}>法定扣除項目總計</div>
+                          <div style={{ fontSize: 15, fontWeight: 700, color: "#f87171", fontFamily: "monospace", marginTop: 2 }}>
+                            - {fmt(totalDeductions, baseCurrency)}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 12, display: "flex", alignItems: "center", gap: 6, lineHeight: 1.5 }}>
+                      <span>💡</span>
+                      <span>
+                        提醒：儀表板以「實領入帳金額」作為實質進帳收入。綜合所得稅年度申報與預估計算一律維持以「薪資應發總額」計算。
+                      </span>
+                    </div>
                   </div>
-                </div>
-                <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                  💡 系統已綁定固定薪資單結構，於每月 25 日自動撥入「中國信託商業銀行」活存帳戶。
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Payroll Profiles */}
               {payrollQuery.isLoading ? (
@@ -825,13 +1214,15 @@ export function DashboardStatDetailModal({
               {/* Section: Upcoming RSU Stocks */}
               {(() => {
                 const rawUpcoming = (upcomingBillsQuery.data ?? []) as UpcomingBillItem[];
-                const rsuBills = rawUpcoming.filter((b) => b.kind === "rsu");
+                const rsuBills = rawUpcoming.filter(
+                  (b) => b.kind === "rsu" && !b.paid && b.date.startsWith(selectedMonth)
+                );
                 if (rsuBills.length === 0) return null;
                 return (
                   <div style={{ marginTop: 16 }}>
                     <h4 style={{ margin: "0 0 10px 0", fontSize: 14, color: "#c084fc", display: "flex", alignItems: "center", gap: 6 }}>
                       <span>📈</span>
-                      <span>本月待歸屬受限股票（RSU / 獨立證券帳戶計算）</span>
+                      <span>本月待歸屬受限股票（GSU / 獨立證券帳戶計算）</span>
                     </h4>
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       {rsuBills.map((rsu, idx) => (
@@ -865,7 +1256,7 @@ export function DashboardStatDetailModal({
                       ))}
                     </div>
                     <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 8, background: "rgba(0,0,0,0.2)", padding: "8px 12px", borderRadius: 6, lineHeight: 1.5 }}>
-                      💡 <strong>股票獨立帳戶說明</strong>：RSU 為公司股票資產，歸屬後存於您的專屬「證券/投資帳戶」獨立管理與換算淨值，不會併入銀行活存作為可動支現金流。
+                      💡 <strong>股票獨立帳戶說明</strong>：GSU 為公司股票資產，歸屬後存於您的專屬「證券/投資帳戶」獨立管理與換算淨值，不會併入銀行活存作為可動支現金流。
                     </div>
                   </div>
                 );
@@ -932,13 +1323,15 @@ export function DashboardStatDetailModal({
               <TransactionListTable
                 items={expenseItems}
                 currency={baseCurrency}
+                fxRates={fxRatesMap}
                 onOpenPicker={(t) =>
                   setPickerTarget({
                     id: t.id,
                     categoryId: t.categoryId ?? null,
-                    note: t.note || "消費紀錄",
+                    note: t.note || t.statementSummary || "消費紀錄",
                   })
                 }
+                onEdit={(t) => setEditingTx(t as unknown as TransactionRow)}
               />
             </div>
           )}
@@ -1020,7 +1413,7 @@ export function DashboardStatDetailModal({
                   <div style={{ padding: "12px", borderRadius: 8, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)" }}>
                     <div style={{ fontSize: 13, fontWeight: 600, color: "var(--fg)", marginBottom: 6 }}>🏦 銀行流動性資產與現鈔</div>
                     <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                      包含中國信託活存、台北富邦活存，以及持有的 JPY、HKD 外幣現鈔，提供日常開銷與緊急備用金之流動性防禦。
+                      包含銀行台幣活存、美金活存與現金，提供日常開銷與緊急備用金之流動性防禦。
                     </div>
                   </div>
 
@@ -1054,6 +1447,23 @@ export function DashboardStatDetailModal({
           }
         }}
       />
+
+      {/* Universal Transaction Edit Modal (Note, Amount, Date, Category, etc.) */}
+      <EditTransactionModal
+        open={!!editingTx}
+        onClose={() => setEditingTx(null)}
+        transaction={editingTx}
+        categories={allCategories}
+        onSuccess={async () => {
+          await Promise.all([
+            expensesQuery.refetch(),
+            utils.transactions.monthCategories.invalidate(),
+            utils.transactions.monthlyBreakdown.invalidate(),
+            utils.transactions.list.invalidate(),
+          ]);
+          if (onChanged) onChanged();
+        }}
+      />
     </div>
   );
 }
@@ -1062,11 +1472,15 @@ export function DashboardStatDetailModal({
 function TransactionListTable({
   items,
   currency,
+  fxRates,
   onOpenPicker,
+  onEdit,
 }: {
   items: TransactionListItem[];
   currency: string;
+  fxRates?: Map<string, number>;
   onOpenPicker: (t: TransactionListItem) => void;
+  onEdit?: (t: TransactionListItem) => void;
 }) {
   if (items.length === 0) {
     return (
@@ -1081,6 +1495,7 @@ function TransactionListTable({
       {items.map((t) => {
         const d = new Date(t.occurredAt);
         const dateStr = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+        const isForeign = t.currency && t.currency.toUpperCase() !== currency.toUpperCase();
 
         return (
           <div
@@ -1099,12 +1514,23 @@ function TransactionListTable({
             onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255, 255, 255, 0.06)")}
             onMouseLeave={(e) => (e.currentTarget.style.background = "rgba(255, 255, 255, 0.03)")}
           >
-            {/* Left: Date & Note */}
-            <div style={{ flex: 1, minWidth: 0 }}>
+            {/* Left: Date & Note (Clickable to Edit Note) */}
+            <div
+              style={{
+                flex: 1,
+                minWidth: 0,
+                cursor: onEdit ? "pointer" : "default",
+                padding: "2px 4px",
+                borderRadius: 6,
+              }}
+              onClick={() => onEdit && onEdit(t)}
+              title={onEdit ? "點擊快速修改交易備註 (Note) 與明細" : undefined}
+            >
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 3 }}>
                 <span style={{ fontSize: 11, fontFamily: "monospace", color: "var(--muted)" }}>{dateStr}</span>
                 <span style={{ fontSize: 11, padding: "1px 6px", borderRadius: 4, background: "rgba(255,255,255,0.06)", color: "var(--muted)" }}>
                   {t.accountName || "未知帳戶"}
+                  {isForeign ? ` [${t.currency.toUpperCase()}]` : ""}
                 </span>
                 {t.statementMonth && (
                   <span style={{ fontSize: 10, padding: "1px 5px", borderRadius: 4, background: "rgba(99, 102, 241, 0.15)", color: "#a5b4fc" }}>
@@ -1112,13 +1538,48 @@ function TransactionListTable({
                   </span>
                 )}
               </div>
-              <div style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {t.note || "(無備註)"}
+              <div
+                style={{
+                  fontSize: 13,
+                  fontWeight: 500,
+                  color: "var(--fg)",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <span>{t.note || t.statementSummary || "(無摘要)"}</span>
+                {onEdit && (
+                  <span
+                    style={{ fontSize: 11, opacity: 0.6, color: "#38bdf8", flexShrink: 0 }}
+                    title="點擊修改備註"
+                  >
+                    ✏️
+                  </span>
+                )}
               </div>
+              {t.note && t.statementSummary && (
+                <div
+                  style={{
+                    fontSize: 11,
+                    color: "var(--muted)",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    marginTop: 2,
+                  }}
+                  title={`帳單摘要：${t.statementSummary}`}
+                >
+                  📄 帳單摘要：{t.statementSummary}
+                </div>
+              )}
             </div>
 
             {/* Middle: Category Tag (Click to edit with red outline when uncategorized) */}
-            <div style={{ flexShrink: 0 }}>
+            <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 8 }}>
               {(() => {
                 const categoryLabel = t.parentCategoryName ? `${t.parentCategoryName} · ${t.categoryName}` : t.categoryName || "未分類";
                 const isUncat = !t.categoryId || categoryLabel === "未分類" || !t.categoryName;
@@ -1169,13 +1630,57 @@ function TransactionListTable({
                   </button>
                 );
               })()}
+
+              {/* Dedicated Edit Note button */}
+              {onEdit && (
+                <button
+                  type="button"
+                  onClick={() => onEdit(t)}
+                  style={{
+                    fontSize: 11,
+                    padding: "3px 7px",
+                    borderRadius: 6,
+                    background: "rgba(56, 189, 248, 0.1)",
+                    border: "1px solid rgba(56, 189, 248, 0.3)",
+                    color: "#38bdf8",
+                    fontWeight: 500,
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 3,
+                    transition: "all 0.15s ease",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = "rgba(56, 189, 248, 0.22)";
+                    e.currentTarget.style.borderColor = "#38bdf8";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = "rgba(56, 189, 248, 0.1)";
+                    e.currentTarget.style.borderColor = "rgba(56, 189, 248, 0.3)";
+                  }}
+                  title="點擊編輯交易備註 (Note) 與金額"
+                >
+                  <span>✏️</span>
+                  <span>備註</span>
+                </button>
+              )}
             </div>
 
             {/* Right: Amount */}
             <div style={{ flexShrink: 0, textAlign: "right", minWidth: 90 }}>
               <div style={{ fontSize: 14, fontWeight: 700, color: "#ef4444", fontFamily: "monospace" }}>
-                - {fmt(BigInt(t.amountMinor), currency)}
+                - {fmt(BigInt(t.amountMinor), t.currency || currency)}
               </div>
+              {isForeign && (() => {
+                const rate = fxRates?.get(t.currency.toUpperCase());
+                if (!rate) return null;
+                const twdVal = Math.round((Number(t.amountMinor) / 100) * rate);
+                return (
+                  <div style={{ fontSize: 11, color: "var(--muted)", fontFamily: "monospace", marginTop: 2 }}>
+                    ≈ NT$ {twdVal.toLocaleString()}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         );

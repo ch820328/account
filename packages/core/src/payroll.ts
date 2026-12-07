@@ -1,10 +1,29 @@
-import { type Database, payrollLines, payrollProfiles, transactions } from "@acc/db";
-import { and, eq, lte } from "drizzle-orm";
+import {
+  type Database,
+  forecastSettings,
+  instruments,
+  payrollLines,
+  payrollProfiles,
+  priceSnapshots,
+  rsuGrants,
+  rsuVests,
+  transactions,
+} from "@acc/db";
+import { and, desc, eq, inArray, lte } from "drizzle-orm";
+import { getBaseCurrency } from "./currency";
+import { getTaipeiDateParts } from "./dates";
+import { latestFxRates, toBaseMinor } from "./net-worth";
 import {
   advanceRecurringDate,
   initialNextRunDate,
   parseIsoDate,
 } from "./recurring";
+import {
+  computeAnnualStackedRefreshShares,
+  computeHireDateProration,
+  parsePerfCutoffMmdd,
+  parseRefreshRatios,
+} from "./rsu-math";
 import { todayIsoDate } from "./sync";
 
 export interface PayrollTotals {
@@ -23,6 +42,1005 @@ export function sumPayrollLines(
     else deductionsMinor += line.amountMinor;
   }
   return { earningsMinor, deductionsMinor, netMinor: earningsMinor - deductionsMinor };
+}
+
+export interface PayrollLineBreakdown {
+  name: string;
+  kind: "earning" | "deduction";
+  monthlyMinor: bigint;
+  annualMinor: bigint;
+}
+
+export interface ExpectedPayrollSummary {
+  monthlyEarningsMinor: bigint;
+  /** Base salary component (e.g. 基本薪資/本薪) that scales with annual salary raises */
+  monthlyBaseSalaryMinor: bigint;
+  monthlyDeductionsMinor: bigint;
+  monthlyNetMinor: bigint;
+  monthlyWithheldTaxMinor: bigint;
+  monthlyPensionSelfMinor: bigint;
+  annualNetMinor: bigint;
+  dayOfMonth: number;
+  currency: string;
+  lines: PayrollLineBreakdown[];
+}
+
+/**
+ * Shared single source of truth for a user's expected monthly & annual net take-home pay
+ * computed from all active `payroll_profiles` and their `payroll_lines` via `sumPayrollLines`.
+ */
+export async function getExpectedPayrollTotals(
+  db: Database,
+  userId: string,
+): Promise<ExpectedPayrollSummary> {
+  const profiles = await db
+    .select()
+    .from(payrollProfiles)
+    .where(and(eq(payrollProfiles.userId, userId), eq(payrollProfiles.active, true)));
+
+  if (profiles.length === 0) {
+    return {
+      monthlyEarningsMinor: 0n,
+      monthlyBaseSalaryMinor: 0n,
+      monthlyDeductionsMinor: 0n,
+      monthlyNetMinor: 0n,
+      monthlyWithheldTaxMinor: 0n,
+      monthlyPensionSelfMinor: 0n,
+      annualNetMinor: 0n,
+      dayOfMonth: 25,
+      currency: "TWD",
+      lines: [],
+    };
+  }
+
+  const lines = await db
+    .select()
+    .from(payrollLines)
+    .where(inArray(payrollLines.profileId, profiles.map((p) => p.id)))
+    .orderBy(payrollLines.sortOrder);
+
+  const linesByProfile = new Map<string, typeof lines>();
+  for (const l of lines) {
+    const list = linesByProfile.get(l.profileId);
+    if (list) list.push(l);
+    else linesByProfile.set(l.profileId, [l]);
+  }
+
+  let monthlyEarningsMinor = 0n;
+  let monthlyBaseSalaryMinor = 0n;
+  let monthlyDeductionsMinor = 0n;
+  let monthlyNetMinor = 0n;
+  let monthlyWithheldTaxMinor = 0n;
+  let monthlyPensionSelfMinor = 0n;
+  const lineBreakdown: PayrollLineBreakdown[] = [];
+
+  for (const p of profiles) {
+    const pLines = linesByProfile.get(p.id) ?? [];
+    const totals = sumPayrollLines(pLines);
+    monthlyEarningsMinor += totals.earningsMinor;
+    monthlyDeductionsMinor += totals.deductionsMinor;
+    monthlyNetMinor += totals.netMinor > 0n ? totals.netMinor : totals.earningsMinor;
+    let profileBaseSalary = 0n;
+    for (const l of pLines) {
+      lineBreakdown.push({
+        name: l.name,
+        kind: l.kind === "earning" ? "earning" : "deduction",
+        monthlyMinor: l.amountMinor,
+        annualMinor: l.amountMinor * 12n,
+      });
+      if (
+        l.kind === "earning" &&
+        (l.name.includes("基本薪資") || l.name.includes("本薪") || l.name.includes("月薪"))
+      ) {
+        profileBaseSalary += l.amountMinor;
+      }
+      if (l.kind === "deduction" && (l.name.includes("所得稅") || l.name.includes("預扣"))) {
+        monthlyWithheldTaxMinor += l.amountMinor;
+      }
+      if (l.kind === "deduction" && (l.name.includes("自提") || l.name.includes("退休金"))) {
+        monthlyPensionSelfMinor += l.amountMinor;
+      }
+    }
+    monthlyBaseSalaryMinor += profileBaseSalary > 0n ? profileBaseSalary : totals.earningsMinor;
+  }
+
+  return {
+    monthlyEarningsMinor,
+    monthlyBaseSalaryMinor,
+    monthlyDeductionsMinor,
+    monthlyNetMinor,
+    monthlyWithheldTaxMinor,
+    monthlyPensionSelfMinor,
+    annualNetMinor: monthlyNetMinor * 12n,
+    dayOfMonth: profiles[0]?.dayOfMonth || 25,
+    currency: profiles[0]?.currency || "TWD",
+    lines: lineBreakdown,
+  };
+}
+
+/**
+ * Pure helper: computes annual bonus from annual gross monthly earnings total
+ * (default 15% of annual gross salary earnings).
+ */
+export function computeAnnualBonusMinor(
+  annualGrossMinor: bigint,
+  bonusRatePct: number = 15,
+): bigint {
+  if (annualGrossMinor <= 0n || bonusRatePct <= 0) return 0n;
+  const bps = BigInt(Math.round(bonusRatePct * 100));
+  return (annualGrossMinor * bps) / 10000n;
+}
+
+export interface RaiseAdjustedPayrollResult {
+  raisePct: number;
+  /** Effective raise % applied in targetYear's raiseMonth (prorated by hireDate for first raise year) */
+  effectiveYearRaisePct: number;
+  raiseMonth: number;
+  yearsFromBase: number;
+  preRaiseMonthlyGrossMinor: bigint;
+  postRaiseMonthlyGrossMinor: bigint;
+  preRaiseMonthlyNetMinor: bigint;
+  postRaiseMonthlyNetMinor: bigint;
+  annualGrossMinor: bigint;
+  annualNetMinor: bigint;
+  annualDeductionsMinor: bigint;
+  annualPayrollWithheldTaxMinor: bigint;
+}
+
+/**
+ * Pure helper: compounds annual salary raises taking effect in `raiseMonth` (default March = 3)
+ * for years strictly after `baseYear`.
+ * - In `baseYear` (or when raisePct <= 0): returns exact current payslip totals.
+ * - For each subsequent year y = baseYear+1 .. targetYear:
+ *   - Effective raise for year y = `annualRaisePct * computeHireDateProration(hireDateIso, y).factor`
+ *     (e.g. hired 2026-07-20 -> 2027 first raise is 3% × 165/365 = 1.356%; 2028+ are full 3%).
+ *   - Months 1..(raiseMonth - 1) stay at previous cumulative factor; Months raiseMonth..12 use new factor.
+ *   - Only `monthlyBaseSalaryMinor` (基本薪資) scales; fixed allowances stay flat.
+ *   - Incremental salary raise applies statutory 5% tax withholding estimate; labor/health/pension stay at ceiling.
+ */
+export function computeRaiseAdjustedAnnualPayroll(params: {
+  monthlyGrossMinor: bigint;
+  monthlyBaseSalaryMinor?: bigint;
+  monthlyDeductionsMinor: bigint;
+  monthlyNetMinor: bigint;
+  monthlyWithheldTaxMinor: bigint;
+  targetYear: number;
+  baseYear: number;
+  annualRaisePct: number;
+  raiseMonth?: number;
+  hireDateIso?: string | null;
+  perfCutoffMmdd?: string | null;
+}): RaiseAdjustedPayrollResult {
+  const raiseMonth = Math.max(1, Math.min(12, Math.round(params.raiseMonth ?? 3)));
+  const raisePct = Number.isFinite(params.annualRaisePct) && params.annualRaisePct > 0 ? params.annualRaisePct : 0;
+  const yearsFromBase = Math.max(0, params.targetYear - params.baseYear);
+
+  if (yearsFromBase === 0 || raisePct <= 0 || params.monthlyGrossMinor <= 0n) {
+    return {
+      raisePct,
+      effectiveYearRaisePct: 0,
+      raiseMonth,
+      yearsFromBase,
+      preRaiseMonthlyGrossMinor: params.monthlyGrossMinor,
+      postRaiseMonthlyGrossMinor: params.monthlyGrossMinor,
+      preRaiseMonthlyNetMinor: params.monthlyNetMinor,
+      postRaiseMonthlyNetMinor: params.monthlyNetMinor,
+      annualGrossMinor: params.monthlyGrossMinor * 12n,
+      annualNetMinor: params.monthlyNetMinor * 12n,
+      annualDeductionsMinor: params.monthlyDeductionsMinor * 12n,
+      annualPayrollWithheldTaxMinor: params.monthlyWithheldTaxMinor * 12n,
+    };
+  }
+
+  const baseSalary =
+    params.monthlyBaseSalaryMinor && params.monthlyBaseSalaryMinor > 0n
+      ? params.monthlyBaseSalaryMinor
+      : params.monthlyGrossMinor;
+  const fixedAllowances =
+    params.monthlyGrossMinor > baseSalary ? params.monthlyGrossMinor - baseSalary : 0n;
+
+  const r = raisePct / 100;
+  let prevFactor = 1;
+  let currFactor = 1;
+  let effectiveYearRaisePct = raisePct;
+
+  for (let yr = params.baseYear + 1; yr <= params.targetYear; yr++) {
+    prevFactor = currFactor;
+    const proration = computeHireDateProration(params.hireDateIso, yr, params.perfCutoffMmdd);
+    const yrRate = r * proration.factor;
+    currFactor = prevFactor * (1 + yrRate);
+    effectiveYearRaisePct = Math.round(yrRate * 10000) / 100;
+  }
+
+  const scaleBaseMinor = (factor: number): bigint =>
+    BigInt(Math.round(Number(baseSalary) * factor / 100)) * 100n;
+
+  const preRaiseMonthlyGrossMinor = scaleBaseMinor(prevFactor) + fixedAllowances;
+  const postRaiseMonthlyGrossMinor = scaleBaseMinor(currFactor) + fixedAllowances;
+
+  const preIncGross =
+    preRaiseMonthlyGrossMinor > params.monthlyGrossMinor
+      ? preRaiseMonthlyGrossMinor - params.monthlyGrossMinor
+      : 0n;
+  const postIncGross =
+    postRaiseMonthlyGrossMinor > params.monthlyGrossMinor
+      ? postRaiseMonthlyGrossMinor - params.monthlyGrossMinor
+      : 0n;
+
+  // Taiwan statutory 5% withholding estimate on incremental raise
+  const preIncTax = (preIncGross * 5n) / 100n;
+  const postIncTax = (postIncGross * 5n) / 100n;
+
+  const preRaiseMonthlyNetMinor = params.monthlyNetMinor + preIncGross - preIncTax;
+  const postRaiseMonthlyNetMinor = params.monthlyNetMinor + postIncGross - postIncTax;
+
+  const preMonths = BigInt(raiseMonth - 1);
+  const postMonths = BigInt(12 - (raiseMonth - 1));
+
+  const annualGrossMinor =
+    preRaiseMonthlyGrossMinor * preMonths + postRaiseMonthlyGrossMinor * postMonths;
+  const annualNetMinor =
+    preRaiseMonthlyNetMinor * preMonths + postRaiseMonthlyNetMinor * postMonths;
+  const annualIncTax = preIncTax * preMonths + postIncTax * postMonths;
+  const annualDeductionsMinor = params.monthlyDeductionsMinor * 12n + annualIncTax;
+  const annualPayrollWithheldTaxMinor = params.monthlyWithheldTaxMinor * 12n + annualIncTax;
+
+  return {
+    raisePct,
+    effectiveYearRaisePct,
+    raiseMonth,
+    yearsFromBase,
+    preRaiseMonthlyGrossMinor,
+    postRaiseMonthlyGrossMinor,
+    preRaiseMonthlyNetMinor,
+    postRaiseMonthlyNetMinor,
+    annualGrossMinor,
+    annualNetMinor,
+    annualDeductionsMinor,
+    annualPayrollWithheldTaxMinor,
+  };
+}
+
+export interface RsuCompensationGrant {
+  grantId: string;
+  grantName: string;
+  symbol: string;
+  market: string;
+  isDummy: boolean;
+  grantUsdAmount: number | null;
+  totalShares: number;
+  vestedShares: number;
+  pendingShares: number;
+  unitPrice: number;
+  priceCurrency: string;
+  priceAsOf: string | null;
+  priceSource: string;
+  fxRateToBase: number;
+  totalNativeMinor: bigint;
+  totalBaseMinor: bigint;
+  /** Actual FMV sum of already-vested lots (using recorded vestPrice) */
+  vestedTaxableNativeMinor: bigint;
+  /** Taxable native total: vested lots @ actual vestPrice + pending lots @ live price */
+  taxableNativeMinor: bigint;
+  /** Taxable base total converted via FX rate for Taiwan income tax calculation */
+  taxableBaseMinor: bigint;
+}
+
+export interface RefreshRsuConfig {
+  annualUsd: number;
+  startYear: number;
+  ratios: [number, number, number, number];
+  firstVestMonth: number;
+  symbol: string;
+  livePriceUsd: number;
+  sharesPerGrant: number;
+  hireDate: string | null;
+  perfCutoffMmdd: string;
+  firstYearProrationFactor: number;
+  firstYearDaysWorked: number;
+  firstYearDaysInYear: number;
+  firstYearShares: number;
+}
+
+export interface AnnualTotalCompensationSummary {
+  year: number;
+  currency: string;
+  // 1. Monthly Payroll (Take-Home & Gross, with March-effective annual raise assumption)
+  paydayOfMonth: number;
+  raiseMonth: number;
+  annualRaisePct: number;
+  /** Effective raise % in targetYear's raiseMonth (reflecting hire-date proration in the first raise year) */
+  effectiveYearRaisePct: number;
+  /** Recurring annual Refresh GSU simulation settings (single config auto-stacked every April) */
+  refreshRsuConfig: RefreshRsuConfig;
+  preRaiseMonthlyGrossMinor: bigint;
+  postRaiseMonthlyGrossMinor: bigint;
+  preRaiseMonthlyNetMinor: bigint;
+  postRaiseMonthlyNetMinor: bigint;
+  monthlyPayrollNetMinor: bigint;
+  monthlyPayrollGrossMinor: bigint;
+  monthlyPayrollDeductionsMinor: bigint;
+  monthlyWithheldTaxMinor: bigint;
+  annualPayrollNetMinor: bigint;
+  annualPayrollGrossMinor: bigint;
+  annualPayrollDeductionsMinor: bigint;
+  payrollLinesBreakdown: PayrollLineBreakdown[];
+  /** Annual labor pension self-contribution (勞退自提, tax-exempt under Labor Pension Act Art. 14) */
+  annualPensionSelfMinor: bigint;
+  /** Estimated annual withheld tax: monthly payroll tax withheld × 12 + 5% statutory bonus withholding */
+  annualWithheldTaxMinor: bigint;
+  // 2. Annual Bonus (bonusRatePct% of annual gross monthly income total, prorated on first cycle by hireDate + perfCutoffMmdd)
+  bonusRatePct: number;
+  bonusMonth: number;
+  bonusProrationFactor: number;
+  annualBonusMinor: bigint;
+  // 3. RSU/GSU Stock Compensation for targetYear
+  /** Live market value of targetYear shares (totalShares × live quote × FX) */
+  annualRsuMinor: bigint;
+  /** Taxable GSU income: vested lots @ actual release FMV (vestPrice) + pending lots @ live quote */
+  annualRsuTaxableMinor: bigint;
+  /** Sellable fraction (default 1/3 sold each year, e.g. to fund USD insurance) */
+  rsuSellFraction: number;
+  annualRsuSellableMinor: bigint;
+  annualRsuRetainedMinor: bigint;
+  rsuTotalShares: number;
+  rsuBreakdown: RsuCompensationGrant[];
+  // Totals
+  /** Spendable salary + March bonus cash income (excluding stock) */
+  annualCashIncomeMinor: bigint;
+  /** Spendable cash + 1/3 sold RSU proceeds */
+  annualSpendableIncomeMinor: bigint;
+  /** Full total compensation (salary net + March bonus + 100% RSU) */
+  totalAnnualIncomeMinor: bigint;
+  monthlyEquivalentIncomeMinor: bigint;
+}
+
+/**
+ * Unified Annual Total Compensation calculation for a target year:
+ *   Total = Annual Net Payroll (monthly net × 12)
+ *         + Annual Bonus (bonusRatePct% of annual gross monthly earnings)
+ *         + Target-Year RSU Vesting Value (live stock price × FX rate)
+ */
+export async function getAnnualTotalCompensation(
+  db: Database,
+  userId: string,
+  targetYear: number,
+  baseCurrency?: string,
+  existingRates?: Map<string, string>,
+  bonusRatePct: number = 15,
+): Promise<AnnualTotalCompensationSummary> {
+  const base = (baseCurrency || getBaseCurrency()).toUpperCase();
+  const baseYear = getTaipeiDateParts().year;
+  const [payroll, rates, grants, [settings]] = await Promise.all([
+    getExpectedPayrollTotals(db, userId),
+    existingRates ? Promise.resolve(existingRates) : latestFxRates(db),
+    db
+      .select()
+      .from(rsuGrants)
+      .where(and(eq(rsuGrants.userId, userId), eq(rsuGrants.active, true))),
+    db
+      .select({
+        annualRaisePct: forecastSettings.annualRaisePct,
+        raiseMonth: forecastSettings.raiseMonth,
+        bonusRatePct: forecastSettings.bonusRatePct,
+        bonusMonth: forecastSettings.bonusMonth,
+        annualRefreshRsuUsd: forecastSettings.annualRefreshRsuUsd,
+        refreshRsuStartYear: forecastSettings.refreshRsuStartYear,
+        refreshRsuFirstVestMonth: forecastSettings.refreshRsuFirstVestMonth,
+        refreshRsuRatios: forecastSettings.refreshRsuRatios,
+        hireDate: forecastSettings.hireDate,
+        perfCutoffMmdd: forecastSettings.perfCutoffMmdd,
+      })
+      .from(forecastSettings)
+      .where(eq(forecastSettings.userId, userId))
+      .limit(1),
+  ]);
+
+  const annualRaisePct = Number(settings?.annualRaisePct ?? 0) || 0;
+  const raiseMonth = settings?.raiseMonth ?? 3;
+  const effectiveBonusRatePct =
+    settings?.bonusRatePct != null ? Number(settings.bonusRatePct) || 0 : bonusRatePct;
+  const bonusMonth = settings?.bonusMonth ?? 3;
+  const annualRefreshRsuUsd = Number(settings?.annualRefreshRsuUsd ?? 0) || 0;
+  const refreshRsuStartYear = settings?.refreshRsuStartYear ?? baseYear + 1;
+  const refreshRsuFirstVestMonth = settings?.refreshRsuFirstVestMonth ?? 4;
+  const refreshRsuRatios = parseRefreshRatios(settings?.refreshRsuRatios);
+  const hireDate = settings?.hireDate ?? null;
+  const perfCutoffMmdd = parsePerfCutoffMmdd(settings?.perfCutoffMmdd).mmdd;
+
+  const baseMonthlyNetMinor = toBaseMinor(payroll.monthlyNetMinor, payroll.currency, base, rates);
+  const baseMonthlyGrossMinor = toBaseMinor(payroll.monthlyEarningsMinor, payroll.currency, base, rates);
+  const baseMonthlyBaseSalaryMinor = toBaseMinor(payroll.monthlyBaseSalaryMinor, payroll.currency, base, rates);
+  const baseMonthlyDeductionsMinor = toBaseMinor(payroll.monthlyDeductionsMinor, payroll.currency, base, rates);
+  const baseMonthlyWithheldTaxMinor = toBaseMinor(payroll.monthlyWithheldTaxMinor, payroll.currency, base, rates);
+  const monthlyPensionSelfMinor = toBaseMinor(payroll.monthlyPensionSelfMinor, payroll.currency, base, rates);
+
+  const raised = computeRaiseAdjustedAnnualPayroll({
+    monthlyGrossMinor: baseMonthlyGrossMinor,
+    monthlyBaseSalaryMinor: baseMonthlyBaseSalaryMinor,
+    monthlyDeductionsMinor: baseMonthlyDeductionsMinor,
+    monthlyNetMinor: baseMonthlyNetMinor,
+    monthlyWithheldTaxMinor: baseMonthlyWithheldTaxMinor,
+    targetYear,
+    baseYear,
+    annualRaisePct,
+    raiseMonth,
+    hireDateIso: hireDate,
+    perfCutoffMmdd,
+  });
+
+  const annualPayrollNetMinor = raised.annualNetMinor;
+  const annualPayrollGrossMinor = raised.annualGrossMinor;
+  const annualPayrollDeductionsMinor = raised.annualDeductionsMinor;
+  const monthlyPayrollNetMinor = annualPayrollNetMinor / 12n;
+  const monthlyPayrollGrossMinor = annualPayrollGrossMinor / 12n;
+  const monthlyPayrollDeductionsMinor = annualPayrollDeductionsMinor / 12n;
+  const monthlyWithheldTaxMinor = raised.annualPayrollWithheldTaxMinor / 12n;
+
+  const payrollLinesBreakdown: PayrollLineBreakdown[] = payroll.lines.map((l) => {
+    const monthlyBase = toBaseMinor(l.monthlyMinor, payroll.currency, base, rates);
+    return {
+      name: l.name,
+      kind: l.kind,
+      monthlyMinor: monthlyBase,
+      annualMinor: monthlyBase * 12n,
+    };
+  });
+  const annualPensionSelfMinor = monthlyPensionSelfMinor * 12n;
+  const bonusProration = computeHireDateProration(hireDate, targetYear, perfCutoffMmdd);
+  const fullBonusMinor = computeAnnualBonusMinor(annualPayrollGrossMinor, effectiveBonusRatePct);
+  const annualBonusMinor = BigInt(Math.round(Number(fullBonusMinor) * bonusProration.factor));
+  // Taiwan statutory 5% withholding on non-monthly bonus >= ~$88,501
+  const bonusWithholdingMinor = annualBonusMinor >= 8_850_100n ? (annualBonusMinor * 5n) / 100n : 0n;
+  const annualWithheldTaxMinor = raised.annualPayrollWithheldTaxMinor + bonusWithholdingMinor;
+
+  // RSU/GSU Vesting Value for targetYear
+  const rsuBreakdown: RsuCompensationGrant[] = [];
+  let annualRsuMinor = 0n;
+  let annualRsuTaxableMinor = 0n;
+  let rsuTotalShares = 0;
+
+  if (grants.length > 0) {
+    const yearPrefix = `${targetYear}-`;
+    const allVests = await db
+      .select()
+      .from(rsuVests)
+      .where(inArray(rsuVests.grantId, grants.map((g) => g.id)));
+
+    const vestsByGrant = new Map<string, typeof allVests>();
+    for (const v of allVests) {
+      if (!v.vestDate.startsWith(yearPrefix)) continue;
+      const list = vestsByGrant.get(v.grantId);
+      if (list) list.push(v);
+      else vestsByGrant.set(v.grantId, [v]);
+    }
+
+    for (const g of grants) {
+      const yearVests = vestsByGrant.get(g.id) ?? [];
+      if (yearVests.length === 0) continue;
+
+      let totalShares = 0;
+      let vestedShares = 0;
+      let pendingShares = 0;
+      let vestedActualNative = 0;
+      let marketValuedTaxShares = 0;
+      for (const v of yearVests) {
+        const pct = v.sellToCoverPct != null ? Number(v.sellToCoverPct) : Number(g.sellToCoverPct || 0);
+        const netQty = Number(v.quantity) * (1 - Math.min(100, Math.max(0, pct)) / 100);
+        totalShares += netQty;
+        const recordedFmv = Number(v.vestPrice || 0);
+        if (v.status === "vested" || v.status === "sold") {
+          vestedShares += netQty;
+          if (recordedFmv > 0) {
+            vestedActualNative += netQty * recordedFmv;
+          } else {
+            marketValuedTaxShares += netQty;
+          }
+        } else {
+          pendingShares += netQty;
+          marketValuedTaxShares += netQty;
+        }
+      }
+
+      const symbol = g.symbol.toUpperCase();
+      const market = g.market as "TW" | "US";
+      let unitPrice = Number(g.estimatedPrice || 0);
+      let priceCurrency = market === "TW" ? "TWD" : "USD";
+      let priceAsOf: string | null = null;
+      let priceSource = "estimated";
+
+      const [inst] = await db
+        .select({ id: instruments.id })
+        .from(instruments)
+        .where(and(eq(instruments.symbol, symbol), eq(instruments.market, market)))
+        .limit(1);
+
+      if (inst) {
+        const [snap] = await db
+          .select()
+          .from(priceSnapshots)
+          .where(eq(priceSnapshots.instrumentId, inst.id))
+          .orderBy(desc(priceSnapshots.asOf), desc(priceSnapshots.createdAt))
+          .limit(1);
+        if (snap && Number(snap.price) > 0) {
+          unitPrice = Number(snap.price);
+          priceCurrency = snap.currency.toUpperCase();
+          priceAsOf = snap.asOf;
+          priceSource = snap.source || "market";
+        }
+      }
+
+      const totalNativeMinor = BigInt(Math.round(totalShares * unitPrice * 100));
+      const totalBaseMinor = toBaseMinor(totalNativeMinor, priceCurrency, base, rates);
+      const vestedTaxableNativeMinor = BigInt(Math.round(vestedActualNative * 100));
+      const taxableNativeMinor = BigInt(
+        Math.round((vestedActualNative + marketValuedTaxShares * unitPrice) * 100),
+      );
+      const taxableBaseMinor = toBaseMinor(taxableNativeMinor, priceCurrency, base, rates);
+      const fxRateToBase =
+        priceCurrency === base
+          ? 1
+          : Number(toBaseMinor(1000000n, priceCurrency, base, rates)) / 1000000;
+
+      rsuBreakdown.push({
+        grantId: g.id,
+        grantName: g.name,
+        symbol,
+        market,
+        isDummy: Boolean(g.isDummy),
+        grantUsdAmount: g.grantUsdAmount != null ? Number(g.grantUsdAmount) : null,
+        totalShares: Number(totalShares.toFixed(4)),
+        vestedShares: Number(vestedShares.toFixed(4)),
+        pendingShares: Number(pendingShares.toFixed(4)),
+        unitPrice,
+        priceCurrency,
+        priceAsOf,
+        priceSource,
+        fxRateToBase,
+        totalNativeMinor,
+        totalBaseMinor,
+        vestedTaxableNativeMinor,
+        taxableNativeMinor,
+        taxableBaseMinor,
+      });
+
+      annualRsuMinor += totalBaseMinor;
+      annualRsuTaxableMinor += taxableBaseMinor;
+      rsuTotalShares += totalShares;
+    }
+  }
+
+  // Resolve primary US GSU live price for recurring annual Refresh GSU simulation (even if real grant finished vesting)
+  const primaryUsGrant = grants.find((g) => !g.isDummy && g.market === "US") ?? grants.find((g) => g.market === "US");
+  const refreshSymbol = (primaryUsGrant?.symbol || "GOOG").toUpperCase();
+  let refreshLivePriceUsd =
+    rsuBreakdown.find((r) => r.symbol === refreshSymbol && r.unitPrice > 0)?.unitPrice ??
+    Number(primaryUsGrant?.estimatedPrice || 0);
+  let refreshPriceAsOf: string | null =
+    rsuBreakdown.find((r) => r.symbol === refreshSymbol)?.priceAsOf ?? null;
+  let refreshPriceSource =
+    rsuBreakdown.find((r) => r.symbol === refreshSymbol)?.priceSource ?? "yahoo";
+
+  if (refreshLivePriceUsd <= 0 || !refreshPriceAsOf) {
+    const [inst] = await db
+      .select({ id: instruments.id })
+      .from(instruments)
+      .where(and(eq(instruments.symbol, refreshSymbol), eq(instruments.market, "US")))
+      .limit(1);
+    if (inst) {
+      const [snap] = await db
+        .select()
+        .from(priceSnapshots)
+        .where(eq(priceSnapshots.instrumentId, inst.id))
+        .orderBy(desc(priceSnapshots.asOf), desc(priceSnapshots.createdAt))
+        .limit(1);
+      if (snap && Number(snap.price) > 0) {
+        refreshLivePriceUsd = Number(snap.price);
+        refreshPriceAsOf = snap.asOf;
+        refreshPriceSource = snap.source || "yahoo";
+      }
+    }
+  }
+
+  const refreshSharesPerGrant =
+    annualRefreshRsuUsd > 0 && refreshLivePriceUsd > 0
+      ? Math.max(1, Math.round(annualRefreshRsuUsd / refreshLivePriceUsd))
+      : 0;
+  const firstYearProration = computeHireDateProration(hireDate, refreshRsuStartYear, perfCutoffMmdd);
+  const firstYearShares =
+    annualRefreshRsuUsd > 0 && refreshLivePriceUsd > 0 && firstYearProration.factor > 0
+      ? Math.max(1, Math.round((annualRefreshRsuUsd * firstYearProration.factor) / refreshLivePriceUsd))
+      : 0;
+
+  if (annualRefreshRsuUsd > 0 && refreshLivePriceUsd > 0 && targetYear >= refreshRsuStartYear) {
+    const stacked = computeAnnualStackedRefreshShares({
+      annualRefreshUsd: annualRefreshRsuUsd,
+      livePriceUsd: refreshLivePriceUsd,
+      startYear: refreshRsuStartYear,
+      targetYear,
+      yearlyPcts: refreshRsuRatios,
+      hireDateIso: hireDate,
+      perfCutoffMmdd,
+      firstVestMonth: refreshRsuFirstVestMonth,
+      vestDay: 25,
+      frequency: "monthly",
+    });
+
+    if (stacked.totalRefreshShares > 0) {
+      const totalNativeMinor = BigInt(
+        Math.round(stacked.totalRefreshShares * refreshLivePriceUsd * 100),
+      );
+      const totalBaseMinor = toBaseMinor(totalNativeMinor, "USD", base, rates);
+      const fxRateToBase =
+        base === "USD" ? 1 : Number(toBaseMinor(1000000n, "USD", base, rates)) / 1000000;
+
+      rsuBreakdown.push({
+        grantId: `auto-refresh-${targetYear}`,
+        grantName: `模擬年度 Refresh（每年 US$${annualRefreshRsuUsd.toLocaleString()} · ${refreshRsuFirstVestMonth}月首發）`,
+        symbol: refreshSymbol,
+        market: "US",
+        isDummy: true,
+        grantUsdAmount: annualRefreshRsuUsd,
+        totalShares: stacked.totalRefreshShares,
+        vestedShares: 0,
+        pendingShares: stacked.totalRefreshShares,
+        unitPrice: refreshLivePriceUsd,
+        priceCurrency: "USD",
+        priceAsOf: refreshPriceAsOf,
+        priceSource: refreshPriceSource,
+        fxRateToBase,
+        totalNativeMinor,
+        totalBaseMinor,
+        vestedTaxableNativeMinor: 0n,
+        taxableNativeMinor: totalNativeMinor,
+        taxableBaseMinor: totalBaseMinor,
+      });
+
+      annualRsuMinor += totalBaseMinor;
+      annualRsuTaxableMinor += totalBaseMinor;
+      rsuTotalShares += stacked.totalRefreshShares;
+    }
+  }
+
+  const rsuSellFraction = 1 / 3;
+  const annualRsuSellableMinor = annualRsuMinor / 3n;
+  const annualRsuRetainedMinor = annualRsuMinor - annualRsuSellableMinor;
+  const annualCashIncomeMinor = annualPayrollNetMinor + annualBonusMinor;
+  const annualSpendableIncomeMinor = annualCashIncomeMinor + annualRsuSellableMinor;
+  const totalAnnualIncomeMinor = annualCashIncomeMinor + annualRsuMinor;
+
+  return {
+    year: targetYear,
+    currency: base,
+    paydayOfMonth: payroll.dayOfMonth,
+    raiseMonth,
+    annualRaisePct,
+    effectiveYearRaisePct: raised.effectiveYearRaisePct,
+    refreshRsuConfig: {
+      annualUsd: annualRefreshRsuUsd,
+      startYear: refreshRsuStartYear,
+      ratios: refreshRsuRatios,
+      firstVestMonth: refreshRsuFirstVestMonth,
+      symbol: refreshSymbol,
+      livePriceUsd: refreshLivePriceUsd,
+      sharesPerGrant: refreshSharesPerGrant,
+      hireDate,
+      perfCutoffMmdd,
+      firstYearProrationFactor: firstYearProration.factor,
+      firstYearDaysWorked: firstYearProration.daysWorked,
+      firstYearDaysInYear: firstYearProration.daysInYear,
+      firstYearShares,
+    },
+    preRaiseMonthlyGrossMinor: raised.preRaiseMonthlyGrossMinor,
+    postRaiseMonthlyGrossMinor: raised.postRaiseMonthlyGrossMinor,
+    preRaiseMonthlyNetMinor: raised.preRaiseMonthlyNetMinor,
+    postRaiseMonthlyNetMinor: raised.postRaiseMonthlyNetMinor,
+    monthlyPayrollNetMinor,
+    monthlyPayrollGrossMinor,
+    monthlyPayrollDeductionsMinor,
+    monthlyWithheldTaxMinor,
+    annualPayrollNetMinor,
+    annualPayrollGrossMinor,
+    annualPayrollDeductionsMinor,
+    payrollLinesBreakdown,
+    annualPensionSelfMinor,
+    annualWithheldTaxMinor,
+    bonusRatePct: effectiveBonusRatePct,
+    bonusMonth,
+    bonusProrationFactor: bonusProration.factor,
+    annualBonusMinor,
+    annualRsuMinor,
+    annualRsuTaxableMinor,
+    rsuSellFraction,
+    annualRsuSellableMinor,
+    annualRsuRetainedMinor,
+    rsuTotalShares: Number(rsuTotalShares.toFixed(4)),
+    rsuBreakdown,
+    annualCashIncomeMinor,
+    annualSpendableIncomeMinor,
+    totalAnnualIncomeMinor,
+    monthlyEquivalentIncomeMinor: totalAnnualIncomeMinor / 12n,
+  };
+}
+
+export interface YearlyCompensationProjectionRow {
+  year: number;
+  rsuShares: number;
+  realRsuShares: number;
+  refreshRsuShares: number;
+  hasDummyGrants: boolean;
+  annualPayrollNetMinor: bigint;
+  annualPayrollGrossMinor: bigint;
+  annualBonusMinor: bigint;
+  annualWithheldTaxMinor: bigint;
+  annualRsuMinor: bigint;
+  /** Taxable GSU income: vested lots @ actual vestPrice + pending lots @ live quote */
+  annualRsuTaxableMinor: bigint;
+  annualRsuSellableMinor: bigint;
+  annualRsuRetainedMinor: bigint;
+  annualCashIncomeMinor: bigint;
+  annualSpendableIncomeMinor: bigint;
+  totalAnnualIncomeMinor: bigint;
+  grantsSummary: { symbol: string; shares: number; unitPrice: number; priceCurrency: string; isDummy: boolean }[];
+}
+
+/**
+ * Projects multi-year compensation & RSU vesting values across all years present
+ * in the user's active `rsu_vests` schedule (always including `fromYear` and `fromYear + 1`),
+ * applying March-effective annual salary raises and latest live market stock price & FX rate.
+ */
+export async function getMultiYearCompensationForecast(
+  db: Database,
+  userId: string,
+  fromYear: number,
+  baseCurrency?: string,
+  existingRates?: Map<string, string>,
+  bonusRatePct: number = 15,
+): Promise<YearlyCompensationProjectionRow[]> {
+  const base = (baseCurrency || getBaseCurrency()).toUpperCase();
+  const baseYear = getTaipeiDateParts().year;
+  const [payroll, rates, grants, [settings]] = await Promise.all([
+    getExpectedPayrollTotals(db, userId),
+    existingRates ? Promise.resolve(existingRates) : latestFxRates(db),
+    db
+      .select()
+      .from(rsuGrants)
+      .where(and(eq(rsuGrants.userId, userId), eq(rsuGrants.active, true))),
+    db
+      .select({
+        annualRaisePct: forecastSettings.annualRaisePct,
+        raiseMonth: forecastSettings.raiseMonth,
+        bonusRatePct: forecastSettings.bonusRatePct,
+        bonusMonth: forecastSettings.bonusMonth,
+        annualRefreshRsuUsd: forecastSettings.annualRefreshRsuUsd,
+        refreshRsuStartYear: forecastSettings.refreshRsuStartYear,
+        refreshRsuFirstVestMonth: forecastSettings.refreshRsuFirstVestMonth,
+        refreshRsuRatios: forecastSettings.refreshRsuRatios,
+        hireDate: forecastSettings.hireDate,
+        perfCutoffMmdd: forecastSettings.perfCutoffMmdd,
+      })
+      .from(forecastSettings)
+      .where(eq(forecastSettings.userId, userId))
+      .limit(1),
+  ]);
+
+  const annualRaisePct = Number(settings?.annualRaisePct ?? 0) || 0;
+  const raiseMonth = settings?.raiseMonth ?? 3;
+  const effectiveBonusRatePct =
+    settings?.bonusRatePct != null ? Number(settings.bonusRatePct) || 0 : bonusRatePct;
+  const bonusMonth = settings?.bonusMonth ?? 3;
+  const annualRefreshRsuUsd = Number(settings?.annualRefreshRsuUsd ?? 0) || 0;
+  const refreshRsuStartYear = settings?.refreshRsuStartYear ?? baseYear + 1;
+  const refreshRsuFirstVestMonth = settings?.refreshRsuFirstVestMonth ?? 4;
+  const refreshRsuRatios = parseRefreshRatios(settings?.refreshRsuRatios);
+  const hireDate = settings?.hireDate ?? null;
+  const perfCutoffMmdd = parsePerfCutoffMmdd(settings?.perfCutoffMmdd).mmdd;
+
+  const baseMonthlyNetMinor = toBaseMinor(payroll.monthlyNetMinor, payroll.currency, base, rates);
+  const baseMonthlyGrossMinor = toBaseMinor(payroll.monthlyEarningsMinor, payroll.currency, base, rates);
+  const baseMonthlyBaseSalaryMinor = toBaseMinor(payroll.monthlyBaseSalaryMinor, payroll.currency, base, rates);
+  const baseMonthlyDeductionsMinor = toBaseMinor(payroll.monthlyDeductionsMinor, payroll.currency, base, rates);
+  const baseMonthlyWithheldTaxMinor = toBaseMinor(payroll.monthlyWithheldTaxMinor, payroll.currency, base, rates);
+
+  // Resolve latest price per grant once
+  const grantQuoteMap = new Map<
+    string,
+    { symbol: string; unitPrice: number; priceCurrency: string; sellToCoverPct: number; isDummy: boolean }
+  >();
+  for (const g of grants) {
+    const symbol = g.symbol.toUpperCase();
+    const market = g.market as "TW" | "US";
+    let unitPrice = Number(g.estimatedPrice || 0);
+    let priceCurrency = market === "TW" ? "TWD" : "USD";
+
+    const [inst] = await db
+      .select({ id: instruments.id })
+      .from(instruments)
+      .where(and(eq(instruments.symbol, symbol), eq(instruments.market, market)))
+      .limit(1);
+
+    if (inst) {
+      const [snap] = await db
+        .select()
+        .from(priceSnapshots)
+        .where(eq(priceSnapshots.instrumentId, inst.id))
+        .orderBy(desc(priceSnapshots.asOf), desc(priceSnapshots.createdAt))
+        .limit(1);
+      if (snap && Number(snap.price) > 0) {
+        unitPrice = Number(snap.price);
+        priceCurrency = snap.currency.toUpperCase();
+      }
+    }
+    grantQuoteMap.set(g.id, {
+      symbol,
+      unitPrice,
+      priceCurrency,
+      sellToCoverPct: Number(g.sellToCoverPct || 0),
+      isDummy: Boolean(g.isDummy),
+    });
+  }
+
+  const allVests =
+    grants.length > 0
+      ? await db
+        .select()
+        .from(rsuVests)
+        .where(inArray(rsuVests.grantId, grants.map((g) => g.id)))
+      : [];
+
+  const yearSet = new Set<number>([fromYear, fromYear + 1]);
+  // Map<year, Map<grantId, { netShares, vestedActualNative, marketTaxShares }>>
+  const sharesByYearGrant = new Map<
+    number,
+    Map<string, { netShares: number; vestedActualNative: number; marketTaxShares: number }>
+  >();
+  for (const v of allVests) {
+    const y = parseInt(v.vestDate.slice(0, 4), 10);
+    if (!Number.isFinite(y) || y < fromYear) continue;
+    yearSet.add(y);
+    const quote = grantQuoteMap.get(v.grantId);
+    const pct = v.sellToCoverPct != null ? Number(v.sellToCoverPct) : (quote?.sellToCoverPct ?? 0);
+    const netQty = Number(v.quantity) * (1 - Math.min(100, Math.max(0, pct)) / 100);
+    let gMap = sharesByYearGrant.get(y);
+    if (!gMap) {
+      gMap = new Map();
+      sharesByYearGrant.set(y, gMap);
+    }
+    const prev = gMap.get(v.grantId) ?? { netShares: 0, vestedActualNative: 0, marketTaxShares: 0 };
+    const recordedFmv = Number(v.vestPrice || 0);
+    const hasActualFmv = (v.status === "vested" || v.status === "sold") && recordedFmv > 0;
+    gMap.set(v.grantId, {
+      netShares: prev.netShares + netQty,
+      vestedActualNative: prev.vestedActualNative + (hasActualFmv ? netQty * recordedFmv : 0),
+      marketTaxShares: prev.marketTaxShares + (hasActualFmv ? 0 : netQty),
+    });
+  }
+
+  const sortedYears = Array.from(yearSet).sort((a, b) => a - b).slice(0, 6);
+
+  return sortedYears.map((yr) => {
+    const raised = computeRaiseAdjustedAnnualPayroll({
+      monthlyGrossMinor: baseMonthlyGrossMinor,
+      monthlyBaseSalaryMinor: baseMonthlyBaseSalaryMinor,
+      monthlyDeductionsMinor: baseMonthlyDeductionsMinor,
+      monthlyNetMinor: baseMonthlyNetMinor,
+      monthlyWithheldTaxMinor: baseMonthlyWithheldTaxMinor,
+      targetYear: yr,
+      baseYear,
+      annualRaisePct,
+      raiseMonth,
+      hireDateIso: hireDate,
+      perfCutoffMmdd,
+    });
+    const annualPayrollNetMinor = raised.annualNetMinor;
+    const annualPayrollGrossMinor = raised.annualGrossMinor;
+    const bonusProration = computeHireDateProration(hireDate, yr, perfCutoffMmdd);
+    const fullBonusMinor = computeAnnualBonusMinor(annualPayrollGrossMinor, effectiveBonusRatePct);
+    const annualBonusMinor = BigInt(Math.round(Number(fullBonusMinor) * bonusProration.factor));
+    const bonusWithholdingMinor = annualBonusMinor >= 8_850_100n ? (annualBonusMinor * 5n) / 100n : 0n;
+    const annualWithheldTaxMinor = raised.annualPayrollWithheldTaxMinor + bonusWithholdingMinor;
+    const annualCashIncomeMinor = annualPayrollNetMinor + annualBonusMinor;
+
+    const gMap = sharesByYearGrant.get(yr);
+    let rsuShares = 0;
+    let realRsuShares = 0;
+    let refreshRsuShares = 0;
+    let annualRsuMinor = 0n;
+    let annualRsuTaxableMinor = 0n;
+    let hasDummyGrants = false;
+    const grantsSummary: { symbol: string; shares: number; unitPrice: number; priceCurrency: string; isDummy: boolean }[] = [];
+
+    if (gMap) {
+      for (const [grantId, agg] of gMap.entries()) {
+        const quote = grantQuoteMap.get(grantId);
+        if (!quote || agg.netShares <= 0) continue;
+        if (quote.isDummy) {
+          hasDummyGrants = true;
+          refreshRsuShares += agg.netShares;
+        } else {
+          realRsuShares += agg.netShares;
+        }
+        const nativeMinor = BigInt(Math.round(agg.netShares * quote.unitPrice * 100));
+        const baseMinor = toBaseMinor(nativeMinor, quote.priceCurrency, base, rates);
+        const taxableNativeMinor = BigInt(
+          Math.round((agg.vestedActualNative + agg.marketTaxShares * quote.unitPrice) * 100),
+        );
+        const taxableBaseMinor = toBaseMinor(taxableNativeMinor, quote.priceCurrency, base, rates);
+        rsuShares += agg.netShares;
+        annualRsuMinor += baseMinor;
+        annualRsuTaxableMinor += taxableBaseMinor;
+        grantsSummary.push({
+          symbol: quote.symbol,
+          shares: Number(agg.netShares.toFixed(4)),
+          unitPrice: quote.unitPrice,
+          priceCurrency: quote.priceCurrency,
+          isDummy: quote.isDummy,
+        });
+      }
+    }
+
+    // Stack recurring annual Refresh GSU grants (each starting April of refreshRsuStartYear..yr)
+    const primaryQuote =
+      Array.from(grantQuoteMap.values()).find((q) => !q.isDummy && q.priceCurrency === "USD") ??
+      Array.from(grantQuoteMap.values()).find((q) => q.priceCurrency === "USD");
+    if (annualRefreshRsuUsd > 0 && primaryQuote && primaryQuote.unitPrice > 0 && yr >= refreshRsuStartYear) {
+      const stacked = computeAnnualStackedRefreshShares({
+        annualRefreshUsd: annualRefreshRsuUsd,
+        livePriceUsd: primaryQuote.unitPrice,
+        startYear: refreshRsuStartYear,
+        targetYear: yr,
+        yearlyPcts: refreshRsuRatios,
+        hireDateIso: hireDate,
+        perfCutoffMmdd,
+        firstVestMonth: refreshRsuFirstVestMonth,
+        vestDay: 25,
+        frequency: "monthly",
+      });
+      if (stacked.totalRefreshShares > 0) {
+        const nativeMinor = BigInt(
+          Math.round(stacked.totalRefreshShares * primaryQuote.unitPrice * 100),
+        );
+        const baseMinor = toBaseMinor(nativeMinor, "USD", base, rates);
+        rsuShares += stacked.totalRefreshShares;
+        refreshRsuShares += stacked.totalRefreshShares;
+        annualRsuMinor += baseMinor;
+        annualRsuTaxableMinor += baseMinor;
+        hasDummyGrants = true;
+        grantsSummary.push({
+          symbol: primaryQuote.symbol,
+          shares: stacked.totalRefreshShares,
+          unitPrice: primaryQuote.unitPrice,
+          priceCurrency: "USD",
+          isDummy: true,
+        });
+      }
+    }
+
+    const annualRsuSellableMinor = annualRsuMinor / 3n;
+    const annualRsuRetainedMinor = annualRsuMinor - annualRsuSellableMinor;
+    const annualSpendableIncomeMinor = annualCashIncomeMinor + annualRsuSellableMinor;
+    const totalAnnualIncomeMinor = annualCashIncomeMinor + annualRsuMinor;
+
+    return {
+      year: yr,
+      rsuShares: Number(rsuShares.toFixed(4)),
+      realRsuShares: Number(realRsuShares.toFixed(4)),
+      refreshRsuShares: Number(refreshRsuShares.toFixed(4)),
+      hasDummyGrants,
+      annualPayrollNetMinor,
+      annualPayrollGrossMinor,
+      annualBonusMinor,
+      annualWithheldTaxMinor,
+      annualRsuMinor,
+      annualRsuTaxableMinor,
+      annualRsuSellableMinor,
+      annualRsuRetainedMinor,
+      annualCashIncomeMinor,
+      annualSpendableIncomeMinor,
+      totalAnnualIncomeMinor,
+      grantsSummary,
+    };
+  });
 }
 
 export interface GeneratePayrollResult {
@@ -56,21 +1074,50 @@ export async function generateDuePayrolls(
     };
 
     await db.transaction(async (tx) => {
-      let runDate = profile.nextRunDate;
+      const [fresh] = await tx
+        .select()
+        .from(payrollProfiles)
+        .where(eq(payrollProfiles.id, profile.id))
+        .for("update")
+        .limit(1);
+
+      if (!fresh || !fresh.active || fresh.nextRunDate > asOf) {
+        return;
+      }
+
+      let runDate = fresh.nextRunDate;
       while (runDate <= asOf) {
         const occurredAt = parseIsoDate(runDate);
-        const label = profile.name;
+        const label = fresh.name;
+        const noteText = `${label} (實領入帳)`;
 
-        for (const line of lines) {
+        const [existingTx] = await tx
+          .select({ id: transactions.id })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.userId, fresh.userId),
+              eq(transactions.accountId, fresh.depositAccountId),
+              eq(transactions.occurredAt, occurredAt),
+              eq(transactions.source, "payroll"),
+              eq(transactions.note, noteText),
+            ),
+          )
+          .limit(1);
+
+        if (!existingTx) {
+          const { netMinor, earningsMinor } = sumPayrollLines(lines);
+          const amountToDeposit = netMinor > 0n ? netMinor : earningsMinor;
+
           await tx.insert(transactions).values({
-            userId: profile.userId,
-            accountId: profile.depositAccountId,
-            categoryId: line.categoryId,
-            type: line.kind === "earning" ? "income" : "expense",
-            amountMinor: line.amountMinor,
-            currency: profile.currency,
+            userId: fresh.userId,
+            accountId: fresh.depositAccountId,
+            categoryId: lines.find((l) => l.kind === "earning")?.categoryId ?? null,
+            type: "income",
+            amountMinor: amountToDeposit,
+            currency: fresh.currency,
             occurredAt,
-            note: `${label} · ${line.name}`,
+            note: noteText,
             source: "payroll",
           });
           created += 1;
@@ -82,7 +1129,7 @@ export async function generateDuePayrolls(
       await tx
         .update(payrollProfiles)
         .set({ nextRunDate: runDate })
-        .where(eq(payrollProfiles.id, profile.id));
+        .where(eq(payrollProfiles.id, fresh.id));
     });
   }
 

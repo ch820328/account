@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cashDelta } from "./reports";
+import { cashDelta, findRefundedCreditPairIds, findSameCategoryDuplicateGroups } from "./reports";
 
 describe("cashDelta (month-end cash reconciliation)", () => {
   it("income to an asset account increases cash", () => {
@@ -20,5 +20,135 @@ describe("cashDelta (month-end cash reconciliation)", () => {
 
   it("income to a non-asset (liability) account does not change cash", () => {
     expect(cashDelta({ type: "income", amtBase: 500n, sourceIsAsset: false, destIsAsset: false })).toBe(0n);
+  });
+});
+
+describe("findRefundedCreditPairIds", () => {
+  it("cancels exact same-card charge + refund pairs (e.g. Uber Eats $1,990 / -$1,990)", () => {
+    const res = findRefundedCreditPairIds([
+      {
+        id: "exp-1",
+        accountId: "cc-1",
+        accountType: "credit",
+        type: "expense",
+        amountMinor: 199000n,
+        currency: "TWD",
+        occurredAt: new Date("2026-11-26T04:00:00.000Z"),
+        statementMonth: "2026-12",
+        statementSummary: "優食台灣股份有限公司 (5842)",
+        note: null,
+      },
+      {
+        id: "ref-1",
+        accountId: "cc-1",
+        accountType: "credit",
+        type: "income",
+        amountMinor: 199000n,
+        currency: "TWD",
+        occurredAt: new Date("2026-11-26T04:00:00.000Z"),
+        statementMonth: "2026-12",
+        statementSummary: "優食台灣股份有限公司 (5842)",
+        note: null,
+      },
+      {
+        id: "exp-2",
+        accountId: "cc-1",
+        accountType: "credit",
+        type: "expense",
+        amountMinor: 70000n,
+        currency: "TWD",
+        occurredAt: new Date("2026-11-28T04:00:00.000Z"),
+        statementMonth: "2026-12",
+        statementSummary: "連加＊惡魔雞排 (9441)",
+        note: null,
+      },
+    ]);
+
+    expect([...res.refundedExpenseIds]).toEqual(["exp-1"]);
+    expect([...res.matchedRefundIds]).toEqual(["ref-1"]);
+  });
+
+  it("ignores bank income (salary) and unrelated amounts", () => {
+    const res = findRefundedCreditPairIds([
+      {
+        id: "sal-1",
+        accountId: "bank-1",
+        accountType: "bank",
+        type: "income",
+        amountMinor: 17045900n,
+        currency: "TWD",
+        occurredAt: new Date("2026-12-25T04:00:00.000Z"),
+        note: "月薪",
+      },
+    ]);
+
+    expect(res.refundedExpenseIds.size).toBe(0);
+    expect(res.matchedRefundIds.size).toBe(0);
+  });
+});
+
+describe("findSameCategoryDuplicateGroups", () => {
+  it("groups same-category same-amount expenses within 30 days and flags cross-account duplicates first", () => {
+    const groups = findSameCategoryDuplicateGroups(
+      [
+        {
+          id: "w-bank",
+          type: "expense",
+          amountMinor: 38100n,
+          currency: "TWD",
+          occurredAt: new Date("2026-10-15T04:00:00Z"),
+          statementMonth: null,
+          statementSummary: null,
+          note: "[計費區間: 2026-08-14 ~ 2026-10-15] 水費",
+          source: "manual",
+          accountId: "acc-bank",
+          accountName: "中國信託",
+          accountType: "bank",
+          categoryId: "cat-util",
+          categoryName: "水電瓦斯",
+          parentCategoryName: "住",
+        },
+        {
+          id: "w-credit",
+          type: "expense",
+          amountMinor: 38100n,
+          currency: "TWD",
+          occurredAt: new Date("2026-10-30T04:00:00Z"),
+          statementMonth: "2026-11",
+          statementSummary: "台灣自來水股份有限公司 (9441)",
+          note: null,
+          source: "csv",
+          accountId: "acc-credit",
+          accountName: "中國信託",
+          accountType: "credit",
+          categoryId: "cat-util",
+          categoryName: "水電瓦斯",
+          parentCategoryName: "住",
+        },
+        {
+          id: "w-old",
+          type: "expense",
+          amountMinor: 38100n,
+          currency: "TWD",
+          occurredAt: new Date("2026-08-01T04:00:00Z"),
+          statementMonth: null,
+          statementSummary: null,
+          note: "水費",
+          source: "manual",
+          accountId: "acc-bank",
+          accountName: "中國信託",
+          accountType: "bank",
+          categoryId: "cat-util",
+          categoryName: "水電瓦斯",
+          parentCategoryName: "住",
+        },
+      ],
+      { windowDays: 30 },
+    );
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.isCrossAccount).toBe(true);
+    expect(groups[0]!.minDiffDays).toBe(15);
+    expect(groups[0]!.items.map((i) => i.id)).toEqual(["w-credit", "w-bank"]);
   });
 });

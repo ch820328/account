@@ -20,6 +20,7 @@ export type TransactionRow = {
   amountMinor: bigint;
   currency: string;
   occurredAt: Date;
+  statementSummary?: string | null;
   note: string | null;
   source?: string | null;
   accountId: string;
@@ -130,7 +131,19 @@ function TransactionItem({
 
           <div style={{ fontSize: 12, color: "var(--muted)", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <span>📅 {fmtDate(t.occurredAt)}</span>
-            {t.note && <span>• {t.note}</span>}
+            {t.note && <span style={{ color: "var(--fg)", fontWeight: 500 }}>• {t.note}</span>}
+            {t.statementSummary && (
+              <span
+                style={{
+                  fontSize: 11.5,
+                  color: t.note ? "var(--muted)" : "var(--fg)",
+                  opacity: t.note ? 0.8 : 1,
+                }}
+                title={`帳單摘要：${t.statementSummary}`}
+              >
+                • 📄 {t.statementSummary}
+              </span>
+            )}
             {t.attachments && t.attachments.length > 0 && (
               <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginLeft: 4 }}>
                 {t.attachments.map((att) => (
@@ -327,9 +340,53 @@ function TransactionItem({
                 );
               })()}
             </div>
+            {t.statementSummary && (
+              <div
+                style={{
+                  padding: "7px 10px",
+                  borderRadius: 6,
+                  background: "rgba(99, 102, 241, 0.08)",
+                  border: "1px solid rgba(99, 102, 241, 0.22)",
+                  marginBottom: 8,
+                }}
+              >
+                <div style={{ fontSize: 11, color: "#a5b4fc", fontWeight: 600, marginBottom: 2 }}>
+                  📄 帳單摘要（銀行原始紀錄 · 用於帳單重複比對，不受下方備註影響）
+                </div>
+                <div style={{ fontSize: 12.5, color: "var(--fg)", fontFamily: "monospace" }}>
+                  {t.statementSummary}
+                </div>
+              </div>
+            )}
             <label>
-              備註
-              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="選填" />
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                <span>📝 交易備註（個人記錄）</span>
+                <span style={{ fontSize: 11, color: "var(--muted)", fontWeight: "normal" }}>按 Enter 儲存，Shift+Enter 換行</span>
+              </div>
+              <textarea
+                rows={2}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    e.currentTarget.form?.requestSubmit();
+                  }
+                }}
+                placeholder="自由補充這筆消費的個人說明（不會影響帳單去重或被覆蓋）..."
+                style={{
+                  width: "100%",
+                  padding: "8px 12px",
+                  borderRadius: 6,
+                  background: "rgba(255, 255, 255, 0.06)",
+                  border: "1px solid var(--border)",
+                  color: "var(--fg)",
+                  fontSize: 13,
+                  resize: "vertical",
+                  fontFamily: "inherit",
+                  lineHeight: 1.45,
+                }}
+              />
             </label>
 
             {/* Attachments management */}

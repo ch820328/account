@@ -65,21 +65,53 @@ export async function generateDueDcaInvestments(
     const stockCurrency = inst.currency;
 
     await db.transaction(async (tx) => {
-      let runDate = dca.nextRunDate;
+      const [fresh] = await tx
+        .select()
+        .from(dcaSchedules)
+        .where(eq(dcaSchedules.id, dca.id))
+        .for("update")
+        .limit(1);
+
+      if (!fresh || !fresh.active || fresh.nextRunDate > asOf) {
+        return;
+      }
+
+      let runDate = fresh.nextRunDate;
       const monthly = {
         frequency: "monthly" as const,
         interval: 1,
-        dayOfMonth: dca.dayOfMonth,
+        dayOfMonth: fresh.dayOfMonth,
         weekday: null,
       };
 
       while (runDate <= asOf) {
-        let investAmountInStockCurrency = dca.amountMinor;
+        const occurredAt = parseIsoDate(runDate);
+        const noteText = `定期定額投資: ${fresh.name} (${fresh.symbol})`;
+
+        const [existingTx] = await tx
+          .select({ id: transactions.id })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.userId, fresh.userId),
+              eq(transactions.accountId, fresh.accountId),
+              eq(transactions.occurredAt, occurredAt),
+              eq(transactions.note, noteText),
+            ),
+          )
+          .limit(1);
+
+        if (existingTx) {
+          runDate = advanceRecurringDate(runDate, monthly);
+          continue;
+        }
+
+        let investAmountInStockCurrency = fresh.amountMinor;
         if (fundingAcct.currency !== stockCurrency) {
-          let baseAmount = dca.amountMinor;
+          let baseAmount = fresh.amountMinor;
           const fromRate = fxRateToBase(fundingAcct.currency, base, rates);
           if (fromRate) {
-            baseAmount = convert(money(dca.amountMinor, fundingAcct.currency), fromRate, base).amount;
+            baseAmount = convert(money(fresh.amountMinor, fundingAcct.currency), fromRate, base).amount;
           }
 
           const toRate = fxRateToBase(stockCurrency, base, rates);
@@ -92,13 +124,13 @@ export async function generateDueDcaInvestments(
         const boughtQty = investAmountMajor / priceNum;
 
         await tx.insert(transactions).values({
-          userId: dca.userId,
-          accountId: dca.accountId,
+          userId: fresh.userId,
+          accountId: fresh.accountId,
           type: "expense",
-          amountMinor: dca.amountMinor,
+          amountMinor: fresh.amountMinor,
           currency: fundingAcct.currency,
-          occurredAt: parseIsoDate(runDate),
-          note: `定期定額投資: ${dca.name} (${dca.symbol})`,
+          occurredAt,
+          note: noteText,
           source: "manual",
         });
 

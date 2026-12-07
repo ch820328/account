@@ -1,13 +1,15 @@
 import {
   accounts,
+  attachments,
   payrollLines,
   payrollProfiles,
   PAYROLL_LINE_KINDS,
+  transactions,
 } from "@acc/db";
-import { firstPayrollRunDate, sumPayrollLines } from "@acc/core";
+import { firstPayrollRunDate, getTaipeiDateIso, sumPayrollLines } from "@acc/core";
 import { fromDecimal } from "@acc/money";
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 
@@ -45,6 +47,72 @@ export const payrollRouter = router({
     return profiles.map((profile) => {
       const lines = linesByProfile.get(profile.id) ?? [];
       return { ...profile, lines, totals: sumPayrollLines(lines) };
+    });
+  }),
+
+  history: protectedProcedure.query(async ({ ctx }) => {
+    const txRows = await ctx.db
+      .select({
+        id: transactions.id,
+        occurredAt: transactions.occurredAt,
+        amountMinor: transactions.amountMinor,
+        currency: transactions.currency,
+        accountId: transactions.accountId,
+        accountName: accounts.name,
+        note: transactions.note,
+      })
+      .from(transactions)
+      .leftJoin(accounts, eq(transactions.accountId, accounts.id))
+      .where(and(eq(transactions.userId, ctx.user.id), eq(transactions.source, "payroll")))
+      .orderBy(desc(transactions.occurredAt));
+
+    const txIds = txRows.map((t) => t.id);
+    const attRows =
+      txIds.length > 0
+        ? await ctx.db
+            .select({
+              id: attachments.id,
+              transactionId: attachments.transactionId,
+              filename: attachments.filename,
+              contentType: attachments.contentType,
+              sizeBytes: attachments.sizeBytes,
+              note: attachments.note,
+              createdAt: attachments.createdAt,
+            })
+            .from(attachments)
+            .where(and(eq(attachments.userId, ctx.user.id), inArray(attachments.transactionId, txIds)))
+        : [];
+
+    const attByTx = new Map<string, typeof attRows>();
+    for (const a of attRows) {
+      if (!a.transactionId) continue;
+      const list = attByTx.get(a.transactionId);
+      if (list) list.push(a);
+      else attByTx.set(a.transactionId, [a]);
+    }
+
+    return txRows.map((tx) => {
+      const paidDate = getTaipeiDateIso(tx.occurredAt);
+      const monthKey = paidDate.slice(0, 7);
+      const txAtts = attByTx.get(tx.id) ?? [];
+      return {
+        id: tx.id,
+        monthKey,
+        paidDate,
+        amountMinor: tx.amountMinor,
+        currency: tx.currency,
+        accountId: tx.accountId,
+        accountName: tx.accountName || "銀行帳戶",
+        note: tx.note || "",
+        hasPayslipPdf: txAtts.length > 0,
+        attachments: txAtts.map((a) => ({
+          id: a.id,
+          filename: a.filename,
+          contentType: a.contentType,
+          sizeBytes: a.sizeBytes,
+          note: a.note,
+        })),
+      };
     });
   }),
 

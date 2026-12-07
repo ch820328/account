@@ -108,7 +108,19 @@ export function getCategoryDepth(
   return depth;
 }
 
-export const FIXED_EXPENSE_PILLARS = ["🍱 食", "👕 衣", "🏠 住", "🚗 行", "📚 育", "🎮 樂", "📦 其他"];
+export const FIXED_EXPENSE_PILLARS = [
+  "🍱 食",
+  "👕 衣",
+  "🏠 住",
+  "🚗 行",
+  "📚 育",
+  "🎮 樂",
+  "💝 家庭扶養",
+  "🏥 醫療保險",
+  "🏦 貸款",
+  "🧾 稅費",
+  "👛 零用金",
+];
 
 export function getPillarSortIndex(name: string): number {
   if (name === "其他" || name.includes("其他")) return 900;

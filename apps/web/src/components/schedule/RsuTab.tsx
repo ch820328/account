@@ -1,13 +1,19 @@
 "use client";
 
 import { AmountInput } from "@/components/AmountInput";
+import { SkeletonList } from "@/components/Skeleton";
 import { DatePicker } from "@/components/DatePicker";
 import { EditableRow } from "@/components/schedule/EditableRow";
 import { trpc } from "@/lib/trpc";
 import { todayIso } from "@/lib/labels";
 import React, { useEffect, useState, useMemo } from "react";
 import { niceConfirm } from "@/lib/confirm";
-import { calculateVestDateIso, calculateCustomRsuVesting } from "@acc/core/rsu-math";
+import {
+  buildVestScheduleFromYearlyRatios,
+  calculateVestDateIso,
+  computeAnnualStackedRefreshShares,
+  computeHireDateProration,
+} from "@acc/core/rsu-math";
 
 type GrantRow = {
   id: string;
@@ -21,6 +27,8 @@ type GrantRow = {
   frequency?: "monthly" | "quarterly";
   estimatedPrice?: string | null;
   sellToCoverPct: string;
+  isDummy?: boolean;
+  grantUsdAmount?: string | null;
   active: boolean;
   vestedCount: number;
   nextVest: { vestDate: string; quantity: string } | null;
@@ -47,6 +55,12 @@ type GrantRow = {
       receivedAmount: string;
       receivedAccountId: string;
     }[];
+    attachments?: {
+      id: string;
+      filename: string;
+      sizeBytes: number;
+      note: string | null;
+    }[];
   }[];
 };
 
@@ -58,7 +72,12 @@ export function RsuTab() {
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const invalidate = () =>
-    Promise.all([utils.rsu.list.invalidate(), utils.forecast.projection.invalidate()]);
+    Promise.all([
+      utils.rsu.list.invalidate(),
+      utils.forecast.projection.invalidate(),
+      utils.budgets.list.invalidate(),
+      utils.annualBudgets.list.invalidate(),
+    ]);
 
   const update = trpc.rsu.update.useMutation({
     onSuccess: async () => {
@@ -67,20 +86,49 @@ export function RsuTab() {
     },
   });
   const setActive = trpc.rsu.setActive.useMutation({ onSuccess: invalidate });
+  const setDummy = trpc.rsu.setDummy.useMutation({ onSuccess: invalidate });
   const remove = trpc.rsu.delete.useMutation({ onSuccess: invalidate });
+
+  const grantList = (grants.data as GrantRow[] | undefined) ?? [];
+  const primaryGrant = grantList.find((g) => !g.isDummy) ?? grantList[0];
+  const [showManualBuilder, setShowManualBuilder] = useState(false);
 
   return (
     <div>
-      <CustomRsuCalculator />
+      {/* Single-setting Recurring Annual Refresh GSU Simulator (auto-stacks every year starting April) */}
+      <RecurringRefreshRsuCard
+        grants={grantList}
+        defaultSymbol={primaryGrant?.symbol || "GOOG"}
+        defaultLivePrice={primaryGrant?.currentPrice ?? null}
+      />
 
-      <div className="section-title" style={{ marginTop: 28 }}>RSU 授予與解鎖紀錄清單</div>
+      {/* Collapsible Formal Grant Creator */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 22, marginBottom: 12 }}>
+        <div className="section-title" style={{ margin: 0 }}>GSU 授予與解鎖紀錄清單</div>
+        <button
+          type="button"
+          className="btn ghost"
+          onClick={() => setShowManualBuilder((v) => !v)}
+          style={{ fontSize: 12.5, padding: "6px 12px" }}
+        >
+          {showManualBuilder ? "收合新增正式 GSU ▲" : "＋ 新增正式 GSU 授予計畫"}
+        </button>
+      </div>
+
+      {showManualBuilder && (
+        <CustomRsuCalculator
+          defaultSymbol={primaryGrant?.symbol || "GOOG"}
+          defaultLivePrice={primaryGrant?.currentPrice ?? null}
+        />
+      )}
+
       {grants.isLoading ? (
-        <div className="muted">載入中…</div>
-      ) : !grants.data?.length ? (
-        <div className="muted">尚無 RSU 授予計畫。</div>
+        <SkeletonList rows={3} />
+      ) : !grantList.length ? (
+        <div className="muted">尚無 GSU 授予計畫。</div>
       ) : (
         <div className="list">
-          {(grants.data as GrantRow[]).map((g) => (
+          {grantList.map((g) => (
             <RsuItem
               key={g.id}
               g={g}
@@ -91,8 +139,9 @@ export function RsuTab() {
               onClose={() => setEditingId(null)}
               onSave={(patch) => update.mutate({ id: g.id, ...patch })}
               onToggleActive={() => setActive.mutate({ id: g.id, active: !g.active })}
+              onPromoteToReal={() => setDummy.mutate({ id: g.id, isDummy: false })}
               onDelete={async () => {
-                const ok = await niceConfirm("刪除 RSU 計畫", `確定要刪除「${g.name}」計畫嗎？`, "danger");
+                const ok = await niceConfirm("刪除 GSU 計畫", `確定要刪除「${g.name}」計畫嗎？`, "danger");
                 if (ok) remove.mutate({ id: g.id });
               }}
             />
@@ -112,6 +161,7 @@ function RsuItem({
   onClose,
   onSave,
   onToggleActive,
+  onPromoteToReal,
   onDelete,
 }: {
   g: GrantRow;
@@ -132,6 +182,7 @@ function RsuItem({
     sellToCoverPct: number;
   }) => void;
   onToggleActive: () => void;
+  onPromoteToReal: () => void;
   onDelete: () => void;
 }) {
   const locked = g.vestedCount > 0;
@@ -205,18 +256,27 @@ function RsuItem({
   }, [editing, g]);
 
   const currSign = g.priceCurrency === "USD" ? "$" : "NT$";
-  const estPriceNum = Number(g.estimatedPrice) || Number(g.currentPrice) || 0;
+  // Prefer live market quote for pending shares; fall back to grant estimatedPrice
+  const estPriceNum = Number(g.currentPrice) || Number(g.estimatedPrice) || 0;
   const totalGrantVal = Number(g.totalQuantity) * estPriceNum;
 
-  // Calculate actual total vested income
-  const totalVestedIncome = useMemo(() => {
-    return g.vests.reduce((sum, v) => {
+  // Calculate actual total vested income & vested shares (using recorded release FMV)
+  const { totalVestedIncome, totalVestedShares, totalSoldSharesAll } = useMemo(() => {
+    let income = 0;
+    let shares = 0;
+    let sold = 0;
+    for (const v of g.vests) {
       if (v.status === "vested" || v.status === "sold") {
+        const qty = Number(v.quantity) || 0;
         const prc = Number(v.vestPrice) || estPriceNum;
-        return sum + Number(v.quantity) * prc;
+        income += qty * prc;
+        shares += qty;
       }
-      return sum;
-    }, 0);
+      for (const s of v.sells ?? []) {
+        sold += Number(s.quantity) || 0;
+      }
+    }
+    return { totalVestedIncome: income, totalVestedShares: shares, totalSoldSharesAll: sold };
   }, [g.vests, estPriceNum]);
 
   type LocalVestDraft = {
@@ -232,6 +292,12 @@ function RsuItem({
     soldPrice: string | null;
     soldFee: string | null;
     sells?: any[];
+    attachments?: {
+      id: string;
+      filename: string;
+      sizeBytes: number;
+      note: string | null;
+    }[];
   };
 
   const [vestDrafts, setVestDrafts] = useState<LocalVestDraft[]>(g.vests);
@@ -321,26 +387,58 @@ function RsuItem({
           <>
             {g.name}
             <span className="badge">{g.symbol} ({g.market})</span>
+            {g.isDummy && (
+              <span
+                className="badge"
+                style={{
+                  background: "rgba(168, 85, 247, 0.18)",
+                  border: "1px solid rgba(192, 132, 252, 0.45)",
+                  color: "#d8b4fe",
+                }}
+              >
+                🧪 模擬 Refresh{g.grantUsdAmount ? ` · US$${Number(g.grantUsdAmount).toLocaleString()}` : ""}
+              </span>
+            )}
             <span className="badge muted-badge">{g.frequency === "quarterly" ? "按季發放" : "按月發放"}</span>
             {!g.active && <span className="badge muted-badge">已暫停</span>}
           </>
         }
         secondary={
           <>
-            總計 {draftTotalShares} 股 ({g.periods} 期) · 預估總值: {currSign} {draftTotalValuation.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-            {totalVestedIncome > 0 ? ` · 實際已解鎖所得: ${currSign} ${totalVestedIncome.toLocaleString(undefined, { maximumFractionDigits: 0 })}` : ""}
+            總計 {draftTotalShares} 股 ({g.periods} 期) · 總現值: {currSign} {draftTotalValuation.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+            {totalVestedShares > 0
+              ? ` · 已解鎖 ${totalVestedShares} 股（應稅所得 ${currSign}${totalVestedIncome.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${totalSoldSharesAll === 0 ? " · 目前均未賣出" : ` · 已賣 ${totalSoldSharesAll} 股`}）`
+              : ""}
             {g.nextVest ? ` · 下次 ${g.nextVest.vestDate}（${g.nextVest.quantity} 股）` : " · 已全數解鎖"}
           </>
         }
         right={
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={() => setShowVests(!showVests)}
-            style={{ padding: "4px 10px", fontSize: "12px" }}
-          >
-            {showVests ? "收合表格明細 ▲" : "展開每期表格編輯 ▼"}
-          </button>
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            {g.isDummy && (
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={onPromoteToReal}
+                style={{
+                  padding: "4px 9px",
+                  fontSize: "11.5px",
+                  border: "1px solid rgba(16, 185, 129, 0.4)",
+                  color: "#6ee7b7",
+                }}
+                title="實際核發後可一鍵轉為正式 GSU 計畫"
+              >
+                ✅ 轉為正式
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => setShowVests(!showVests)}
+              style={{ padding: "4px 10px", fontSize: "12px" }}
+            >
+              {showVests ? "收合表格明細 ▲" : "展開每期表格編輯 ▼"}
+            </button>
+          </div>
         }
       >
         <form
@@ -489,7 +587,7 @@ function RsuItem({
             {/* Batch actions when table has unsaved edits */}
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span className="muted" style={{ fontSize: 12 }}>
-                基準股價：{currSign} {estPriceNum}
+                即時參考股價：{currSign} {estPriceNum.toFixed(2)}（已解鎖期數改採實際 Release FMV 計稅）
               </span>
 
               {hasDirty && (
@@ -545,6 +643,7 @@ function RsuItem({
                   <th style={{ padding: "10px 12px", textAlign: "right", width: 120 }}>股價基準 / 實際</th>
                   <th style={{ padding: "10px 12px", textAlign: "right", width: 125 }}>當期金額</th>
                   <th style={{ padding: "10px 12px", textAlign: "center", width: 95 }}>狀態</th>
+                  <th style={{ padding: "10px 12px", textAlign: "center", width: 120 }}>Release 文件</th>
                   <th style={{ padding: "10px 12px", textAlign: "center", width: 170 }}>操作</th>
                 </tr>
               </thead>
@@ -624,25 +723,35 @@ function RsuItem({
 
                         {/* Net Shares */}
                         <td style={{ padding: "8px 12px", textAlign: "right" }}>
-                          <span style={{ fontWeight: "bold" }}>{netQty.toFixed(2)}</span>
-                          <div className="muted" style={{ fontSize: 10 }}>預扣 {pct}%</div>
+                          <span style={{ fontWeight: "bold" }}>
+                            {Number.isInteger(netQty) ? netQty : netQty.toFixed(2)} 股
+                          </span>
+                          <div className="muted" style={{ fontSize: 10 }}>
+                            {Number(pct) > 0 ? `預扣 ${pct}%` : "未賣出 · 整股"}
+                          </div>
                         </td>
 
                         {/* Share Price */}
                         <td style={{ padding: "8px 12px", textAlign: "right" }}>
-                          {isVested ? (
-                            <span style={{ color: "var(--income)", fontWeight: "bold" }}>
-                              {currSign} {actualReleasePrice}
-                            </span>
+                          {isVested && actualReleasePrice > 0 ? (
+                            <div>
+                              <span style={{ color: "var(--income)", fontWeight: "bold" }}>
+                                {currSign} {actualReleasePrice.toFixed(2)}
+                              </span>
+                              <div className="muted" style={{ fontSize: 10 }}>實際 FMV</div>
+                            </div>
                           ) : (
-                            <span className="muted">{currSign} {estPriceNum}</span>
+                            <div>
+                              <span className="muted">{currSign} {estPriceNum.toFixed(2)}</span>
+                              <div className="muted" style={{ fontSize: 10 }}>即時估價</div>
+                            </div>
                           )}
                         </td>
 
                         {/* Total Value */}
                         <td style={{ padding: "8px 12px", textAlign: "right", fontWeight: "bold" }}>
                           <span style={{ color: isVested ? "var(--income)" : "var(--primary)" }}>
-                            {currSign} {rowVal.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                            {currSign} {rowVal.toLocaleString(undefined, { minimumFractionDigits: isVested ? 2 : 0, maximumFractionDigits: isVested ? 2 : 0 })}
                           </span>
                         </td>
 
@@ -651,6 +760,36 @@ function RsuItem({
                           {isPending && <span className="badge" style={{ background: "rgba(74,144,226,0.15)", color: "var(--primary)", fontSize: 11 }}>⏳ 待解鎖</span>}
                           {isVested && <span className="badge" style={{ background: "rgba(81,207,102,0.15)", color: "var(--income)", fontSize: 11 }}>✅ 已解鎖</span>}
                           {isSold && <span className="badge muted-badge" style={{ background: "rgba(255,255,255,0.08)", fontSize: 11 }}>💰 已結清</span>}
+                        </td>
+
+                        {/* Release Confirm PDF Links */}
+                        <td style={{ padding: "8px 12px", textAlign: "center", whiteSpace: "nowrap" }}>
+                          {v.attachments && v.attachments.length > 0 ? (
+                            <div style={{ display: "inline-flex", flexDirection: "column", gap: 4, alignItems: "center" }}>
+                              {v.attachments.map((doc) => (
+                                <a
+                                  key={doc.id}
+                                  href={`/api/attachments/${doc.id}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn ghost sm"
+                                  style={{
+                                    padding: "2px 8px",
+                                    fontSize: 11,
+                                    border: "1px solid rgba(56, 189, 248, 0.38)",
+                                    color: "#7dd3fc",
+                                    textDecoration: "none",
+                                    fontWeight: 700,
+                                  }}
+                                  title={doc.filename}
+                                >
+                                  📄 PDF ↗
+                                </a>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="muted" style={{ fontSize: 11 }}>—</span>
+                          )}
                         </td>
 
                         {/* Actions */}
@@ -706,7 +845,7 @@ function RsuItem({
                       {/* Expandable Form: Input Actual Release Price */}
                       {editingVestId === v.id && (
                         <tr style={{ background: "var(--surface-2)" }}>
-                          <td colSpan={8} style={{ padding: "12px 16px" }}>
+                          <td colSpan={9} style={{ padding: "12px 16px" }}>
                             <form
                               onSubmit={(e) => {
                                 e.preventDefault();
@@ -776,7 +915,7 @@ function RsuItem({
                       {/* Expandable Form: Sell Stock */}
                       {sellingVestId === v.id && (
                         <tr style={{ background: "var(--surface-2)" }}>
-                          <td colSpan={8} style={{ padding: "12px 16px" }}>
+                          <td colSpan={9} style={{ padding: "12px 16px" }}>
                             <form
                               onSubmit={(e) => {
                                 e.preventDefault();
@@ -848,13 +987,212 @@ function RsuItem({
   );
 }
 
-function CustomRsuCalculator() {
-  const [grantName, setGrantName] = useState("Google RSU 2026");
-  const [stockSymbol, setStockSymbol] = useState("GOOGL");
+function RecurringRefreshRsuCard({
+  grants = [],
+  defaultSymbol = "GOOG",
+  defaultLivePrice = null,
+}: {
+  grants?: GrantRow[];
+  defaultSymbol?: string;
+  defaultLivePrice?: string | null;
+}) {
+  const assumptionsQuery = trpc.budgets.getCompensationAssumptions.useQuery();
+  const currentYear = new Date().getFullYear();
+  const nextYear = currentYear + 1;
+
+  const usdNum = assumptionsQuery.data?.annualRefreshRsuUsd ?? 0;
+  const startYear = assumptionsQuery.data?.refreshRsuStartYear ?? nextYear;
+  const firstVestMonth = assumptionsQuery.data?.refreshRsuFirstVestMonth ?? 4;
+  const ratioNums: [number, number, number, number] = assumptionsQuery.data?.refreshRsuRatios ?? [38, 32, 20, 10];
+  const hireDate = assumptionsQuery.data?.hireDate ?? null;
+  const perfCutoffMmdd = assumptionsQuery.data?.perfCutoffMmdd ?? "12-31";
+
+  const livePriceNum = Number(defaultLivePrice) || 281.75;
+  const sharesPerGrant = usdNum > 0 && livePriceNum > 0 ? Math.max(1, Math.round(usdNum / livePriceNum)) : 0;
+  const firstYearProration = useMemo(
+    () => computeHireDateProration(hireDate, startYear, perfCutoffMmdd),
+    [hireDate, startYear, perfCutoffMmdd],
+  );
+  const firstYearUsd = Math.round(usdNum * firstYearProration.factor);
+  const firstYearShares =
+    usdNum > 0 && livePriceNum > 0 && firstYearProration.factor > 0
+      ? Math.max(1, Math.round((usdNum * firstYearProration.factor) / livePriceNum))
+      : 0;
+
+  // Sum real (formal) grant shares by calendar year so preview includes 第一包正式 GSU + 每年模擬 Refresh
+  const realSharesByYear = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const g of grants) {
+      if (!g.active || g.isDummy) continue;
+      for (const v of g.vests) {
+        const y = parseInt(v.vestDate.slice(0, 4), 10);
+        if (!Number.isFinite(y)) continue;
+        const pct = v.sellToCoverPct != null ? Number(v.sellToCoverPct) : Number(g.sellToCoverPct || 0);
+        const netQty = Number(v.quantity) * (1 - Math.min(100, Math.max(0, pct)) / 100);
+        map.set(y, (map.get(y) ?? 0) + netQty);
+      }
+    }
+    return map;
+  }, [grants]);
+
+  const previewYears = useMemo(() => {
+    const firstYr = Math.min(currentYear, startYear);
+    const yrs = [firstYr, firstYr + 1, firstYr + 2, firstYr + 3, firstYr + 4, firstYr + 5];
+    return yrs.map((yr) => {
+      const realShares = Math.round((realSharesByYear.get(yr) ?? 0) * 100) / 100;
+      const refresh = computeAnnualStackedRefreshShares({
+        annualRefreshUsd: usdNum,
+        livePriceUsd: livePriceNum,
+        startYear,
+        targetYear: yr,
+        yearlyPcts: ratioNums,
+        hireDateIso: hireDate,
+        perfCutoffMmdd,
+        firstVestMonth,
+        vestDay: 25,
+        frequency: "monthly",
+      });
+      const totalShares = Math.round((realShares + refresh.totalRefreshShares) * 100) / 100;
+      return {
+        ...refresh,
+        realShares,
+        totalShares,
+      };
+    });
+  }, [currentYear, realSharesByYear, usdNum, livePriceNum, startYear, ratioNums, hireDate, perfCutoffMmdd, firstVestMonth]);
+
+  return (
+    <div
+      className="card"
+      style={{
+        marginBottom: 20,
+        borderLeft: "4px solid #a855f7",
+        padding: 16,
+        background: "linear-gradient(135deg, rgba(168, 85, 247, 0.08) 0%, rgba(15, 23, 42, 0.92) 60%)",
+      }}
+    >
+      <div style={{ marginBottom: 10 }}>
+        <h3
+          style={{
+            margin: 0,
+            fontSize: 15.5,
+            fontWeight: 800,
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
+          }}
+        >
+          <span>📈 整年 GSU 總歸屬試算（第一包正式 GSU ＋ 每年模擬 Refresh 疊加）</span>
+        </h3>
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 10,
+            marginTop: 6,
+            fontSize: 12,
+            fontFamily: "monospace",
+            color: "#cbd5e1",
+          }}
+        >
+          <span>
+            即時股價：<strong style={{ color: "#7dd3fc" }}>{defaultSymbol} US${livePriceNum.toFixed(2)}</strong>
+          </span>
+          <span style={{ opacity: 0.3 }}>|</span>
+          {usdNum > 0 ? (
+            <>
+              <span>
+                年度 Refresh：<strong style={{ color: "#d8b4fe" }}>US${usdNum.toLocaleString()}</strong>（{sharesPerGrant} 股／筆 · 每年 {firstVestMonth} 月發放 · {ratioNums.join("/")}%）
+              </span>
+              {firstYearProration.isProrated && (
+                <>
+                  <span style={{ opacity: 0.3 }}>|</span>
+                  <span style={{ color: "#fbbf24" }}>
+                    ⚡ {startYear} 首筆依在職 {firstYearProration.daysWorked}/{firstYearProration.daysInYear} 天折算 {(firstYearProration.factor * 100).toFixed(1)}%（US${firstYearUsd.toLocaleString()} ≈ {firstYearShares} 股）
+                  </span>
+                </>
+              )}
+            </>
+          ) : (
+            <span className="muted">年度模擬 Refresh 目前為關閉（$0），僅計算正式 GSU（可於上方 Google SWE 設定調整）</span>
+          )}
+        </div>
+      </div>
+
+      {/* Live Full-Year Total GSU Preview (First Formal Grant + Stacked Annual Refresh) */}
+      <div style={{ background: "rgba(0,0,0,0.24)", border: "1px solid rgba(192, 132, 252, 0.2)", borderRadius: 8, padding: "10px 12px", overflowX: "auto" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(125px, 1fr))", gap: 8 }}>
+          {previewYears.map((py) => {
+            const parts: string[] = [];
+            if (py.realShares > 0) parts.push(`第一包:${py.realShares}`);
+            for (const b of py.breakdownByGrantYear) {
+              parts.push(
+                `${String(b.grantYear).slice(2)}年筆${b.prorationFactor < 1 ? `(${Math.round(b.prorationFactor * 100)}%)` : ""}:${b.shares}`,
+              );
+            }
+            const isCurYr = py.targetYear === currentYear;
+            return (
+              <div
+                key={py.targetYear}
+                style={{
+                  background: isCurYr ? "rgba(56, 189, 248, 0.08)" : "rgba(168, 85, 247, 0.08)",
+                  border: isCurYr
+                    ? "1px solid rgba(56, 189, 248, 0.28)"
+                    : "1px solid rgba(192, 132, 252, 0.22)",
+                  borderRadius: 7,
+                  padding: "7px 9px",
+                  fontFamily: "monospace",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: isCurYr ? "#7dd3fc" : "#d8b4fe" }}>
+                    {py.targetYear} 年
+                  </span>
+                  {py.totalRefreshShares > 0 && (
+                    <span style={{ fontSize: 9.5, color: "#c084fc" }}>
+                      含模擬+{py.totalRefreshShares}
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: 16, fontWeight: 800, color: "#34d399", marginTop: 2 }}>
+                  {py.totalShares} 股
+                </div>
+                <div style={{ fontSize: 10.5, color: "#bae6fd" }}>
+                  ≈ US${Math.round(py.totalShares * livePriceNum).toLocaleString()}
+                </div>
+                <div style={{ fontSize: 9.5, color: "var(--muted)", marginTop: 3, lineHeight: 1.35 }}>
+                  {parts.length > 0 ? parts.join(" + ") : "無歸屬"}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CustomRsuCalculator({
+  defaultSymbol = "GOOG",
+  defaultLivePrice = null,
+}: {
+  defaultSymbol?: string;
+  defaultLivePrice?: string | null;
+}) {
+  const nextYear = new Date().getFullYear() + 1;
+  const [builderMode, setBuilderMode] = useState<"dummy_refresh" | "manual">("dummy_refresh");
+  const [refreshYear, setRefreshYear] = useState<number>(nextYear);
+  const [targetUsdAmount, setTargetUsdAmount] = useState<string>("50000");
+  const [yearlyRatios, setYearlyRatios] = useState<[string, string, string, string]>(["38", "32", "20", "10"]);
+
+  const [grantName, setGrantName] = useState(`${nextYear} Refresh GSU (模擬)`);
+  const [stockSymbol, setStockSymbol] = useState(defaultSymbol || "GOOG");
   const [market, setMarket] = useState<"US" | "TW">("US");
   const [frequency, setFrequency] = useState<"monthly" | "quarterly">("monthly");
-  const [startDate, setStartDate] = useState(todayIso().slice(0, 7) + "-01");
-  const [estimatedPrice, setEstimatedPrice] = useState("185");
+  // Refresh GSU defaults to first vest in April (4/25)
+  const [startDate, setStartDate] = useState(`${nextYear}-04-25`);
+  const [estimatedPrice, setEstimatedPrice] = useState(defaultLivePrice || "281.75");
   const [brokerAccountId, setBrokerAccountId] = useState("");
   const [sellToCoverPct, setSellToCoverPct] = useState("0");
 
@@ -870,13 +1208,32 @@ function CustomRsuCalculator() {
   const utils = trpc.useUtils();
   const accounts = trpc.accounts.list.useQuery();
 
+  // Sync live price & symbol once primary grant loads
+  const [hasSyncedDefaultPrice, setHasSyncedDefaultPrice] = useState(false);
+  useEffect(() => {
+    if (!hasSyncedDefaultPrice && defaultLivePrice && Number(defaultLivePrice) > 0) {
+      setEstimatedPrice(String(Number(defaultLivePrice).toFixed(2)));
+      if (defaultSymbol) setStockSymbol(defaultSymbol);
+      setHasSyncedDefaultPrice(true);
+    }
+  }, [defaultLivePrice, defaultSymbol, hasSyncedDefaultPrice]);
+
   const invalidate = () =>
-    Promise.all([utils.rsu.list.invalidate(), utils.forecast.projection.invalidate()]);
+    Promise.all([
+      utils.rsu.list.invalidate(),
+      utils.forecast.projection.invalidate(),
+      utils.budgets.list.invalidate(),
+      utils.annualBudgets.list.invalidate(),
+    ]);
 
   const createMutation = trpc.rsu.create.useMutation({
     onSuccess: async () => {
       await invalidate();
-      setSaveSuccessMsg(`🎉 成功建立「${grantName || stockSymbol}」RSU 授予計畫！`);
+      setSaveSuccessMsg(
+        builderMode === "dummy_refresh"
+          ? `🎉 成功建立模擬 Refresh GSU「${grantName || stockSymbol}」！預算管理與多年期稅務試算已即時納入。`
+          : `🎉 成功建立「${grantName || stockSymbol}」GSU 授予計畫！`,
+      );
       setTimeout(() => setSaveSuccessMsg(null), 5000);
     },
     onError: (e) => {
@@ -884,11 +1241,47 @@ function CustomRsuCalculator() {
     },
   });
 
-  // Re-generate schedule list when periodsCount, startDate, or frequency changes
+  const ratioNums = useMemo(
+    () => yearlyRatios.map((r) => Math.max(0, Number(r) || 0)),
+    [yearlyRatios],
+  );
+  const ratioSum = useMemo(() => ratioNums.reduce((s, n) => s + n, 0), [ratioNums]);
+  const estPriceNum = Number(estimatedPrice) || 0;
+  const targetUsdNum = Number(targetUsdAmount.replace(/,/g, "")) || 0;
+  const convertedShares = useMemo(() => {
+    if (estPriceNum <= 0 || targetUsdNum <= 0) return 0;
+    return Math.max(1, Math.round(targetUsdNum / estPriceNum));
+  }, [targetUsdNum, estPriceNum]);
+
+  const dummySchedulePreview = useMemo(() => {
+    return buildVestScheduleFromYearlyRatios({
+      totalShares: convertedShares,
+      yearlyPcts: ratioNums,
+      startDateIso: startDate,
+      frequency,
+    });
+  }, [convertedShares, ratioNums, startDate, frequency]);
+
+  // Auto-populate periodVests in dummy_refresh mode whenever USD amount, price, ratios, startDate, or frequency changes
   useEffect(() => {
+    if (builderMode === "dummy_refresh") {
+      setPeriodsCount(dummySchedulePreview.vests.length);
+      setPeriodVests(
+        dummySchedulePreview.vests.map((v) => ({
+          periodIndex: v.periodIndex,
+          vestDate: v.vestDate,
+          quantity: v.quantity,
+        })),
+      );
+    }
+  }, [builderMode, dummySchedulePreview]);
+
+  // Re-generate schedule list in manual mode when periodsCount, startDate, or frequency changes
+  useEffect(() => {
+    if (builderMode !== "manual") return;
     setPeriodVests((prev) => {
       const result = [];
-      const defaultAvgQty = "50";
+      const defaultAvgQty = "10";
       for (let i = 0; i < periodsCount; i++) {
         const vDate = calculateVestDateIso(startDate, i, frequency);
         const existing = prev[i];
@@ -900,12 +1293,18 @@ function CustomRsuCalculator() {
       }
       return result;
     });
-  }, [periodsCount, startDate, frequency]);
+  }, [builderMode, periodsCount, startDate, frequency]);
 
   useEffect(() => {
     const broker = accounts.data?.find((a) => a.type === "broker");
     if (!brokerAccountId && broker) setBrokerAccountId(broker.id);
   }, [accounts.data, brokerAccountId]);
+
+  const handleSelectRefreshYear = (yr: number) => {
+    setRefreshYear(yr);
+    setStartDate(`${yr}-04-25`);
+    setGrantName(`${yr} Refresh GSU (模擬)`);
+  };
 
   // Live total calculation
   const totalSharesSum = useMemo(() => {
@@ -913,12 +1312,11 @@ function CustomRsuCalculator() {
   }, [periodVests]);
 
   const currSign = market === "TW" ? "NT$" : "$";
-  const estPriceNum = Number(estimatedPrice) || 0;
   const totalValuation = totalSharesSum * estPriceNum;
 
   const fixedDay = useMemo(() => {
     const parts = startDate.split("-");
-    return parts[2] ? Number(parts[2]) : 1;
+    return parts[2] ? Number(parts[2]) : 25;
   }, [startDate]);
 
   const handleFetchStockPrice = async () => {
@@ -942,7 +1340,7 @@ function CustomRsuCalculator() {
 
   // Quick Distribute Helper: Even Split
   const handleEvenSplit = () => {
-    const promptShares = prompt(`請輸入要平均分配至 ${periodsCount} 期 的總股數：`, String(totalSharesSum || 2400));
+    const promptShares = prompt(`請輸入要平均分配至 ${periodsCount} 期 的總股數：`, String(totalSharesSum || 240));
     if (!promptShares) return;
     const total = Number(promptShares);
     if (!total || total <= 0) return;
@@ -961,45 +1359,46 @@ function CustomRsuCalculator() {
     setPeriodVests(newVests);
   };
 
-  // Quick Distribute Helper: 4-Year Decreasing Split (38%, 32%, 20%, 10%)
+  // Quick Distribute Helper: 4-Year Custom Split
   const handleYearlyRatioSplit = () => {
-    const promptShares = prompt(`請輸入要按 4 年遞減比例 (38%, 32%, 20%, 10%) 分配的總股數：`, String(totalSharesSum || 2400));
+    const promptShares = prompt(
+      `請輸入要按 4 年比例 (${ratioNums.join("%, ")}%) 分配的總股數：`,
+      String(totalSharesSum || 240),
+    );
     if (!promptShares) return;
     const total = Number(promptShares);
     if (!total || total <= 0) return;
 
-    const yearlyShares = calculateCustomRsuVesting(total, [38, 32, 20, 10]);
-    const monthsPerYear = frequency === "quarterly" ? 4 : 12;
-
-    const newVests = [...periodVests];
-    let vestIdx = 0;
-    for (let y = 0; y < yearlyShares.length; y++) {
-      let remainingYearShares = yearlyShares[y] ?? 0;
-      for (let m = 0; m < monthsPerYear && vestIdx < periodsCount; m++) {
-        const periodsLeftInYear = monthsPerYear - m;
-        const q = Math.ceil(remainingYearShares / periodsLeftInYear);
-        newVests[vestIdx] = {
-          ...newVests[vestIdx]!,
-          quantity: String(q),
-        };
-        remainingYearShares -= q;
-        vestIdx++;
-      }
-    }
-    setPeriodVests(newVests);
+    const { vests } = buildVestScheduleFromYearlyRatios({
+      totalShares: total,
+      yearlyPcts: ratioNums,
+      startDateIso: startDate,
+      frequency,
+    });
+    setPeriodsCount(vests.length);
+    setPeriodVests(
+      vests.map((v) => ({
+        periodIndex: v.periodIndex,
+        vestDate: v.vestDate,
+        quantity: v.quantity,
+      })),
+    );
   };
 
   const handleSaveToDb = () => {
     createMutation.mutate({
-      name: grantName || `${stockSymbol} RSU (${startDate})`,
+      name: grantName || `${stockSymbol} GSU (${startDate})`,
       symbol: stockSymbol.trim().toUpperCase(),
       market,
-      brokerAccountId: brokerAccountId || undefined,
+      brokerAccountId: builderMode === "dummy_refresh" ? undefined : (brokerAccountId || undefined),
       startDate,
       periods: periodVests.length,
       frequency,
       estimatedPrice: estimatedPrice || undefined,
       sellToCoverPct: Number(sellToCoverPct) || 0,
+      isDummy: builderMode === "dummy_refresh",
+      grantUsdAmount:
+        builderMode === "dummy_refresh" && targetUsdNum > 0 ? String(targetUsdNum) : undefined,
       customVests: periodVests.map((v) => ({
         periodIndex: v.periodIndex,
         vestDate: v.vestDate,
@@ -1009,27 +1408,283 @@ function CustomRsuCalculator() {
   };
 
   return (
-    <div className="card" style={{ marginBottom: 24, borderLeft: "4px solid var(--primary)", padding: 20 }}>
-      <div style={{ marginBottom: 16 }}>
-        <h3 style={{ margin: 0, fontSize: 17, fontWeight: "bold", display: "flex", alignItems: "center", gap: 8 }}>
-          <span>📐 建立自訂 RSU 授予計畫 (支持每期股數自訂 & 發放頻率)</span>
-        </h3>
-        <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
-          您可以設定按月/按季發放、自訂首次時間與固定扣款日，並直接手動填寫每一期的股數與預估股價。
-        </p>
+    <div
+      className="card"
+      style={{
+        marginBottom: 24,
+        borderLeft:
+          builderMode === "dummy_refresh" ? "4px solid #a855f7" : "4px solid var(--primary)",
+        padding: 20,
+      }}
+    >
+      {/* Mode Switcher */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 10,
+          marginBottom: 16,
+        }}
+      >
+        <div>
+          <h3 style={{ margin: 0, fontSize: 17, fontWeight: "bold", display: "flex", alignItems: "center", gap: 8 }}>
+            <span>
+              {builderMode === "dummy_refresh"
+                ? "🧪 建立模擬 Refresh GSU（依美金金額 × 即時股價自動排程）"
+                : "📐 建立正式 GSU 授予計畫（手動每期股數）"}
+            </span>
+          </h3>
+          <p className="muted" style={{ margin: "4px 0 0", fontSize: 12.5 }}>
+            {builderMode === "dummy_refresh"
+              ? "輸入預估 Refresh 美金金額與 4 年歸屬比例，系統自動以目前股價換算整數股數，並將首次 Vest 預設排在 4 月（納入預算與多年期所得稅預估，不自動寫入實際持股）。"
+              : "設定按月/按季發放、自訂首次時間與每期股數，建立正式授予紀錄。"}
+          </p>
+        </div>
+
+        <div className="seg" style={{ margin: 0 }}>
+          <button
+            type="button"
+            className={builderMode === "dummy_refresh" ? "active" : ""}
+            onClick={() => {
+              setBuilderMode("dummy_refresh");
+              setStartDate(`${refreshYear}-04-25`);
+              setGrantName(`${refreshYear} Refresh GSU (模擬)`);
+              setFrequency("monthly");
+            }}
+            style={{ padding: "5px 12px", fontSize: 12.5 }}
+          >
+            🧪 模擬 Refresh GSU（美金換算）
+          </button>
+          <button
+            type="button"
+            className={builderMode === "manual" ? "active" : ""}
+            onClick={() => {
+              setBuilderMode("manual");
+              setGrantName(`Google GSU ${new Date().getFullYear()}`);
+            }}
+            style={{ padding: "5px 12px", fontSize: 12.5 }}
+          >
+            📐 正式 GSU（手動股數）
+          </button>
+        </div>
       </div>
+
+      {/* Dummy Refresh Quick Config Panel (USD -> Shares + 4-Year Ratio + April First Vest) */}
+      {builderMode === "dummy_refresh" && (
+        <div
+          style={{
+            background: "rgba(168, 85, 247, 0.08)",
+            border: "1px solid rgba(192, 132, 252, 0.3)",
+            borderRadius: 10,
+            padding: 14,
+            marginBottom: 16,
+            display: "flex",
+            flexDirection: "column",
+            gap: 12,
+          }}
+        >
+          {/* Row 1: Refresh Year + Target USD Amount + Auto-converted Shares */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12, alignItems: "end" }}>
+            <div>
+              <div style={{ fontSize: 12, color: "#d8b4fe", fontWeight: 700, marginBottom: 6 }}>
+                📅 Refresh 年度（首次 Vest 自動放 4 月）
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {[nextYear, nextYear + 1, nextYear + 2, nextYear + 3].map((yr) => (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => handleSelectRefreshYear(yr)}
+                    style={{
+                      padding: "5px 11px",
+                      borderRadius: 6,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      border:
+                        refreshYear === yr
+                          ? "1px solid #c084fc"
+                          : "1px solid rgba(255,255,255,0.12)",
+                      background:
+                        refreshYear === yr ? "rgba(168, 85, 247, 0.28)" : "rgba(0,0,0,0.28)",
+                      color: refreshYear === yr ? "#f3e8ff" : "var(--muted)",
+                    }}
+                  >
+                    {yr} 年 (4月首發)
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 12, color: "#d8b4fe", fontWeight: 700, marginBottom: 6 }}>
+                💵 預設授予總金額（USD）
+              </div>
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                <input
+                  type="number"
+                  min={0}
+                  step={1000}
+                  value={targetUsdAmount}
+                  onChange={(e) => setTargetUsdAmount(e.target.value)}
+                  style={{
+                    width: 120,
+                    fontFamily: "monospace",
+                    fontWeight: 800,
+                    fontSize: 14,
+                    textAlign: "right",
+                    padding: "5px 8px",
+                  }}
+                />
+                {[30000, 50000, 80000, 100000].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className="btn ghost sm"
+                    onClick={() => setTargetUsdAmount(String(preset))}
+                    style={{
+                      padding: "3px 7px",
+                      fontSize: 11,
+                      border:
+                        targetUsdNum === preset
+                          ? "1px solid #c084fc"
+                          : "1px solid rgba(255,255,255,0.1)",
+                    }}
+                  >
+                    ${preset / 1000}k
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div
+              style={{
+                background: "rgba(0,0,0,0.28)",
+                border: "1px solid rgba(56, 189, 248, 0.25)",
+                borderRadius: 8,
+                padding: "8px 12px",
+                fontFamily: "monospace",
+              }}
+            >
+              <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                依目前股價換算整數股數（{stockSymbol}）
+              </div>
+              <div style={{ fontSize: 14.5, fontWeight: 800, color: "#7dd3fc", marginTop: 2 }}>
+                US${targetUsdNum.toLocaleString()} ÷ ${estPriceNum.toFixed(2)} ＝{" "}
+                <span style={{ color: "#34d399", fontSize: 16 }}>{convertedShares} 股</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Row 2: 4-Year Vesting Ratio Inputs + Presets */}
+          <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 10 }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 8,
+                marginBottom: 8,
+              }}
+            >
+              <span style={{ fontSize: 12, fontWeight: 700, color: "#d8b4fe" }}>
+                📊 4 年歸屬比例設定（總和：
+                <strong style={{ color: ratioSum === 100 ? "#34d399" : "#fbbf24" }}>
+                  {ratioSum}%
+                </strong>
+                {ratioSum !== 100 ? "，將依比例自動歸一化" : ""}）
+              </span>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {(
+                  [
+                    { label: "Google 38/32/20/10", vals: ["38", "32", "20", "10"] },
+                    { label: "階梯 33/33/22/12", vals: ["33", "33", "22", "12"] },
+                    { label: "平均 25/25/25/25", vals: ["25", "25", "25", "25"] },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className="btn ghost sm"
+                    onClick={() => setYearlyRatios([...preset.vals] as [string, string, string, string])}
+                    style={{ padding: "2px 8px", fontSize: 11 }}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
+              {[0, 1, 2, 3].map((idx) => {
+                const yrShares = dummySchedulePreview.yearlyShares[idx] ?? 0;
+                const yrUsd = yrShares * estPriceNum;
+                const startYr = (Number(startDate.slice(0, 4)) || refreshYear) + idx;
+                return (
+                  <div
+                    key={idx}
+                    style={{
+                      background: "rgba(0,0,0,0.28)",
+                      border: "1px solid rgba(255,255,255,0.08)",
+                      borderRadius: 8,
+                      padding: "8px 10px",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: "#cbd5e1" }}>
+                        第 {idx + 1} 年
+                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={yearlyRatios[idx]}
+                          onChange={(e) => {
+                            const next = [...yearlyRatios] as [string, string, string, string];
+                            next[idx] = e.target.value;
+                            setYearlyRatios(next);
+                          }}
+                          style={{
+                            width: 50,
+                            padding: "2px 5px",
+                            textAlign: "right",
+                            fontFamily: "monospace",
+                            fontWeight: 700,
+                            fontSize: 12,
+                          }}
+                        />
+                        <span style={{ fontSize: 11, color: "var(--muted)" }}>%</span>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 11.5, fontFamily: "monospace", color: "#34d399", fontWeight: 700, marginTop: 4 }}>
+                      {yrShares} 股 <span style={{ color: "var(--muted)", fontWeight: 400 }}>≈ ${Math.round(yrUsd).toLocaleString()}</span>
+                    </div>
+                    <div style={{ fontSize: 10, color: "var(--muted)", marginTop: 2 }}>
+                      {startYr}/04 起 {frequency === "quarterly" ? "4季" : "12個月"}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="grid cols-3" style={{ gap: 12, marginBottom: 12 }}>
         <label style={{ fontSize: 13 }}>
           計畫名稱
-          <input value={grantName} onChange={(e) => setGrantName(e.target.value)} placeholder="如 2026 Google RSU" />
+          <input value={grantName} onChange={(e) => setGrantName(e.target.value)} placeholder="如 2027 Refresh GSU (模擬)" />
         </label>
         <label style={{ fontSize: 13 }}>
           股票市場 (美股 / 台股)
           <select value={market} onChange={(e) => {
             const m = e.target.value as "US" | "TW";
             setMarket(m);
-            if (m === "TW" && stockSymbol === "GOOGL") setStockSymbol("2330");
+            if (m === "TW" && (stockSymbol === "GOOG" || stockSymbol === "GOOGL")) setStockSymbol("2330");
           }}>
             <option value="US">美股 (US - USD)</option>
             <option value="TW">台股 (TW - TWD)</option>
@@ -1038,9 +1693,9 @@ function CustomRsuCalculator() {
         <label style={{ fontSize: 13 }}>
           股票代號 (Symbol)
           <div style={{ display: "flex", gap: 6 }}>
-            <input value={stockSymbol} onChange={(e) => setStockSymbol(e.target.value)} placeholder="GOOGL" />
+            <input value={stockSymbol} onChange={(e) => setStockSymbol(e.target.value)} placeholder="GOOG" />
             <button type="button" className="btn ghost sm" onClick={handleFetchStockPrice} disabled={isFetchingPrice}>
-              🔍 抓股價
+              {isFetchingPrice ? "抓取中…" : "🔄 抓即時股價"}
             </button>
           </div>
         </label>
@@ -1061,21 +1716,21 @@ function CustomRsuCalculator() {
             if (f === "quarterly" && periodsCount === 48) setPeriodsCount(16);
             if (f === "monthly" && periodsCount === 16) setPeriodsCount(48);
           }}>
-            <option value="monthly">按月 (Monthly - 1個月)</option>
-            <option value="quarterly">按季 (Quarterly - 3個月)</option>
+            <option value="monthly">按月 (Monthly - 48期)</option>
+            <option value="quarterly">按季 (Quarterly - 16期)</option>
           </select>
         </label>
 
         <label style={{ fontSize: 13 }}>
-          首次發放時間 (第一期)
+          首次 Vest 日期{builderMode === "dummy_refresh" ? "（預設 4 月）" : ""}
           <div style={{ marginTop: 4 }}>
             <DatePicker value={startDate} onChange={setStartDate} />
           </div>
         </label>
 
         <label style={{ fontSize: 13 }}>
-          預估領取時股價 ({currSign})
-          <AmountInput value={estimatedPrice} onChange={setEstimatedPrice} placeholder="185.00" />
+          換算股價基準 ({currSign})
+          <AmountInput value={estimatedPrice} onChange={setEstimatedPrice} placeholder="281.75" />
         </label>
 
         <label style={{ fontSize: 13 }}>
@@ -1083,33 +1738,36 @@ function CustomRsuCalculator() {
           <input
             inputMode="numeric"
             value={periodsCount}
+            disabled={builderMode === "dummy_refresh"}
             onChange={(e) => setPeriodsCount(Math.max(1, Math.min(120, Number(e.target.value) || 1)))}
           />
         </label>
       </div>
 
-      <div className="grid cols-2" style={{ gap: 12, marginBottom: 16 }}>
-        <label style={{ fontSize: 13 }}>
-          入帳證券戶（選填）
-          <select value={brokerAccountId} onChange={(e) => setBrokerAccountId(e.target.value)}>
-            <option value="">不指定</option>
-            {(accounts.data ?? []).filter((a) => a.type === "broker").map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name} ({a.currency})
-              </option>
-            ))}
-          </select>
-        </label>
+      {builderMode === "manual" && (
+        <div className="grid cols-2" style={{ gap: 12, marginBottom: 16 }}>
+          <label style={{ fontSize: 13 }}>
+            入帳證券戶（選填）
+            <select value={brokerAccountId} onChange={(e) => setBrokerAccountId(e.target.value)}>
+              <option value="">不指定</option>
+              {(accounts.data ?? []).filter((a) => a.type === "broker").map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} ({a.currency})
+                </option>
+              ))}
+            </select>
+          </label>
 
-        <label style={{ fontSize: 13 }}>
-          預設賣股繳稅比例 %
-          <AmountInput value={sellToCoverPct} onChange={setSellToCoverPct} placeholder="0" />
-        </label>
-      </div>
+          <label style={{ fontSize: 13 }}>
+            預設賣股繳稅比例 %
+            <AmountInput value={sellToCoverPct} onChange={setSellToCoverPct} placeholder="0" />
+          </label>
+        </div>
+      )}
 
       <div style={{ background: "rgba(74,144,226,0.08)", border: "1px solid rgba(74,144,226,0.2)", padding: 12, borderRadius: 8, marginBottom: 16 }}>
         <div style={{ fontSize: 12, color: "var(--primary)", fontWeight: "bold" }}>
-          📌 扣款與發放規則：固定每期第 {fixedDay} 號發放（與首次時間對齊）。
+          📌 發放規則：首期 {startDate}，往後固定每{frequency === "quarterly" ? "季" : "月"} {fixedDay} 號解鎖（每期均為整數股數，下方表格可隨時微調）。
         </div>
       </div>
 
@@ -1118,10 +1776,10 @@ function CustomRsuCalculator() {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
           <div>
             <h4 style={{ margin: 0, fontSize: 14, fontWeight: "bold" }}>
-              ✏️ 每一期股數填寫表 (共 {periodsCount} 期)
+              ✏️ 每一期股數排程預覽 (共 {periodsCount} 期)
             </h4>
             <span className="muted" style={{ fontSize: 12 }}>
-              您可以直接修改每一期的股數，右側將自動算出預估金額。
+              您可以直接修改任一期的整數股數，右側將自動算出預估金額。
             </span>
           </div>
 
@@ -1130,7 +1788,7 @@ function CustomRsuCalculator() {
               ⚡ 自動平均分配總股數
             </button>
             <button type="button" className="btn ghost sm" onClick={handleYearlyRatioSplit} style={{ fontSize: 12 }}>
-              📈 按 4 年比例分配 (38%, 32%, 20%, 10%)
+              📈 按 4 年比例分配 ({ratioNums.join("/")})
             </button>
           </div>
         </div>
@@ -1146,7 +1804,7 @@ function CustomRsuCalculator() {
             <strong style={{ fontSize: 14, color: "var(--income)" }}>{totalSharesSum.toLocaleString()} 股</strong>
           </div>
           <div>
-            <span className="muted" style={{ fontSize: 12 }}>預估總所得/總價值：</span>
+            <span className="muted" style={{ fontSize: 12 }}>預估總價值：</span>
             <strong style={{ fontSize: 14, color: "var(--primary)" }}>
               {currSign} {totalValuation.toLocaleString(undefined, { maximumFractionDigits: 0 })}
             </strong>
@@ -1154,7 +1812,7 @@ function CustomRsuCalculator() {
         </div>
 
         {/* Scrollable Per-period Inputs */}
-        <div style={{ maxHeight: 320, overflowY: "auto", border: "1px solid var(--border)", borderRadius: 6 }}>
+        <div style={{ maxHeight: 300, overflowY: "auto", border: "1px solid var(--border)", borderRadius: 6 }}>
           <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
             <thead>
               <tr style={{ background: "var(--surface)", borderBottom: "1px solid var(--border)", position: "sticky", top: 0, zIndex: 1 }}>
@@ -1198,15 +1856,25 @@ function CustomRsuCalculator() {
       </div>
 
       {/* Save Button */}
-      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <button
           type="button"
           className="btn primary"
-          style={{ padding: "12px 24px", fontSize: 15, fontWeight: "bold" }}
+          style={{
+            padding: "11px 22px",
+            fontSize: 14.5,
+            fontWeight: "bold",
+            background: builderMode === "dummy_refresh" ? "#7e22ce" : undefined,
+            borderColor: builderMode === "dummy_refresh" ? "#a855f7" : undefined,
+          }}
           disabled={createMutation.isPending || !stockSymbol || totalSharesSum <= 0}
           onClick={handleSaveToDb}
         >
-          {createMutation.isPending ? "建立中…" : "💾 確認建立 RSU 授予計畫"}
+          {createMutation.isPending
+            ? "建立中…"
+            : builderMode === "dummy_refresh"
+              ? `🧪 建立模擬 Refresh GSU（${totalSharesSum} 股 · ${startDate} 首發）`
+              : "💾 確認建立正式 GSU 授予計畫"}
         </button>
         {saveSuccessMsg && (
           <span style={{ fontSize: 13, fontWeight: "bold", color: saveSuccessMsg.startsWith("🎉") ? "var(--income)" : "var(--expense)" }}>

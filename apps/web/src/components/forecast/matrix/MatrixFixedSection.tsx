@@ -14,7 +14,6 @@ interface MatrixFixedSectionProps {
   onDragLeave: (e: React.DragEvent, id: string) => void;
   onDrop: (e: React.DragEvent, id: string, allocationType: "fixed_months" | "rolling") => void;
   onAutoSort: (allocationType: "fixed_months" | "rolling", sortBy: "months" | "amount" | "name") => void;
-  onMove: (id: string, allocationType: "fixed_months" | "rolling", direction: "up" | "down") => void;
   onStartEdit?: (item: BudgetItem) => void;
   onDelete?: (id: string) => Promise<void>;
   onOpenSettleModal: (item: {
@@ -24,7 +23,9 @@ interface MatrixFixedSectionProps {
     month: number;
     amount: string;
     accountId: string;
+    note?: string | null;
   }) => void;
+  onOpenBillModal?: (item: BudgetItem) => void;
   onTogglePaid?: (transactionId: string, willBePaid: boolean) => Promise<void> | void;
 }
 
@@ -38,10 +39,10 @@ export function MatrixFixedSection({
   onDragLeave,
   onDrop,
   onAutoSort,
-  onMove,
   onStartEdit,
   onDelete,
   onOpenSettleModal,
+  onOpenBillModal,
   onTogglePaid,
 }: MatrixFixedSectionProps) {
   if (fixedItems.length === 0) return null;
@@ -115,7 +116,7 @@ export function MatrixFixedSection({
         </td>
       </tr>
 
-      {fixedItems.map((b, idx) => {
+      {fixedItems.map((b) => {
         const monthsList = parseMonthsList(b.targetMonths || "");
         const count = monthsList.length;
         const annual = Number(b.annualAmountMinor) / 100;
@@ -124,11 +125,23 @@ export function MatrixFixedSection({
         return (
           <tr
             key={b.id}
-            draggable
-            onDragStart={(e) => onDragStart(e, b.id)}
-            onDragOver={(e) => onDragOver(e, b.id)}
-            onDragLeave={(e) => onDragLeave(e, b.id)}
-            onDrop={(e) => onDrop(e, b.id, "fixed_months")}
+            draggable={!b.isAutoLoan}
+            onDragStart={(e) => {
+              if (b.isAutoLoan) return;
+              onDragStart(e, b.id);
+            }}
+            onDragOver={(e) => {
+              if (b.isAutoLoan) return;
+              onDragOver(e, b.id);
+            }}
+            onDragLeave={(e) => {
+              if (b.isAutoLoan) return;
+              onDragLeave(e, b.id);
+            }}
+            onDrop={(e) => {
+              if (b.isAutoLoan) return;
+              onDrop(e, b.id, "fixed_months");
+            }}
             style={{
               borderBottom: "1px solid rgba(255,255,255,0.04)",
               borderTop: dragOverId === b.id ? "2px solid #f59e0b" : undefined,
@@ -139,18 +152,19 @@ export function MatrixFixedSection({
           >
             <td style={{ padding: "8px 10px", textAlign: "left" }}>
               <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
-                <span
-                  style={{
-                    cursor: "grab",
-                    color: "rgba(255,255,255,0.3)",
-                    fontSize: 13,
-                    userSelect: "none",
-                  }}
-                  title="按住拖曳可自訂上下順序"
-                >
-                  ⠿
-                </span>
-                <span>{b.icon || "📌"}</span>
+                {!b.isAutoLoan && (
+                  <span
+                    style={{
+                      cursor: "grab",
+                      color: "rgba(255,255,255,0.3)",
+                      fontSize: 13,
+                      userSelect: "none",
+                    }}
+                    title="按住拖曳可自訂上下順序"
+                  >
+                    ⠿
+                  </span>
+                )}
                 <span>{b.name}</span>
                 {b.isAutoLoan && (
                   <span
@@ -168,13 +182,61 @@ export function MatrixFixedSection({
                     🔗 貸款同步
                   </span>
                 )}
+                {b.isAutoTax && (
+                  <span
+                    style={{
+                      fontSize: 10,
+                      padding: "1px 5px",
+                      borderRadius: 4,
+                      background: "rgba(16, 185, 129, 0.15)",
+                      border: "1px solid rgba(16, 185, 129, 0.38)",
+                      color: "#6ee7b7",
+                      fontWeight: 700,
+                    }}
+                    title="依薪資、3月獎金與 GSU 實際歸屬價動態重算"
+                  >
+                    ⚡ 動態稅額
+                  </span>
+                )}
+                {b.fundingSource === "bonus" && (
+                  <span
+                    style={{
+                      fontSize: 10,
+                      padding: "1px 5px",
+                      borderRadius: 4,
+                      background: "rgba(245, 158, 11, 0.16)",
+                      border: "1px solid rgba(251, 191, 36, 0.45)",
+                      color: "#fde68a",
+                      fontWeight: 700,
+                    }}
+                    title="由三月獎金池付清（不計入月薪開銷）"
+                  >
+                    🎁 獎金支付
+                  </span>
+                )}
+                {b.fundingSource === "stock" && (
+                  <span
+                    style={{
+                      fontSize: 10,
+                      padding: "1px 5px",
+                      borderRadius: 4,
+                      background: "rgba(14, 165, 233, 0.16)",
+                      border: "1px solid rgba(56, 189, 248, 0.4)",
+                      color: "#7dd3fc",
+                      fontWeight: 700,
+                    }}
+                    title="由 GSU 賣股付清（不計入月薪開銷）"
+                  >
+                    📈 GSU支付
+                  </span>
+                )}
               </div>
               <div
                 style={{
                   fontSize: 11,
                   color: "var(--muted)",
                   marginTop: 3,
-                  paddingLeft: 24,
+                  paddingLeft: b.isAutoLoan ? 0 : 18,
                   display: "flex",
                   alignItems: "center",
                   gap: 6,
@@ -240,27 +302,54 @@ export function MatrixFixedSection({
             </td>
             <td style={{ padding: "8px 8px", textAlign: "right", fontFamily: "monospace" }}>
               <div style={{ fontWeight: 700, color: "var(--fg)" }}>
+                {b.currency && b.currency !== "TWD" && (
+                  <span style={{ color: "#38bdf8", marginRight: 3, fontSize: 10.5 }}>{b.currency}</span>
+                )}
                 ${annual.toLocaleString()}
               </div>
               <div style={{ fontSize: 10, color: "#fbbf24", fontWeight: 500 }}>
-                ${perPeriod.toLocaleString()}/期
+                {b.currency && b.currency !== "TWD" ? `${b.currency} ` : ""}${perPeriod.toLocaleString()}/期
               </div>
+              {b.currency && b.currency !== "TWD" && b.baseAnnualAmountMinor ? (
+                <div
+                  style={{ fontSize: 9.5, color: "var(--muted)", marginTop: 1 }}
+                  title={`動態即時匯率換算約 NT$ ${Math.round(Number(b.baseAnnualAmountMinor) / 100).toLocaleString()} (動態匯率 ${b.fxRate ? Math.round(b.fxRate * 1000) / 1000 : "—"})`}
+                >
+                  ≈ NT${Math.round(Number(b.baseAnnualAmountMinor) / 100).toLocaleString()}
+                </div>
+              ) : null}
             </td>
 
             {/* Cumulative Actual vs Budget Variance Column */}
             {(() => {
               const spentVal = Number(b.spentAmountMinor) / 100;
-              const recordedPastTargetsCount = b.months.filter(
+              const rawRecordedCount = b.months.filter(
                 (m) => (monthsList.includes(m.month) || Number(m.actualMinor) > 0) &&
                        ((m.month < currentMonthIdx && Number(m.actualMinor) > 0) ||
                         (m.month === currentMonthIdx && Number(m.actualMinor) > 0))
               ).length;
+              const maxPeriods = count > 0 ? count : 1;
+              const recordedPastTargetsCount = Math.min(maxPeriods, rawRecordedCount);
               const expectedSoFar = Math.round(recordedPastTargetsCount * perPeriod);
               const diff = spentVal - expectedSoFar;
 
               return (
-                <td style={{ padding: "8px 8px", textAlign: "right", fontFamily: "monospace" }}>
+                <td
+                  onClick={() => {
+                    if (!b.isAutoLoan && onOpenBillModal) onOpenBillModal(b);
+                  }}
+                  style={{
+                    padding: "8px 8px",
+                    textAlign: "right",
+                    fontFamily: "monospace",
+                    cursor: !b.isAutoLoan && onOpenBillModal ? "pointer" : "default",
+                  }}
+                  title={!b.isAutoLoan && onOpenBillModal ? "點擊查看此項目的實際扣款明細紀錄" : undefined}
+                >
                   <div style={{ fontWeight: 600, color: spentVal > 0 ? "#60a5fa" : "var(--muted)" }}>
+                    {b.currency && b.currency !== "TWD" && spentVal > 0 && (
+                      <span style={{ fontSize: 9.5, color: "#38bdf8", marginRight: 2 }}>{b.currency}</span>
+                    )}
                     ${spentVal.toLocaleString()}
                   </div>
                   <div style={{ fontSize: 10, fontWeight: 600 }}>
@@ -268,16 +357,30 @@ export function MatrixFixedSection({
                       <span style={{ color: "var(--muted)" }}>—</span>
                     ) : diff < 0 ? (
                       <span style={{ color: "#34d399" }} title={`已對齊期數共 ${recordedPastTargetsCount} 期預算 $${expectedSoFar.toLocaleString()}，實際累計扣款 $${spentVal.toLocaleString()}，累計省下 $${Math.abs(diff).toLocaleString()}`}>
-                        +{Math.abs(diff).toLocaleString()} 結餘
+                        +{Math.abs(diff).toLocaleString()}{b.currency && b.currency !== "TWD" ? ` ${b.currency}` : ""} 結餘
                       </span>
                     ) : diff > 0 ? (
                       <span style={{ color: "#f87171" }} title={`已對齊期數共 ${recordedPastTargetsCount} 期預算 $${expectedSoFar.toLocaleString()}，實際累計扣款 $${spentVal.toLocaleString()}，累計超支 $${diff.toLocaleString()}`}>
-                        -{diff.toLocaleString()} 超支
+                        -{diff.toLocaleString()}{b.currency && b.currency !== "TWD" ? ` ${b.currency}` : ""} 超支
                       </span>
                     ) : (
                       <span style={{ color: "var(--muted)" }}>±0 持平</span>
                     )}
                   </div>
+                  {!b.isAutoLoan && rawRecordedCount > maxPeriods && (
+                    <div
+                      style={{
+                        marginTop: 2,
+                        fontSize: 9.5,
+                        fontWeight: 700,
+                        color: "#fbbf24",
+                        whiteSpace: "nowrap",
+                      }}
+                      title={`設定全年 ${maxPeriods} 期，但目前偵測到 ${rawRecordedCount} 個月份有實支紀錄，請點擊查看是否有重複記帳`}
+                    >
+                      ⚠️ 疑似重複 ({rawRecordedCount}/{maxPeriods}期)
+                    </div>
+                  )}
                 </td>
               );
             })()}
@@ -305,37 +408,46 @@ export function MatrixFixedSection({
               }
 
               if (actualVal > 0) {
-                const isUnpaidCredit = m.hasUnpaidCredit || m.isPaid === false;
+                const isUnpaidCredit = !b.isAutoLoan && (m.hasUnpaidCredit || m.isPaid === false);
+                const isCreditCell = !b.isAutoLoan && Boolean(isUnpaidCredit || m.txDateNote);
                 const diffMonth = Math.round(actualVal - perPeriod);
 
                 return (
                   <td
                     key={m.month}
-                    onClick={async () => {
-                      if (!m.transactionId || !onTogglePaid) return;
-                      const actionText = isUnpaidCredit ? "標記為已付清" : "還原為待扣繳";
-                      const msg = isUnpaidCredit
-                        ? `此筆信用卡款項「${b.name}」（$${actualVal.toLocaleString()}${m.txDateNote ? `，${m.txDateNote}` : ""}）是否已隨帳單自銀行帳戶扣繳付清？`
-                        : `是否將「${b.name}」（$${actualVal.toLocaleString()}）還原為待扣繳狀態？`;
-                      const confirmed = await niceConfirm(
-                        `${actionText}確認`,
-                        msg
-                      );
-                      if (confirmed) {
-                        onTogglePaid(m.transactionId, !isUnpaidCredit);
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      if (b.isAutoLoan) return;
+                      if (isCreditCell && m.transactionId && onTogglePaid) {
+                        const actionText = isUnpaidCredit ? "標記為已付清" : "還原為待扣繳";
+                        const msg = isUnpaidCredit
+                          ? `此筆信用卡款項「${b.name}」（$${actualVal.toLocaleString()}${m.txDateNote ? `，${m.txDateNote}` : ""}）是否已隨帳單自銀行帳戶扣繳付清？`
+                          : `是否將「${b.name}」（$${actualVal.toLocaleString()}）還原為待扣繳狀態？`;
+                        const confirmed = await niceConfirm(`${actionText}確認`, msg);
+                        if (confirmed) {
+                          onTogglePaid(m.transactionId, !isUnpaidCredit);
+                        }
+                        return;
+                      }
+                      if (onOpenBillModal) {
+                        onOpenBillModal(b);
                       }
                     }}
                     style={{
                       padding: "4px 2px",
                       fontFamily: "monospace",
                       background: m.month === currentMonthIdx ? "rgba(99, 102, 241, 0.07)" : undefined,
-                      cursor: m.transactionId && onTogglePaid ? "pointer" : "default",
+                      cursor: !b.isAutoLoan && ((isCreditCell && m.transactionId && onTogglePaid) || onOpenBillModal) ? "pointer" : "default",
                       textAlign: "center",
                     }}
                     title={
-                      isUnpaidCredit
+                      b.isAutoLoan
+                        ? `✓ 房貸已扣款付清 $${actualVal.toLocaleString()}`
+                        : isUnpaidCredit
                         ? `💳 信用卡已出帳待繳 $${actualVal.toLocaleString()}${m.txDateNote ? ` (${m.txDateNote})` : ""} · 尚未自銀行扣款付清 (點擊可標記為已繳款)`
-                        : `✓ 已扣款付清 $${actualVal.toLocaleString()}${m.txDateNote ? ` (${m.txDateNote})` : ""}${isTarget ? ` (預算 $${perPeriod.toLocaleString()}，${diffMonth > 0 ? `多花 $${diffMonth.toLocaleString()}` : diffMonth < 0 ? `省下 $${Math.abs(diffMonth).toLocaleString()}` : "符合預算"})` : ""}`
+                        : isCreditCell
+                        ? `✓ 信用卡已繳清 $${actualVal.toLocaleString()}${m.txDateNote ? ` (${m.txDateNote})` : ""} (點擊可還原為待繳)`
+                        : `✓ 已扣款付清 $${actualVal.toLocaleString()}${isTarget ? ` (預算 $${perPeriod.toLocaleString()}，${diffMonth > 0 ? `多花 $${diffMonth.toLocaleString()}` : diffMonth < 0 ? `省下 $${Math.abs(diffMonth).toLocaleString()}` : "符合預算"})` : ""} · 點擊查看交易明細`
                     }
                   >
                     <div
@@ -349,6 +461,9 @@ export function MatrixFixedSection({
                       }}
                     >
                       <span style={{ fontSize: 10 }}>{isUnpaidCredit ? "💳" : "✓"}</span>
+                      {b.currency && b.currency !== "TWD" && (
+                        <span style={{ fontSize: 9.5, color: "#38bdf8" }}>{b.currency}</span>
+                      )}
                       <span>${actualVal.toLocaleString()}</span>
                     </div>
                     <div
@@ -370,6 +485,7 @@ export function MatrixFixedSection({
                 <td
                   key={m.month}
                   onClick={() => {
+                    if (b.isAutoLoan) return;
                     onOpenSettleModal({
                       budgetId: b.id,
                       name: b.name,
@@ -377,6 +493,7 @@ export function MatrixFixedSection({
                       month: m.month,
                       amount: String(perPeriod),
                       accountId: b.accountId || "",
+                      note: b.note,
                     });
                   }}
                   style={{
@@ -385,12 +502,21 @@ export function MatrixFixedSection({
                     background: m.month === currentMonthIdx ? "rgba(99, 102, 241, 0.07)" : undefined,
                     color: isPast ? "#fde68a" : "#fbbf24",
                     fontWeight: 600,
-                    cursor: "pointer",
+                    cursor: b.isAutoLoan ? "default" : "pointer",
                     textAlign: "center",
                   }}
-                  title={`尚未出帳 / 預算預估 $${perPeriod.toLocaleString()} · 點擊以此項目直接扣款入帳 (${m.month}月份)`}
+                  title={
+                    b.isAutoLoan
+                      ? `🔗 房貸排程預估 $${perPeriod.toLocaleString()} · 由系統每月自動入帳並拆分本金與利息，無需手動扣款`
+                      : `尚未出帳 / 預算預估 $${perPeriod.toLocaleString()} · 點擊以此項目直接扣款入帳 (${m.month}月份)`
+                  }
                 >
-                  <div style={{ fontSize: 11.5 }}>${perPeriod.toLocaleString()}</div>
+                  <div style={{ fontSize: 11.5 }}>
+                    {b.currency && b.currency !== "TWD" && (
+                      <span style={{ fontSize: 9.5, color: "#38bdf8", marginRight: 2 }}>{b.currency}</span>
+                    )}
+                    ${perPeriod.toLocaleString()}
+                  </div>
                   <div
                     style={{
                       fontSize: 9,
@@ -407,42 +533,6 @@ export function MatrixFixedSection({
 
             <td style={{ padding: "6px 4px", textAlign: "center" }}>
               <div style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={idx === 0}
-                  onClick={() => onMove(b.id, "fixed_months", "up")}
-                  style={{
-                    fontSize: 10,
-                    padding: "2px 4px",
-                    minWidth: 20,
-                    height: 22,
-                    opacity: idx === 0 ? 0.2 : 0.85,
-                    cursor: idx === 0 ? "default" : "pointer",
-                    lineHeight: 1,
-                  }}
-                  title="往上移動順序"
-                >
-                  ▲
-                </button>
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={idx === fixedItems.length - 1}
-                  onClick={() => onMove(b.id, "fixed_months", "down")}
-                  style={{
-                    fontSize: 10,
-                    padding: "2px 4px",
-                    minWidth: 20,
-                    height: 22,
-                    opacity: idx === fixedItems.length - 1 ? 0.2 : 0.85,
-                    cursor: idx === fixedItems.length - 1 ? "default" : "pointer",
-                    lineHeight: 1,
-                  }}
-                  title="往下移動順序"
-                >
-                  ▼
-                </button>
                 {onStartEdit && (
                   <button
                     type="button"

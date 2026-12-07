@@ -5,6 +5,10 @@ import { trpc } from "@/lib/trpc";
 import { fmt } from "@/lib/format";
 import { CategoryOptions } from "@/components/CategoryOptions";
 import { CategoryPickerModal } from "@/components/CategoryPickerModal";
+import { EditTransactionModal } from "@/components/credit/EditCreditTransactionModal";
+import { partitionRefundedCreditPairs } from "@/lib/credit-refunds";
+import type { TransactionRow } from "@/components/TransactionList";
+import { niceConfirm } from "@/lib/confirm";
 
 interface CategoryTransactionsModalProps {
   isOpen: boolean;
@@ -37,16 +41,28 @@ export function CategoryTransactionsModal({
     categoryId: string | null;
     note: string;
   } | null>(null);
+  const [editingTx, setEditingTx] = useState<TransactionRow | null>(null);
 
   const categoriesQuery = trpc.categories.list.useQuery(undefined, {
     enabled: isOpen && (!categories || categories.length === 0),
   });
   const allCategories = categories && categories.length > 0 ? categories : categoriesQuery.data ?? [];
 
+  const fxRatesQuery = trpc.accounts.activeFxRates.useQuery(undefined, {
+    enabled: isOpen,
+    staleTime: 5 * 60 * 1000,
+  });
+  const fxRatesMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of fxRatesQuery.data?.rates || []) {
+      map.set(r.currency.toUpperCase(), r.rate);
+    }
+    return map;
+  }, [fxRatesQuery.data?.rates]);
+
   const { data, isLoading, refetch } = trpc.transactions.list.useQuery(
     {
       month,
-      type: "expense",
       categoryId: categoryId || undefined,
       categoryIds: categoryIds && categoryIds.length > 0 ? categoryIds : undefined,
       limit: 200,
@@ -82,23 +98,36 @@ export function CategoryTransactionsModal({
     },
   });
 
-  // Handle ESC key
+  // Handle ESC key (only close when no nested child modal is open)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || editingTx || pickerTarget) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, editingTx, pickerTarget, onClose]);
 
-  const items = data?.items || [];
+  const rawItems = data?.items || [];
+  const { items, refundedPairs } = useMemo(() => {
+    const { refundedExpenseIds, refundedPairs: pairs } = partitionRefundedCreditPairs(rawItems);
+    const active = rawItems.filter((t) => t.type === "expense" && !refundedExpenseIds.has(t.id));
+    return { items: active, refundedPairs: pairs };
+  }, [rawItems]);
+
   const computedTotalMinor = useMemo(() => {
-    if (items.length > 0) {
-      return items.reduce((acc, t) => acc + BigInt(t.amountMinor), 0n);
+    if (rawItems.length > 0) {
+      let sum = 0n;
+      const { refundedExpenseIds, matchedRefundIds } = partitionRefundedCreditPairs(rawItems);
+      for (const t of rawItems) {
+        if (refundedExpenseIds.has(t.id) || matchedRefundIds.has(t.id)) continue;
+        if (t.type === "expense") sum += BigInt(t.amountMinor);
+        else if (t.type === "income" && t.accountType === "credit") sum -= BigInt(t.amountMinor);
+      }
+      return sum > 0n ? sum : 0n;
     }
     return totalAmountMinor ?? 0n;
-  }, [items, totalAmountMinor]);
+  }, [rawItems, totalAmountMinor]);
 
   if (!isOpen) return null;
 
@@ -115,7 +144,11 @@ export function CategoryTransactionsModal({
         justifyContent: "center",
         padding: 16,
       }}
-      onClick={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
         className="ff3-card"
@@ -264,12 +297,36 @@ export function CategoryTransactionsModal({
                           overflow: "hidden",
                           textOverflow: "ellipsis",
                           whiteSpace: "nowrap",
+                          cursor: "pointer",
+                          transition: "color 0.15s ease",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 5,
                         }}
-                        title={t.note || "無備註"}
+                        onClick={() => setEditingTx(t as unknown as TransactionRow)}
+                        onMouseEnter={(e) => (e.currentTarget.style.color = "#38bdf8")}
+                        onMouseLeave={(e) => (e.currentTarget.style.color = "#f8fafc")}
+                        title={`點擊快速編輯備註：${t.note || t.statementSummary || "無摘要"}`}
                       >
-                        {t.note || "無備註"}
+                        <span>{t.note || t.statementSummary || "無摘要"}</span>
+                        <span style={{ fontSize: 11, opacity: 0.6, color: "#38bdf8" }}>✏️</span>
                       </span>
                     </div>
+                    {t.note && t.statementSummary && (
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "var(--muted)",
+                          marginBottom: 4,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                        title={`帳單摘要：${t.statementSummary}`}
+                      >
+                        📄 {t.statementSummary}
+                      </div>
+                    )}
 
                     <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 11 }}>
                       {(() => {
@@ -281,7 +338,7 @@ export function CategoryTransactionsModal({
                               setPickerTarget({
                                 id: t.id,
                                 categoryId: t.categoryId,
-                                note: t.note || t.accountName,
+                                note: t.note || t.statementSummary || t.accountName,
                               })
                             }
                             style={{
@@ -337,6 +394,7 @@ export function CategoryTransactionsModal({
                         }}
                       >
                         💳 {t.accountName}
+                        {t.currency && t.currency.toUpperCase() !== currency.toUpperCase() ? ` [${t.currency.toUpperCase()}]` : ""}
                       </span>
 
                       {/* Statement month if credit card */}
@@ -356,44 +414,90 @@ export function CategoryTransactionsModal({
                     </div>
                   </div>
 
-                  {/* Right: Amount and Delete */}
-                  <div style={{ display: "flex", alignItems: "center", gap: 12, flexShrink: 0 }}>
-                    <div
-                      style={{
-                        fontSize: 15,
-                        fontWeight: 700,
-                        color: "var(--expense)",
-                        fontFamily: "var(--font-mono, monospace)",
-                        textAlign: "right",
-                      }}
-                    >
-                      −{fmt(BigInt(t.amountMinor), t.currency)}
+                  {/* Right: Amount, Edit, and Delete */}
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                    <div style={{ textAlign: "right", marginRight: 2 }}>
+                      <div
+                        style={{
+                          fontSize: 15,
+                          fontWeight: 700,
+                          color: "var(--expense)",
+                          fontFamily: "var(--font-mono, monospace)",
+                        }}
+                      >
+                        −{fmt(BigInt(t.amountMinor), t.currency)}
+                      </div>
+                      {t.currency && t.currency.toUpperCase() !== currency.toUpperCase() && (() => {
+                        const rate = fxRatesMap?.get(t.currency.toUpperCase());
+                        if (!rate) return null;
+                        const twdVal = Math.round((Number(t.amountMinor) / 100) * rate);
+                        return (
+                          <div style={{ fontSize: 11, color: "var(--muted)", fontFamily: "monospace", marginTop: 2 }}>
+                            ≈ NT$ {twdVal.toLocaleString()}
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <button
                       type="button"
+                      onClick={() => setEditingTx(t as unknown as TransactionRow)}
+                      style={{
+                        background: "rgba(255, 255, 255, 0.04)",
+                        border: "1px solid rgba(255, 255, 255, 0.1)",
+                        cursor: "pointer",
+                        padding: "3px 6px",
+                        borderRadius: "4px",
+                        fontSize: "12px",
+                        color: "var(--muted)",
+                        transition: "all 0.15s ease",
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.color = "#38bdf8";
+                        e.currentTarget.style.background = "rgba(56, 189, 248, 0.15)";
+                        e.currentTarget.style.borderColor = "rgba(56, 189, 248, 0.3)";
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.color = "var(--muted)";
+                        e.currentTarget.style.background = "rgba(255, 255, 255, 0.04)";
+                        e.currentTarget.style.borderColor = "rgba(255, 255, 255, 0.1)";
+                      }}
+                      title="編輯此筆交易明細（品名、金額、日期、帳戶）"
+                    >
+                      ✏️
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={async () => {
-                        if (confirm(`確定要刪除「${t.note || "此筆交易"}」嗎？`)) {
+                        const ok = await niceConfirm(
+                          "刪除交易",
+                          `確定要刪除「${t.note || t.statementSummary || "此筆交易"}」嗎？`,
+                          "danger"
+                        );
+                        if (ok) {
                           await deleteMutation.mutateAsync({ id: t.id });
                         }
                       }}
                       style={{
-                        background: "transparent",
-                        border: "none",
-                        color: "var(--muted)",
+                        background: "rgba(255, 255, 255, 0.04)",
+                        border: "1px solid rgba(255, 255, 255, 0.1)",
                         cursor: "pointer",
-                        padding: 4,
-                        fontSize: 12,
-                        opacity: 0.6,
+                        padding: "3px 6px",
+                        borderRadius: "4px",
+                        fontSize: "12px",
+                        color: "var(--muted)",
                         transition: "all 0.15s ease",
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.opacity = "1";
-                        e.currentTarget.style.color = "#f87171";
+                        e.currentTarget.style.color = "#ef4444";
+                        e.currentTarget.style.background = "rgba(239, 68, 68, 0.15)";
+                        e.currentTarget.style.borderColor = "rgba(239, 68, 68, 0.3)";
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.opacity = "0.6";
                         e.currentTarget.style.color = "var(--muted)";
+                        e.currentTarget.style.background = "rgba(255, 255, 255, 0.04)";
+                        e.currentTarget.style.borderColor = "rgba(255, 255, 255, 0.1)";
                       }}
                       title="刪除交易"
                     >
@@ -403,6 +507,31 @@ export function CategoryTransactionsModal({
                 </div>
               );
             })
+          )}
+          {refundedPairs.length > 0 && (
+            <div
+              style={{
+                marginTop: 10,
+                padding: "8px 12px",
+                borderRadius: 8,
+                background: "rgba(148, 163, 184, 0.06)",
+                border: "1px dashed rgba(148, 163, 184, 0.25)",
+                fontSize: 11.5,
+                color: "var(--muted)",
+              }}
+            >
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>
+                ↩️ 已退刷抵銷（{refundedPairs.length} 組，不計入分類支出）
+              </div>
+              {refundedPairs.map(({ expense }) => (
+                <div key={expense.id} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span style={{ textDecoration: "line-through", opacity: 0.75, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {expense.note || expense.statementSummary || "信用卡消費"}
+                  </span>
+                  <span style={{ fontFamily: "monospace", color: "#34d399", flexShrink: 0 }}>已退刷 $0</span>
+                </div>
+              ))}
+            </div>
           )}
         </div>
 
@@ -418,7 +547,7 @@ export function CategoryTransactionsModal({
           }}
         >
           <div style={{ fontSize: 12, color: "var(--muted)" }}>
-            提示：可點擊每筆項目的分類標籤 ✏️ 直接修改分類
+            提示：可點擊每筆名稱或 ✏️ 完整編輯交易內容，點擊分類標籤可直接修改分類
           </div>
           <button
             type="button"
@@ -446,6 +575,18 @@ export function CategoryTransactionsModal({
               categoryId: newCatId || null,
             });
           }
+        }}
+      />
+
+      {/* Full Transaction Edit Modal */}
+      <EditTransactionModal
+        open={!!editingTx}
+        onClose={() => setEditingTx(null)}
+        transaction={editingTx}
+        categories={allCategories}
+        onSuccess={async () => {
+          await refetch();
+          if (onChanged) onChanged();
         }}
       />
     </div>

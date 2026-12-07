@@ -52,7 +52,7 @@ export function BillCycleModal({
   // Form fields
   const [amount, setAmount] = useState("");
   const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
+  const [endDate, setEndDate] = useState(todayIso());
   const [paidAt, setPaidAt] = useState(todayIso());
   const [accountId, setAccountId] = useState("");
   const [note, setNote] = useState("");
@@ -104,11 +104,14 @@ export function BillCycleModal({
     }
   }, [activeBudget, accountsQuery.data, editingBillId]);
 
-  // Auto-fill nextStartDate into startDate when switching items or bills load
+  // Auto-fill nextStartDate into startDate and today into endDate when switching items or bills load
   useEffect(() => {
     if (!editingBillId) {
       if (nextStartDate) {
         setStartDate(nextStartDate);
+      }
+      if (!endDate) {
+        setEndDate(todayIso());
       }
     }
   }, [nextStartDate, editingBillId, selectedBudgetId]);
@@ -232,7 +235,7 @@ export function BillCycleModal({
     setEditingBillId(null);
     setAmount("");
     setStartDate(nextStartDate || "");
-    setEndDate("");
+    setEndDate(todayIso());
     setPaidAt(todayIso());
     setNote("");
     setAttachmentFile(null);
@@ -409,7 +412,7 @@ export function BillCycleModal({
           >
             {budgetItems.map((b) => (
               <option key={b.id} value={b.id}>
-                {b.icon || "📌"} {b.name} (${(Number(b.annualAmountMinor) / 100).toLocaleString()}/年)
+                {b.name} (${(Number(b.annualAmountMinor) / 100).toLocaleString()}/年)
               </option>
             ))}
           </select>
@@ -442,7 +445,7 @@ export function BillCycleModal({
                   fontWeight: b.id === selectedBudgetId ? 700 : 500,
                 }}
               >
-                {b.icon || "📌"} {b.name}
+                {b.name}
               </button>
             ))}
           </div>

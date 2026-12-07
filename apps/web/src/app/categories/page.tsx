@@ -52,7 +52,7 @@ export default function CategoriesPage() {
           <div>
             <h2 style={{ margin: 0 }}>分類管理</h2>
             <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
-              支出以核心大類為根架構（含食衣住行育樂與其他），支援兩層子分類（如：其他 ➔ 所得稅，或 住 ➔ 家庭開銷 ➔ 管理費）。
+              支出以核心大類為根架構（含食衣住行育樂、家庭扶養、醫療保險、貸款、稅費與零用金），支援兩層子分類（如：稅費 ➔ 所得稅，或 貸款 ➔ 房貸支出）。
             </p>
           </div>
           <div className="row-inline" style={{ gap: 10 }}>
@@ -446,7 +446,7 @@ function CategoryTreeModal({
           <div>
             <h3 style={{ margin: 0, fontSize: 18, fontWeight: "bold" }}>🗂️ 分類結構管理中心 (Popup Modal)</h3>
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-              核心大類為系統根架構，支援新增兩層子分類（例如：其他 ➔ 所得稅，或 住 ➔ 家庭開銷 ➔ 管理費）。
+              核心大類為系統根架構，支援新增兩層子分類（例如：稅費 ➔ 所得稅，或 貸款 ➔ 房貸支出）。
             </div>
           </div>
           <button type="button" className="btn ghost icon-only" onClick={onClose}>

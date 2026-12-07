@@ -1,6 +1,7 @@
 import React from "react";
 import { AmountInput } from "@/components/AmountInput";
 import { AccountOptions } from "@/components/AccountOptions";
+import { todayIso } from "@/lib/labels";
 
 interface BillEntryTabProps {
   editingBillId: string | null;
@@ -253,9 +254,19 @@ export function BillEntryTab({
             />
           </div>
           <div>
-            <label style={{ fontSize: 11, color: "var(--muted)", display: "block", marginBottom: 3 }}>
-              計費結束日
-            </label>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
+              <label style={{ fontSize: 11, color: "var(--muted)", margin: 0 }}>
+                計費結束日
+              </label>
+              <button
+                type="button"
+                className="btn ghost"
+                style={{ fontSize: 10, padding: "1px 5px", height: 18, color: "#38bdf8" }}
+                onClick={() => setEndDate(todayIso())}
+              >
+                設為今天
+              </button>
+            </div>
             <input
               type="date"
               required

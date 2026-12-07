@@ -1,6 +1,9 @@
 import { type Database, accounts, transactions } from "@acc/db";
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { isLiabilityAccount } from "./accounts";
+import { getCreditCardsLiveSummary } from "./credit-billing";
+import { buildMonthTxFilter } from "./dates";
+import { getLoanCurrentOwedMap } from "./loan-payments";
 
 export interface AccountBalance {
   accountId: string;
@@ -31,71 +34,100 @@ export function applyTransactionToBalance(
   return balance;
 }
 
+/**
+ * Compute account balances from a single unified source of truth:
+ * - Bank / Cash accounts use their confirmed balance (`openingBalanceMinor`),
+ *   updated when the user confirms the Month-End Settlement Report (月底月報) or edits manually.
+ * - Loan accounts (`type === "loan"`) use `getLoanCurrentOwedMap` so `/accounts`,
+ *   `/net-worth`, `/loans`, and upcoming payment forecasts all reflect actual repaid principal.
+ * - Credit Card accounts (`type === "credit"`):
+ *   - When `targetMonth` is specified (e.g. Dashboard viewing a specific month),
+ *     reflects that month's statement/consumption total via `buildMonthTxFilter`.
+ *   - When `targetMonth` is omitted (e.g. /accounts overview & live Net Worth),
+ *     uses `getCreditCardsLiveSummary` (unpaid current statement minus post-close repayments
+ *     + unbilled next cycle), staying 100% in sync with `creditCardBilling`.
+ */
 export async function getAccountBalances(
   db: Database,
   userId: string,
+  targetMonth?: string,
 ): Promise<AccountBalance[]> {
-  // 1. Fetch user accounts and database-level aggregated sums concurrently
-  const [userAccounts, outgoingStats, incomingStats] = await Promise.all([
-    db
-      .select()
-      .from(accounts)
-      .where(and(eq(accounts.userId, userId), eq(accounts.archived, false)))
-      .orderBy(accounts.createdAt),
-
-    db
-      .select({
-        accountId: transactions.accountId,
-        incomeMinor: sql<bigint>`coalesce(sum(case when ${transactions.type} = 'income' then ${transactions.amountMinor} else 0 end), 0)::bigint`,
-        expenseMinor: sql<bigint>`coalesce(sum(case when ${transactions.type} = 'expense' then ${transactions.amountMinor} else 0 end), 0)::bigint`,
-        outTransferMinor: sql<bigint>`coalesce(sum(case when ${transactions.type} = 'transfer' then ${transactions.amountMinor} else 0 end), 0)::bigint`,
-      })
-      .from(transactions)
-      .where(eq(transactions.userId, userId))
-      .groupBy(transactions.accountId),
-
-    db
-      .select({
-        accountId: transactions.transferAccountId,
-        inTransferMinor: sql<bigint>`coalesce(sum(coalesce(${transactions.transferAmountMinor}, ${transactions.amountMinor})), 0)::bigint`,
-      })
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, userId),
-          eq(transactions.type, "transfer"),
-          isNotNull(transactions.transferAccountId),
-        ),
-      )
-      .groupBy(transactions.transferAccountId),
-  ]);
+  const userAccounts = await db
+    .select()
+    .from(accounts)
+    .where(and(eq(accounts.userId, userId), eq(accounts.archived, false)))
+    .orderBy(accounts.createdAt);
 
   if (userAccounts.length === 0) return [];
 
-  const outgoingMap = new Map(
-    outgoingStats.map((s) => [s.accountId, s]),
-  );
-  const incomingMap = new Map(
-    incomingStats.filter((s): s is typeof s & { accountId: string } => Boolean(s.accountId)).map((s) => [s.accountId, s.inTransferMinor]),
-  );
+  const creditAccounts = userAccounts.filter((a) => a.type === "credit");
+  const loanAccounts = userAccounts.filter((a) => a.type === "loan");
+  const creditIds = creditAccounts.map((a) => a.id);
+  const loanIds = loanAccounts.map((a) => a.id);
+
+  const creditBillByAccountId = new Map<string, bigint>();
+
+  const [, loanOwedMap] = await Promise.all([
+    (async () => {
+      if (creditIds.length === 0) return;
+
+      if (targetMonth) {
+        const creditTxs = await db
+          .select({
+            accountId: transactions.accountId,
+            type: transactions.type,
+            amountMinor: transactions.amountMinor,
+          })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.userId, userId),
+              inArray(transactions.accountId, creditIds),
+              buildMonthTxFilter(targetMonth),
+            ),
+          );
+
+        for (const tx of creditTxs) {
+          const cur = creditBillByAccountId.get(tx.accountId) ?? 0n;
+          if (tx.type === "expense") {
+            creditBillByAccountId.set(tx.accountId, cur + tx.amountMinor);
+          } else if (tx.type === "income") {
+            creditBillByAccountId.set(tx.accountId, cur - tx.amountMinor);
+          }
+        }
+      } else {
+        const liveSummaries = await getCreditCardsLiveSummary(
+          db,
+          userId,
+          creditAccounts.map((c) => ({
+            id: c.id,
+            billingDay: c.billingDay,
+            repaymentDay: c.repaymentDay,
+          })),
+        );
+        for (const [cardId, summary] of liveSummaries.entries()) {
+          creditBillByAccountId.set(cardId, summary.currentOutstandingMinor);
+        }
+      }
+    })(),
+    loanIds.length > 0
+      ? getLoanCurrentOwedMap(db, userId, loanIds)
+      : Promise.resolve(new Map<string, bigint>()),
+  ]);
 
   return userAccounts.map((acct) => {
     const isLiability = isLiabilityAccount(acct.type);
-    const out = outgoingMap.get(acct.id);
-    const inTransfer = BigInt(incomingMap.get(acct.id) ?? 0);
-
-    const incomeSum = BigInt(out?.incomeMinor ?? 0);
-    const expenseSum = BigInt(out?.expenseMinor ?? 0);
-    const outTransfer = BigInt(out?.outTransferMinor ?? 0);
-
     let balance = BigInt(acct.openingBalanceMinor ?? 0);
 
-    if (isLiability) {
-      // Liabilities (e.g. Credit Card, Loan): expenses and outgoing increase owed amount; income and incoming decrease it
-      balance = balance + expenseSum - incomeSum + outTransfer - inTransfer;
-    } else {
-      // Assets (e.g. Bank, Cash): income and incoming increase balance; expenses and outgoing decrease it
-      balance = balance + incomeSum - expenseSum - outTransfer + inTransfer;
+    if (acct.type === "credit") {
+      if (creditBillByAccountId.has(acct.id)) {
+        const txBill = creditBillByAccountId.get(acct.id) ?? 0n;
+        balance = txBill > 0n ? txBill : 0n;
+      }
+    } else if (acct.type === "loan") {
+      if (loanOwedMap.has(acct.id)) {
+        balance = loanOwedMap.get(acct.id) ?? 0n;
+      }
     }
 
     return {
@@ -104,7 +136,7 @@ export async function getAccountBalances(
       type: acct.type,
       currency: acct.currency,
       balanceMinor: balance,
-      netMinor: acct.excludeFromNetWorth ? 0n : (isLiability ? -balance : balance),
+      netMinor: acct.excludeFromNetWorth ? 0n : isLiability ? -balance : balance,
       isLiability,
     };
   });

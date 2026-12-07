@@ -228,7 +228,11 @@ export function CreditTransactionModal({
         zIndex: 1000,
         padding: "16px",
       }}
-      onClick={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
         className="ff3-card"

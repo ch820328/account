@@ -111,6 +111,7 @@ export async function processDueRsuVests(
     .where(
       and(
         eq(rsuGrants.active, true),
+        eq(rsuGrants.isDummy, false),
         eq(rsuVests.status, "pending"),
         lte(rsuVests.vestDate, asOf),
       ),
@@ -139,8 +140,21 @@ export async function processDueRsuVests(
     const vestPrice = priceSnap?.price ?? "0";
     const vestPriceMinor = BigInt(Math.round(Number(vestPrice) * 100));
 
-    // Atomic: deposit shares and mark the vest done together.
+    // Atomic: lock the vest row + re-check pending status so concurrent workers
+    // can never double-deposit vested shares into holdings.
+    let didVest = false;
     await db.transaction(async (tx) => {
+      const [freshVest] = await tx
+        .select()
+        .from(rsuVests)
+        .where(eq(rsuVests.id, vest.id))
+        .for("update")
+        .limit(1);
+
+      if (!freshVest || freshVest.status !== "pending") {
+        return;
+      }
+
       if (grant.brokerAccountId && Number(netQuantity) > 0) {
         const [existing] = await tx
           .select({ id: holdings.id, quantity: holdings.quantity, avgCostMinor: holdings.avgCostMinor })
@@ -152,6 +166,7 @@ export async function processDueRsuVests(
               eq(holdings.accountId, grant.brokerAccountId),
             ),
           )
+          .for("update")
           .limit(1);
 
         if (existing) {
@@ -180,9 +195,10 @@ export async function processDueRsuVests(
       await tx
         .update(rsuVests)
         .set({ status: "vested", vestPrice })
-        .where(eq(rsuVests.id, vest.id));
+        .where(eq(rsuVests.id, freshVest.id));
+      didVest = true;
     });
-    vested += 1;
+    if (didVest) vested += 1;
   }
 
   return { processed: due.length, vested };

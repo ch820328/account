@@ -1,6 +1,7 @@
 import { type Database, fxRates, holdings, instruments, priceSnapshots, user } from "@acc/db";
 import { fromDecimal } from "@acc/money";
 import { and, eq, notInArray, sql } from "drizzle-orm";
+import { getTaipeiDateIso } from "./dates";
 
 export type Market = "TW" | "US";
 export type InstrumentType = "stock" | "etf" | "fund" | "crypto";
@@ -36,7 +37,7 @@ export interface FxRateInput {
 }
 
 export function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  return getTaipeiDateIso();
 }
 
 /** Single-user install: use SYNC_USER_ID, else the first user in DB. */
@@ -118,6 +119,7 @@ export async function ingestPrices(
           price: p.price,
           currency: p.currency.toUpperCase(),
           source: input.source,
+          createdAt: new Date(),
         },
       });
     written += 1;

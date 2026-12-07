@@ -99,6 +99,8 @@ export const TRANSACTION_SOURCES = [
   "installment",
   "loan",
   "rsu",
+  "csv",
+  "einvoice",
 ] as const;
 export const FREQUENCIES = ["daily", "weekly", "monthly", "yearly"] as const;
 export const PAYROLL_LINE_KINDS = ["earning", "deduction"] as const;
@@ -251,6 +253,10 @@ export const rsuGrants = pgTable("rsu_grants", {
    * (sell-to-cover). Only the remaining shares are deposited as holdings.
    */
   sellToCoverPct: numeric("sell_to_cover_pct").notNull().default(sql`0`),
+  /** Marks simulated / planned refresh GSU grants (excluded from real auto-vest holdings). */
+  isDummy: boolean("is_dummy").notNull().default(false),
+  /** Optional target grant value in USD used to compute initial share count for refresh/dummy grants. */
+  grantUsdAmount: numeric("grant_usd_amount"),
   active: boolean("active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -408,6 +414,24 @@ export const forecastSettings = pgTable("forecast_settings", {
   currency: char("currency", { length: 3 }).notNull().default("TWD"),
   horizonMonths: integer("horizon_months").notNull().default(12),
   loanBaseRate: numeric("loan_base_rate").notNull().default("1.85"),
+  /** Annual salary raise assumption in % (e.g. 3 for +3% per year), taking effect in raiseMonth (default March = 3). */
+  annualRaisePct: numeric("annual_raise_pct").notNull().default("0"),
+  raiseMonth: integer("raise_month").notNull().default(3),
+  /** Annual target bonus % of annual gross salary (default 15%), paid in bonusMonth (default March = 3). */
+  bonusRatePct: numeric("bonus_rate_pct").notNull().default("15"),
+  bonusMonth: integer("bonus_month").notNull().default(3),
+  /** Simulated recurring annual Refresh GSU amount in USD (0 = disabled). */
+  annualRefreshRsuUsd: numeric("annual_refresh_rsu_usd").notNull().default("0"),
+  /** First year to start issuing simulated annual Refresh GSU grants (e.g. 2027). */
+  refreshRsuStartYear: integer("refresh_rsu_start_year").notNull().default(2027),
+  /** First vest month for each annual Refresh GSU grant (default April = 4). */
+  refreshRsuFirstVestMonth: integer("refresh_rsu_first_vest_month").notNull().default(4),
+  /** Comma-separated 4-year vesting percentage split for simulated annual Refresh GSU (e.g. "38,32,20,10"). */
+  refreshRsuRatios: text("refresh_rsu_ratios").notNull().default("38,32,20,10"),
+  /** Optional employment hire date (YYYY-MM-DD) used to prorate first bonus, raise, and Refresh GSU. */
+  hireDate: date("hire_date"),
+  /** Annual performance review cutoff date in MM-DD format (default "12-31"). */
+  perfCutoffMmdd: text("perf_cutoff_mmdd").notNull().default("12-31"),
   /**
    * Optional comma-separated category ids that define "living expense" when
    * syncing actuals from the ledger. Empty = all non-scheduled expenses count.
@@ -551,6 +575,9 @@ export const transactions = pgTable(
     // so historical net worth can be reproduced exactly.
     fxRateToBase: numeric("fx_rate_to_base"),
     occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Bank / credit-card statement summary (used for CSV deduplication & statement reconciliation). */
+    statementSummary: text("statement_summary"),
+    /** User-editable personal note / memo for the transaction. */
     note: text("note"),
     isPaid: boolean("is_paid").notNull().default(false),
     /** Optional manual statement month assignment for credit cards (e.g. "2026-08", "2026-09"). */
@@ -565,6 +592,10 @@ export const transactions = pgTable(
     }),
     installmentScheduleId: uuid("installment_schedule_id").references(
       () => installmentSchedules.id,
+      { onDelete: "set null" },
+    ),
+    loanPaymentScheduleId: uuid("loan_payment_schedule_id").references(
+      () => loanPaymentSchedules.id,
       { onDelete: "set null" },
     ),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -637,7 +668,9 @@ export const annualBudgets = pgTable(
     name: text("name").notNull(),
     icon: text("icon").default("⚡"),
     annualAmountMinor: bigint("annual_amount_minor", { mode: "bigint" }).notNull(),
+    currency: text("currency").notNull().default("TWD"),
     allocationType: text("allocation_type").notNull().default("rolling"),
+    fundingSource: text("funding_source").notNull().default("salary"),
     targetMonths: text("target_months"),
     accountId: uuid("account_id").references(() => accounts.id, { onDelete: "set null" }),
     categoryId: uuid("category_id").references(() => categories.id, { onDelete: "set null" }),
@@ -665,8 +698,12 @@ export const taxEstimates = pgTable(
     stockGsuIncomeMinor: bigint("stock_gsu_income_minor", { mode: "bigint" }).notNull().default(sql`0`),
     otherIncomeMinor: bigint("other_income_minor", { mode: "bigint" }).notNull().default(sql`0`),
     dependentsCount: integer("dependents_count").notNull().default(4),
+    elderlyDependentsCount: integer("elderly_dependents_count").notNull().default(0),
     marriedFilingJointly: boolean("married_filing_jointly").notNull().default(true),
+    spouseHasSalary: boolean("spouse_has_salary").notNull().default(false),
+    spouseSalaryMinor: bigint("spouse_salary_minor", { mode: "bigint" }).notNull().default(sql`0`),
     youngChildrenCount: integer("young_children_count").notNull().default(1),
+    autoSyncIncome: boolean("auto_sync_income").notNull().default(true),
     withheldTaxMinor: bigint("withheld_tax_minor", { mode: "bigint" }).notNull().default(sql`0`),
     calculatedTaxMinor: bigint("calculated_tax_minor", { mode: "bigint" }).notNull().default(sql`0`),
     taxDueMinor: bigint("tax_due_minor", { mode: "bigint" }).notNull().default(sql`0`),
@@ -679,6 +716,30 @@ export const taxEstimates = pgTable(
     userYearIdx: unique("tax_estimates_user_year_unique").on(t.userId, t.year),
   }),
 );
+
+/**
+ * Time-versioned Taiwan Comprehensive Income Tax rules (effective from `effectiveFromYear`).
+ * For any target income year Y, the engine resolves the version with the greatest
+ * `effectiveFromYear <= Y`, allowing historical years and future years to automatically
+ * use their respective MOF tax formulas without hardcoding a single rule set.
+ */
+export const taiwanTaxRuleVersions = pgTable("taiwan_tax_rule_versions", {
+  effectiveFromYear: integer("effective_from_year").primaryKey(),
+  rocYear: integer("roc_year").notNull(),
+  generalExemptionTwd: integer("general_exemption_twd").notNull(),
+  seniorExemptionTwd: integer("senior_exemption_twd").notNull(),
+  standardDeductionSingleTwd: integer("standard_deduction_single_twd").notNull(),
+  standardDeductionMarriedTwd: integer("standard_deduction_married_twd").notNull(),
+  salaryDeductionCapTwd: integer("salary_deduction_cap_twd").notNull(),
+  childDeductionFirstTwd: integer("child_deduction_first_twd").notNull(),
+  childDeductionAdditionalTwd: integer("child_deduction_additional_twd").notNull(),
+  basicLivingExpensePerPersonTwd: integer("basic_living_expense_per_person_twd").notNull(),
+  /** JSON array of { maxNetTwd: number | null, ratePercent: number, progressiveDiffTwd: number } */
+  bracketsJson: text("brackets_json").notNull(),
+  sourceLabel: text("source_label").notNull(),
+  sourceUrl: text("source_url").notNull().default("https://www.etax.nat.gov.tw"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const dcaSchedules = pgTable(
   "dca_schedules",
@@ -847,3 +908,78 @@ export type AnnualBudget = typeof annualBudgets.$inferSelect;
 export type NewAnnualBudget = typeof annualBudgets.$inferInsert;
 export type TaxEstimate = typeof taxEstimates.$inferSelect;
 export type NewTaxEstimate = typeof taxEstimates.$inferInsert;
+
+export const einvoiceCarriers = pgTable(
+  "einvoice_carriers",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    carrierType: varchar("carrier_type", { length: 10 }).notNull().default("3J0002"),
+    carrierNo: varchar("carrier_no", { length: 64 }).notNull(),
+    cardEncrypt: varchar("card_encrypt", { length: 255 }).notNull(),
+    appId: varchar("app_id", { length: 128 }),
+    defaultAccountId: uuid("default_account_id").references(() => accounts.id, {
+      onDelete: "set null",
+    }),
+    defaultExpenseCategoryId: uuid("default_expense_category_id").references(
+      () => categories.id,
+      { onDelete: "set null" }
+    ),
+    autoSync: boolean("auto_sync").notNull().default(true),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    userCarrierUnique: unique("einvoice_carriers_user_carrier_unique").on(
+      t.userId,
+      t.carrierNo
+    ),
+  })
+);
+
+export const einvoices = pgTable(
+  "einvoices",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    carrierId: uuid("carrier_id").references(() => einvoiceCarriers.id, {
+      onDelete: "cascade",
+    }),
+    invNum: varchar("inv_num", { length: 10 }).notNull(),
+    invDate: varchar("inv_date", { length: 10 }).notNull(), // YYYY-MM-DD
+    invTime: varchar("inv_time", { length: 8 }), // HH:mm:ss
+    sellerName: text("seller_name").notNull(),
+    sellerAddress: text("seller_address"),
+    sellerBan: varchar("seller_ban", { length: 10 }),
+    amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
+    invStatus: varchar("inv_status", { length: 20 }).notNull().default("normal"),
+    invPeriod: varchar("inv_period", { length: 10 }),
+    cardType: varchar("card_type", { length: 10 }),
+    cardNo: varchar("card_no", { length: 64 }),
+    details: text("details"), // JSON stringified array of item details
+    transactionId: uuid("transaction_id").references(() => transactions.id, {
+      onDelete: "set null",
+    }),
+    isImported: boolean("is_imported").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    userInvNumUnique: unique("einvoices_user_inv_num_unique").on(
+      t.userId,
+      t.invNum,
+      t.invDate
+    ),
+    userDateIdx: index("einvoices_user_date_idx").on(t.userId, t.invDate),
+  })
+);
+
+export type EinvoiceCarrier = typeof einvoiceCarriers.$inferSelect;
+export type NewEinvoiceCarrier = typeof einvoiceCarriers.$inferInsert;
+export type Einvoice = typeof einvoices.$inferSelect;
+export type NewEinvoice = typeof einvoices.$inferInsert;

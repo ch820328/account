@@ -1,10 +1,11 @@
 "use client";
 
 import { trpc } from "@/lib/trpc";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { AccountOptions } from "@/components/AccountOptions";
 import { AmountInput } from "@/components/AmountInput";
 import { todayIso } from "@/lib/labels";
+import { BillCycleModal } from "@/components/forecast/BillCycleModal";
 
 interface DashboardPendingExpensesProps {
   currentMonth: string; // e.g. "2026-09"
@@ -25,9 +26,14 @@ export function DashboardPendingExpenses({
     { year: targetYear, month: targetMonth },
     { staleTime: 10_000 }
   );
+  const budgetListQuery = trpc.annualBudgets.list.useQuery(
+    { year: targetYear },
+    { staleTime: 30_000 }
+  );
 
   const confirmMutation = trpc.annualBudgets.confirmSettlement.useMutation({
     onSuccess: async () => {
+      setEditingItem(null);
       await Promise.all([
         pendingQuery.refetch(),
         utils.transactions.list.invalidate(),
@@ -36,7 +42,6 @@ export function DashboardPendingExpenses({
         utils.accounts.listWithBalances.invalidate(),
         utils.annualBudgets.list.invalidate(),
       ]);
-      setEditingItem(null);
       if (onSettled) onSettled();
     },
     onError: (err) => {
@@ -56,7 +61,20 @@ export function DashboardPendingExpenses({
     accountCurrency?: string;
     occurredAt: string;
     note: string;
+    startDate?: string;
+    endDate?: string;
+    accrualEstimation?: {
+      lastStartDate: string;
+      lastEndDate: string;
+      lastDays: number;
+      lastAmount: number;
+      dailyRate: number;
+      daysSinceLast: number;
+      accruedAmount: number;
+    } | null;
   } | null>(null);
+
+  const [billCycleBudgetId, setBillCycleBudgetId] = useState<string | null>(null);
 
   const amountInputRef = useRef<HTMLInputElement>(null);
 
@@ -72,11 +90,17 @@ export function DashboardPendingExpenses({
   const pendingItems = pendingQuery.data?.items || [];
   const accounts = accountsQuery.data || [];
 
-  if (pendingQuery.isLoading) return null;
-  if (pendingItems.length === 0) return null;
-
   // Always open confirmation popup to let user review and confirm amount & account!
   const handleOpenConfirm = (item: (typeof pendingItems)[0]) => {
+    let nextStart = "";
+    if (item.accrualEstimation?.lastEndDate) {
+      const [y, m, d] = item.accrualEstimation.lastEndDate.split("-").map(Number);
+      if (y && m && d) {
+        const nextDate = new Date(Date.UTC(y, m - 1, d + 1));
+        nextStart = nextDate.toISOString().split("T")[0]!;
+      }
+    }
+
     setEditingItem({
       budgetId: item.budgetId,
       name: item.name,
@@ -88,6 +112,9 @@ export function DashboardPendingExpenses({
       accountCurrency: item.accountCurrency || accounts[0]?.currency || "TWD",
       occurredAt: todayIso(),
       note: item.name,
+      startDate: nextStart,
+      endDate: todayIso(),
+      accrualEstimation: item.accrualEstimation,
     });
   };
 
@@ -133,15 +160,15 @@ export function DashboardPendingExpenses({
           </span>
         </div>
         <div style={{ fontSize: 12, color: "var(--muted)" }}>
-          真實轉帳或扣款後，點擊「核對入帳」彈窗確認金額與帳戶，即可安全扣款！
+          真實轉帳或扣款後，直接點擊卡片即可開啟彈窗確認金額與帳戶！
         </div>
       </div>
 
-      {/* List of Pending Items (Responsive Grid: 3-4 items per row, button-like appearance) */}
+      {/* List of Pending Items (Fixed 6-column grid: 6 items per row, do not stretch to fill when < 6) */}
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+          gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
           gap: 10,
         }}
       >
@@ -232,44 +259,19 @@ export function DashboardPendingExpenses({
                   <span>🏷️ {item.categoryName || "未分類"}</span>
                 )}
               </div>
-              <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "rgba(255, 255, 255, 0.6)" }}>
-                {item.accountName ? (
-                  <span>🏦 預設：{item.accountName}</span>
-                ) : (
-                  <span style={{ color: "#f87171" }}>⚠️ 未設帳戶</span>
-                )}
-              </div>
-            </div>
-
-            {/* Bottom: Action trigger button badge */}
-            <div
-              style={{
-                marginTop: 2,
-                paddingTop: 6,
-                borderTop: "1px dashed rgba(245, 158, 11, 0.2)",
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                width: "100%",
-              }}
-            >
-              <span style={{ fontSize: 10, color: "var(--muted)" }}>預估額度</span>
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 700,
-                  padding: "3px 9px",
-                  borderRadius: 6,
-                  background: "linear-gradient(135deg, rgba(245, 158, 11, 0.25) 0%, rgba(217, 119, 6, 0.4) 100%)",
-                  color: "#fbbf24",
-                  border: "1px solid rgba(245, 158, 11, 0.4)",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 3,
-                }}
-              >
-                💳 核對入帳
-              </span>
+              {item.accrualEstimation ? (
+                <div style={{ color: "#38bdf8", fontWeight: 600, fontSize: 10 }}>
+                  ⚡ 累計 {item.accrualEstimation.daysSinceLast} 天（{item.accrualEstimation.lastEndDate.slice(5)} 至今 · 日均 ${item.accrualEstimation.dailyRate}）
+                </div>
+              ) : (
+                <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "rgba(255, 255, 255, 0.6)" }}>
+                  {item.accountName ? (
+                    <span>🏦 預設：{item.accountName}</span>
+                  ) : (
+                    <span style={{ color: "#f87171" }}>⚠️ 未設帳戶</span>
+                  )}
+                </div>
+              )}
             </div>
           </button>
         ))}
@@ -379,6 +381,12 @@ export function DashboardPendingExpenses({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                const rawNote = editingItem.note.trim() || editingItem.name;
+                const cleanNote = rawNote.replace(/\[計費區間:[^\]]+\]\s*/g, "").trim();
+                const finalNote = editingItem.startDate && editingItem.endDate
+                  ? `[計費區間: ${editingItem.startDate} ~ ${editingItem.endDate}] ${cleanNote}`
+                  : cleanNote;
+
                 confirmMutation.mutate({
                   budgetId: editingItem.budgetId,
                   year: targetYear,
@@ -386,7 +394,7 @@ export function DashboardPendingExpenses({
                   amount: editingItem.amount,
                   accountId: editingItem.accountId,
                   occurredAt: editingItem.occurredAt ? `${editingItem.occurredAt}T12:00:00` : undefined,
-                  note: editingItem.note.trim() || undefined,
+                  note: finalNote || undefined,
                 });
               }}
               style={{ display: "flex", flexDirection: "column", gap: 16 }}
@@ -395,7 +403,7 @@ export function DashboardPendingExpenses({
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                   <label style={{ fontSize: 13, fontWeight: 600, color: "var(--fg)" }}>
-                    實付金額 (NT$) <span style={{ color: "#ef4444" }}>*</span>
+                    實付金額 (NT$)
                   </label>
                   {Number(editingItem.amount) !== editingItem.estimatedAmount && (
                     <button
@@ -485,17 +493,146 @@ export function DashboardPendingExpenses({
                 </div>
               </div>
 
+              {/* Billing Cycle Interval Section (For utilities / rolling allocations) */}
+              <div
+                style={{
+                  padding: "12px 14px",
+                  background: "rgba(59, 130, 246, 0.08)",
+                  border: "1px solid rgba(59, 130, 246, 0.25)",
+                  borderRadius: 8,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: "#93c5fd", display: "flex", alignItems: "center", gap: 6 }}>
+                    <span>🗓️ 計費週期區間 (選填，水電瓦斯建議填寫以自動均攤)</span>
+                  </label>
+                  {editingItem.startDate && editingItem.endDate && (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        padding: "2px 8px",
+                        borderRadius: 9999,
+                        background: "rgba(16, 185, 129, 0.2)",
+                        color: "#34d399",
+                        fontWeight: 600,
+                        border: "1px solid rgba(16, 185, 129, 0.3)",
+                      }}
+                    >
+                      共 {Math.max(1, Math.round((new Date(`${editingItem.endDate}T00:00:00+08:00`).getTime() - new Date(`${editingItem.startDate}T00:00:00+08:00`).getTime()) / 86400000) + 1)} 天
+                    </span>
+                  )}
+                </div>
+
+                {editingItem.accrualEstimation?.lastEndDate && (
+                  <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                    💡 上期計費截止於 <b style={{ color: "var(--fg)" }}>{editingItem.accrualEstimation.lastEndDate}</b>，起始日已為您自動預填為隔日。
+                  </div>
+                )}
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", gap: 8, alignItems: "center" }}>
+                  <input
+                    type="date"
+                    className="input"
+                    style={{ fontSize: 13 }}
+                    value={editingItem.startDate || ""}
+                    onChange={(e) => setEditingItem({ ...editingItem, startDate: e.target.value })}
+                    placeholder="開始日"
+                  />
+                  <span style={{ color: "var(--muted)", fontSize: 13 }}>至</span>
+                  <input
+                    type="date"
+                    className="input"
+                    style={{ fontSize: 13 }}
+                    value={editingItem.endDate || ""}
+                    onChange={(e) => setEditingItem({ ...editingItem, endDate: e.target.value })}
+                    placeholder="結束日"
+                  />
+                </div>
+
+                {/* Quick Add Buttons */}
+                {editingItem.startDate && (
+                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                    <span style={{ fontSize: 11, color: "var(--muted)" }}>快速設結束日：</span>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      style={{ fontSize: 11, padding: "2px 8px", background: "rgba(56, 189, 248, 0.15)", color: "#38bdf8" }}
+                      onClick={() => setEditingItem({ ...editingItem, endDate: todayIso() })}
+                    >
+                      今天
+                    </button>
+                    {[
+                      { label: "+1個月", months: 1 },
+                      { label: "+2個月 (水/電常規)", months: 2 },
+                    ].map((btn) => (
+                      <button
+                        key={btn.label}
+                        type="button"
+                        className="btn ghost"
+                        style={{ fontSize: 11, padding: "2px 8px", background: "rgba(255, 255, 255, 0.05)" }}
+                        onClick={() => {
+                          const [y, m, d] = (editingItem.startDate || "").split("-").map(Number);
+                          if (y && m && d) {
+                            const target = new Date(Date.UTC(y, m - 1 + btn.months, d - 1));
+                            setEditingItem({
+                              ...editingItem,
+                              endDate: target.toISOString().split("T")[0]!,
+                            });
+                          }
+                        }}
+                      >
+                        {btn.label}
+                      </button>
+                    ))}
+                    {(editingItem.startDate || editingItem.endDate) && (
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        style={{ fontSize: 11, padding: "2px 6px", color: "var(--muted)", marginLeft: "auto" }}
+                        onClick={() => setEditingItem({ ...editingItem, startDate: "", endDate: "" })}
+                      >
+                        清除區間
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* Modal Actions */}
               <div
                 style={{
                   display: "flex",
                   justifyContent: "flex-end",
+                  alignItems: "center",
                   gap: 12,
                   marginTop: 8,
                   paddingTop: 16,
                   borderTop: "1px solid var(--border)",
                 }}
               >
+                <button
+                  type="button"
+                  className="btn ghost"
+                  style={{
+                    marginRight: "auto",
+                    fontSize: 12,
+                    color: "#60a5fa",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                  }}
+                  onClick={() => {
+                    const bId = editingItem.budgetId;
+                    setEditingItem(null);
+                    setBillCycleBudgetId(bId);
+                  }}
+                >
+                  📑 開啟完整帳單週期管理
+                </button>
+
                 <button
                   type="button"
                   className="btn ghost"
@@ -525,6 +662,23 @@ export function DashboardPendingExpenses({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Bill Cycle Management Modal Triggered from Dashboard */}
+      {billCycleBudgetId && (
+        <BillCycleModal
+          year={targetYear}
+          budgetItems={budgetListQuery.data?.items || []}
+          initialBudgetId={billCycleBudgetId}
+          onClose={() => setBillCycleBudgetId(null)}
+          onUpdated={() => {
+            pendingQuery.refetch();
+            utils.transactions.list.invalidate();
+            utils.annualBudgets.list.invalidate();
+            utils.accounts.listWithBalances.invalidate();
+            if (onSettled) onSettled();
+          }}
+        />
       )}
     </div>
   );

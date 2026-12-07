@@ -1,4 +1,5 @@
 import { MARKETS, holdings, instruments, priceSnapshots, accounts } from "@acc/db";
+import { getTaipeiDateIso } from "@acc/core";
 import { fromDecimal, multiply } from "@acc/money";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, inArray } from "drizzle-orm";
@@ -8,7 +9,7 @@ import { protectedProcedure, router } from "../trpc";
 const decimal = z.string().regex(/^\d+(\.\d+)?$/, "數字格式不正確");
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return getTaipeiDateIso();
 }
 
 export const holdingsRouter = router({

@@ -4,6 +4,7 @@
   --surface-2: #202b39;
   --border: rgba(255, 255, 255, 0.08);
   --text: #e2e8f0;
+  --fg: #f8fafc;
   --muted: #8b99a8;
   --accent: #398bf7;
   --income: #26a69a;
@@ -737,6 +738,44 @@ input[type="checkbox"] {
 }
 input[type="checkbox"]:focus {
   box-shadow: none;
+}
+
+input[type="file"] {
+  padding: 6px 12px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  border-radius: var(--radius);
+  transition: all var(--transition);
+  display: flex;
+  align-items: center;
+}
+input[type="file"]:hover {
+  border-color: var(--accent);
+  background: rgba(79, 140, 255, 0.06);
+}
+input[type="file"]::file-selector-button,
+input[type="file"]::-webkit-file-upload-button {
+  background: linear-gradient(135deg, rgba(79, 140, 255, 0.28) 0%, rgba(99, 102, 241, 0.22) 100%);
+  color: #fff;
+  border: 1px solid rgba(79, 140, 255, 0.45);
+  border-radius: 6px;
+  padding: 5px 14px;
+  margin-right: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+input[type="file"]::file-selector-button:hover,
+input[type="file"]::-webkit-file-upload-button:hover {
+  background: linear-gradient(135deg, rgba(79, 140, 255, 0.45) 0%, rgba(99, 102, 241, 0.35) 100%);
+  border-color: var(--accent);
+  box-shadow: 0 0 12px rgba(79, 140, 255, 0.4);
+  transform: translateY(-1px);
 }
 
 .btn {

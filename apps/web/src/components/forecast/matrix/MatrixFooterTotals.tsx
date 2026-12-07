@@ -14,6 +14,8 @@ interface MatrixFooterTotalsProps {
   yearGrandSpentSum: number;
   yearGrandBudgetToDateSum: number;
   monthlyGrandTotals: Record<number, number>;
+  monthlyPlannedTotals?: Record<number, number>;
+  yearPlannedToDateSum?: number;
   hasEditAction?: boolean;
 }
 
@@ -31,11 +33,18 @@ export function MatrixFooterTotals({
   yearGrandSpentSum,
   yearGrandBudgetToDateSum,
   monthlyGrandTotals,
+  monthlyPlannedTotals,
+  yearPlannedToDateSum,
   hasEditAction = false,
 }: MatrixFooterTotalsProps) {
   const fixedDiff = yearFixedSpentSum - yearFixedBudgetToDateSum;
   const rollingDiff = yearRollingSpentSum - yearRollingBudgetToDateSum;
   const grandDiff = yearGrandSpentSum - yearGrandBudgetToDateSum;
+
+  const plannedSum = monthlyPlannedTotals
+    ? Object.values(monthlyPlannedTotals).reduce((sum, v) => sum + v, 0)
+    : yearGrandSum;
+  const plannedToDate = yearPlannedToDateSum ?? 0;
 
   return (
     <tfoot style={{ background: "rgba(0, 0, 0, 0.4)", borderTop: "2px solid rgba(255, 255, 255, 0.15)" }}>
@@ -105,16 +114,18 @@ export function MatrixFooterTotals({
         {hasEditAction && <td />}
       </tr>
 
-      {/* Row 3: Grand Total Budget Per Month */}
+      {/* Row 3: Grand Total Budget Per Month (Dynamic: Past Actual + Future Budget) */}
       <tr
         style={{
           borderTop: "2px solid rgba(255, 255, 255, 0.2)",
-          borderBottom: "2px solid rgba(255, 255, 255, 0.2)",
           background: "rgba(255, 255, 255, 0.06)",
         }}
       >
         <td colSpan={2} style={{ padding: "12px 10px", textAlign: "left", fontWeight: 800, fontSize: 13, color: "var(--fg)" }}>
-          💰 當月預算總支出合計
+          <div>💰 當月預算總支出合計</div>
+          <div style={{ fontSize: 10, fontWeight: 500, color: "var(--muted)", marginTop: 2 }}>
+            (動態實支 + 未來預估)
+          </div>
         </td>
         <td style={{ padding: "12px 8px", textAlign: "right", fontFamily: "monospace", fontWeight: 800, fontSize: 13, color: "var(--fg)" }}>
           ${yearGrandSum.toLocaleString()}
@@ -144,6 +155,51 @@ export function MatrixFooterTotals({
         ))}
         {hasEditAction && <td />}
       </tr>
+
+      {/* Row 4: Pure Planned / Expected Budget Per Month (Original Schedule Baseline) */}
+      {monthlyPlannedTotals && (
+        <tr
+          style={{
+            borderTop: "1px dashed rgba(255, 255, 255, 0.15)",
+            borderBottom: "2px solid rgba(255, 255, 255, 0.25)",
+            background: "rgba(56, 189, 248, 0.05)",
+          }}
+        >
+          <td colSpan={2} style={{ padding: "11px 10px", textAlign: "left", fontWeight: 700, fontSize: 12.5, color: "#38bdf8" }}>
+            <div>🎯 預計預算支出合計</div>
+            <div style={{ fontSize: 10, fontWeight: 500, color: "rgba(56, 189, 248, 0.7)", marginTop: 2 }}>
+              (原定預期排程加總)
+            </div>
+          </td>
+          <td style={{ padding: "11px 8px", textAlign: "right", fontFamily: "monospace", fontWeight: 700, fontSize: 12.5, color: "#38bdf8" }}>
+            ${plannedSum.toLocaleString()}
+          </td>
+          <td style={{ padding: "11px 8px", textAlign: "right", fontFamily: "monospace", fontWeight: 700, fontSize: 12 }}>
+            <div style={{ color: "#38bdf8" }}>
+              ${plannedToDate.toLocaleString()}
+            </div>
+            <div style={{ fontSize: 10, color: "var(--muted)", fontWeight: 500 }}>
+              1~{currentMonthIdx}月排程
+            </div>
+          </td>
+          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => (
+            <td
+              key={m}
+              style={{
+                padding: "9px 2px",
+                fontFamily: "monospace",
+                fontWeight: 700,
+                fontSize: 12,
+                color: "#38bdf8",
+                background: m === currentMonthIdx ? "rgba(56, 189, 248, 0.12)" : undefined,
+              }}
+            >
+              ${Math.round(monthlyPlannedTotals[m] ?? 0).toLocaleString()}
+            </td>
+          ))}
+          {hasEditAction && <td />}
+        </tr>
+      )}
     </tfoot>
   );
 }

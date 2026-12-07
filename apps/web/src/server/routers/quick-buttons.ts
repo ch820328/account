@@ -80,22 +80,30 @@ export const quickButtonsRouter = router({
 
       // 3. Match each button against month's transactions
       return buttons.map((btn) => {
-        const pattern = (btn.matchPattern || btn.name || "").trim().toLowerCase();
-        
+        const rawPattern = (btn.matchPattern || btn.name || "").trim().toLowerCase();
+        const keywords = rawPattern
+          ? rawPattern
+              .split(/[,，|/、;\n]+/)
+              .map((k) => k.trim().toLowerCase())
+              .filter(Boolean)
+          : [];
+
         // Find matching transaction in month
         const matched = monthTxList.find((tx) => {
           // If transaction types don't match, skip
           if (tx.type !== btn.type) return false;
 
-          // Note keyword match
+          // Note keyword match (case-insensitive & stripped)
           const noteLower = (tx.note || "").toLowerCase();
-          if (pattern && noteLower.includes(pattern)) return true;
+          const matchesKeyword =
+            keywords.length > 0 && keywords.some((k) => noteLower.includes(k));
+          if (matchesKeyword) return true;
 
           // Category match if category is specified
           if (btn.categoryId && tx.categoryId === btn.categoryId) {
             // If pattern is also given, prefer matching note keyword or check if note is empty
-            if (pattern) {
-              return noteLower.includes(pattern) || noteLower.length === 0;
+            if (keywords.length > 0) {
+              return matchesKeyword || noteLower.length === 0;
             }
             return true;
           }

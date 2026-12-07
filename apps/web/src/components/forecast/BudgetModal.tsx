@@ -31,7 +31,9 @@ interface BudgetModalProps {
     name: string;
     icon: string;
     annualAmount: string;
+    currency?: string;
     allocationType: "rolling" | "fixed_months";
+    fundingSource: "salary" | "bonus" | "stock";
     targetMonths?: string;
     accountId?: string | null;
     categoryId?: string | null;
@@ -59,6 +61,7 @@ export function BudgetModal({
   const [currency, setCurrency] = useState<string>("TWD");
   const [exchangeRate, setExchangeRate] = useState<string>("1");
   const [allocationType, setAllocationType] = useState<"rolling" | "fixed_months">("fixed_months");
+  const [fundingSource, setFundingSource] = useState<"salary" | "bonus" | "stock">("salary");
   const [targetMonths, setTargetMonths] = useState<string>("2,5,8,11");
   const [accountId, setAccountId] = useState("");
   const [categoryId, setCategoryId] = useState("");
@@ -74,7 +77,7 @@ export function BudgetModal({
 
   const liveFxRates = fxRatesQuery.data?.rates || [];
 
-  const defaultCurrencies = ["TWD", "USD", "JPY", "EUR"];
+  const defaultCurrencies = ["TWD", "USD"];
   const accountCurrencies = accounts.map((a) => a.currency?.toUpperCase()).filter(Boolean);
   const rateCurrencies = liveFxRates.map((r) => r.currency?.toUpperCase());
   const allCurrencies = Array.from(new Set([...defaultCurrencies, ...accountCurrencies, ...rateCurrencies]));
@@ -87,6 +90,13 @@ export function BudgetModal({
       const twdAnnual = String(Number(editingItem.annualAmountMinor) / 100);
       const isFixed = editingItem.allocationType === "fixed_months";
       setAllocationType(isFixed ? "fixed_months" : "rolling");
+      setFundingSource(
+        editingItem.fundingSource === "stock"
+          ? "stock"
+          : editingItem.fundingSource === "bonus"
+            ? "bonus"
+            : "salary",
+      );
       const months = editingItem.targetMonths || (isFixed ? "2,5,8,11" : "");
       setTargetMonths(months);
 
@@ -94,8 +104,8 @@ export function BudgetModal({
       const acc = accounts.find((a) => a.id === editingItem.accountId);
       const noteMatch = editingItem.note?.match(/\[原幣:\s*([A-Z]{3})\s*([\d,.]+)(?:\s*@\s*匯率\s*([\d.]+))?\]/);
 
-      let itemCurrency = "TWD";
-      let itemRate = "1";
+      let itemCurrency = editingItem.currency || "TWD";
+      let itemRate = String(editingItem.fxRate || "1");
       let itemAnnual = twdAnnual;
       let cleanNote = editingItem.note || "";
 
@@ -104,6 +114,13 @@ export function BudgetModal({
         itemAnnual = noteMatch[2].replace(/,/g, "");
         if (noteMatch[3]) itemRate = noteMatch[3];
         cleanNote = cleanNote.replace(/\[原幣:[^\]]+\]/g, "").trim();
+      } else if (editingItem.currency && editingItem.currency.toUpperCase() !== "TWD") {
+        itemCurrency = editingItem.currency.toUpperCase();
+        itemAnnual = twdAnnual;
+        const foundRate = liveFxRates.find((r) => r.currency === itemCurrency)?.rate || editingItem.fxRate;
+        if (foundRate) {
+          itemRate = String(Math.round(foundRate * 10000) / 10000);
+        }
       } else if (acc?.currency && acc.currency.toUpperCase() !== "TWD") {
         itemCurrency = acc.currency.toUpperCase();
         const foundRate = liveFxRates.find((r) => r.currency === itemCurrency)?.rate;
@@ -138,6 +155,7 @@ export function BudgetModal({
       setCurrency("TWD");
       setExchangeRate("1");
       setAllocationType("fixed_months");
+      setFundingSource("salary");
       setTargetMonths("2,5,8,11");
       setAccountId("");
       setCategoryId("");
@@ -250,13 +268,12 @@ export function BudgetModal({
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: 24 }}>{icon}</span>
             <div>
               <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>
                 {editingItem ? "編輯固定開銷 / 預算項目" : "新增固定開銷 / 預算項目"}
               </h2>
               <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                {targetYear} 年度 · 精準排程 12 個月扣款預算
+                常態年度排程 · 跨年度共用（貸款與所得稅則依各年度自動變動）
               </div>
             </div>
           </div>
@@ -288,14 +305,14 @@ export function BudgetModal({
           >
             <div>
               <div style={{ fontWeight: 600, color: "#38bdf8", marginBottom: 2 }}>
-                🔗 此項目由【排程中心 ➜ 貸款管理】自動計算並同步
+                🔗 此項目由【借貸管理 ➜ 貸款專區】自動計算並同步
               </div>
               <div style={{ color: "var(--muted)", fontSize: 12 }}>
-                包含寬限期試算、利息與本金攤還排程。如需調整合約金額、期數或利率，請前往排程中心。
+                包含寬限期試算、利息與本金攤還排程。如需調整合約金額、期數或利率，請前往借貸管理。
               </div>
             </div>
             <a
-              href="/schedule?tab=loan"
+              href="/lending"
               target="_blank"
               rel="noreferrer"
               className="btn"
@@ -328,11 +345,6 @@ export function BudgetModal({
             }
 
             try {
-              const finalTwdAmount =
-                currency === "TWD"
-                  ? annualAmount
-                  : String(Math.round(Number(annualAmount) * (Number(exchangeRate) || 1)));
-
               let finalNote = note.trim();
               if (currency !== "TWD" && Number(annualAmount) > 0) {
                 const foreignTag = `[原幣: ${currency} ${Number(annualAmount).toLocaleString()} @ 匯率 ${exchangeRate}]`;
@@ -347,8 +359,10 @@ export function BudgetModal({
                 year: targetYear,
                 name,
                 icon,
-                annualAmount: finalTwdAmount,
+                annualAmount: annualAmount.trim(),
+                currency,
                 allocationType,
+                fundingSource,
                 targetMonths: allocationType === "fixed_months" ? targetMonths.trim() : undefined,
                 accountId: accountId || null,
                 categoryId: categoryId || null,
@@ -367,65 +381,57 @@ export function BudgetModal({
               開銷扣款模式 *
             </label>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              <label
+              <button
+                type="button"
+                onClick={() => setAllocationType("fixed_months")}
                 style={{
                   display: "flex",
-                  alignItems: "center",
-                  gap: 8,
+                  flexDirection: "column",
+                  alignItems: "flex-start",
+                  gap: 2,
                   cursor: "pointer",
                   fontSize: 13,
-                  padding: "8px 10px",
-                  borderRadius: 6,
-                  background: allocationType === "fixed_months" ? "rgba(245, 158, 11, 0.15)" : "transparent",
-                  border: allocationType === "fixed_months" ? "1px solid #f59e0b" : "1px solid rgba(255,255,255,0.06)",
+                  padding: "10px 12px",
+                  borderRadius: 7,
+                  textAlign: "left",
+                  background: allocationType === "fixed_months" ? "rgba(245, 158, 11, 0.16)" : "rgba(255, 255, 255, 0.02)",
+                  border: allocationType === "fixed_months" ? "1.5px solid #f59e0b" : "1px solid rgba(255,255,255,0.08)",
+                  transition: "all 0.15s ease",
                 }}
               >
-                <input
-                  type="radio"
-                  name="allocationType"
-                  value="fixed_months"
-                  checked={allocationType === "fixed_months"}
-                  onChange={() => setAllocationType("fixed_months")}
-                />
-                <div>
-                  <div style={{ fontWeight: 700, color: allocationType === "fixed_months" ? "#fbbf24" : "var(--fg)" }}>
-                    📌 固定開銷（指定月份）
-                  </div>
-                  <div style={{ fontSize: 11, color: "var(--muted)" }}>
-                    季繳 (2,5,8,11)、年繳保費、稅金
-                  </div>
+                <div style={{ fontWeight: 700, color: allocationType === "fixed_months" ? "#fbbf24" : "var(--fg)" }}>
+                  📌 固定開銷（指定月份）
                 </div>
-              </label>
+                <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                  季繳 (2,5,8,11)、年繳保費、稅金
+                </div>
+              </button>
 
-              <label
+              <button
+                type="button"
+                onClick={() => setAllocationType("rolling")}
                 style={{
                   display: "flex",
-                  alignItems: "center",
-                  gap: 8,
+                  flexDirection: "column",
+                  alignItems: "flex-start",
+                  gap: 2,
                   cursor: "pointer",
                   fontSize: 13,
-                  padding: "8px 10px",
-                  borderRadius: 6,
-                  background: allocationType === "rolling" ? "rgba(99, 102, 241, 0.15)" : "transparent",
-                  border: allocationType === "rolling" ? "1px solid #6366f1" : "1px solid rgba(255,255,255,0.06)",
+                  padding: "10px 12px",
+                  borderRadius: 7,
+                  textAlign: "left",
+                  background: allocationType === "rolling" ? "rgba(99, 102, 241, 0.16)" : "rgba(255, 255, 255, 0.02)",
+                  border: allocationType === "rolling" ? "1.5px solid #6366f1" : "1px solid rgba(255,255,255,0.08)",
+                  transition: "all 0.15s ease",
                 }}
               >
-                <input
-                  type="radio"
-                  name="allocationType"
-                  value="rolling"
-                  checked={allocationType === "rolling"}
-                  onChange={() => setAllocationType("rolling")}
-                />
-                <div>
-                  <div style={{ fontWeight: 700, color: allocationType === "rolling" ? "#a5b4fc" : "var(--fg)" }}>
-                    🔄 日常生活預算（每月固定額度）
-                  </div>
-                  <div style={{ fontSize: 11, color: "var(--muted)" }}>
-                    水電瓦斯、日常開銷固定月額，即時累加累減差額
-                  </div>
+                <div style={{ fontWeight: 700, color: allocationType === "rolling" ? "#a5b4fc" : "var(--fg)" }}>
+                  🔄 日常生活預算（每月固定額度）
                 </div>
-              </label>
+                <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                  水電瓦斯、日常開銷固定月額，即時累加累減差額
+                </div>
+              </button>
             </div>
           </div>
 
@@ -439,56 +445,20 @@ export function BudgetModal({
             </div>
           )}
 
-          {/* Basic Info: Icon + Name */}
-          <div className="grid cols-2" style={{ gap: 12, marginBottom: 12 }}>
-            <div>
-              <label style={{ fontSize: 12, color: "var(--muted)", display: "block", marginBottom: 4 }}>
-                項目名稱 *
-              </label>
-              <input
-                required
-                placeholder="例如：季繳管理費、房屋稅、汽車保費"
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  if (!matchPattern) setMatchPattern(e.target.value);
-                }}
-              />
-            </div>
-
-            <div>
-              <label style={{ fontSize: 12, color: "var(--muted)", display: "block", marginBottom: 4 }}>
-                圖示 (Emoji)
-              </label>
-              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                <div style={{ display: "flex", gap: 4, overflowX: "auto", maxWidth: 180 }}>
-                  {COMMON_ICONS.slice(0, 5).map((ic) => (
-                    <button
-                      key={ic}
-                      type="button"
-                      onClick={() => setIcon(ic)}
-                      style={{
-                        padding: "4px 6px",
-                        fontSize: 14,
-                        background: icon === ic ? "rgba(245, 158, 11, 0.3)" : "rgba(0,0,0,0.2)",
-                        border: icon === ic ? "1px solid #f59e0b" : "1px solid var(--border)",
-                        borderRadius: 4,
-                        cursor: "pointer",
-                      }}
-                    >
-                      {ic}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="text"
-                  value={icon}
-                  onChange={(e) => setIcon(e.target.value)}
-                  placeholder="自訂"
-                  style={{ width: 44, textAlign: "center", padding: "4px" }}
-                />
-              </div>
-            </div>
+          {/* Basic Info: Name */}
+          <div style={{ marginBottom: 12 }}>
+            <label style={{ fontSize: 12, color: "var(--muted)", display: "block", marginBottom: 4 }}>
+              項目名稱 *
+            </label>
+            <input
+              required
+              placeholder="例如：季繳管理費、房屋稅、汽車保費"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (!matchPattern) setMatchPattern(e.target.value);
+              }}
+            />
           </div>
 
           {/* Amounts: Per-Period vs Annual Total with automatic bidirectional calc + Currency support */}
@@ -728,11 +698,16 @@ export function BudgetModal({
           {/* Match Pattern & Notes */}
           <div className="grid cols-2" style={{ gap: 12, marginBottom: 14 }}>
             <div>
-              <label style={{ fontSize: 12, color: "var(--muted)", display: "block", marginBottom: 4 }}>
-                自動對帳關鍵字
-              </label>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                <label style={{ fontSize: 12, color: "var(--muted)" }}>
+                  自動對帳關鍵字
+                </label>
+                <span style={{ fontSize: 10.5, color: "var(--muted)", opacity: 0.8 }}>
+                  忽略大小寫，逗號切分並自動去除空格
+                </span>
+              </div>
               <input
-                placeholder="符合即自動採計實際扣款"
+                placeholder="例如：droplets, digitalocean, DIGITALOCEA"
                 value={matchPattern}
                 onChange={(e) => setMatchPattern(e.target.value)}
               />

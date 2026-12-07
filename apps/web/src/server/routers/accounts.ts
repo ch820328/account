@@ -1,8 +1,22 @@
-import { ACCOUNT_TYPES, accounts, auditLog, transactions, installmentSchedules, categories } from "@acc/db";
-import { getAccountBalances, getBaseCurrency, latestFxRates, toBaseMinor, fxRateToBase } from "@acc/core";
+import { ACCOUNT_TYPES, accounts, auditLog, transactions, installmentSchedules, categories, monthConfirmations } from "@acc/db";
+import {
+  buildMonthRangeTxFilter,
+  buildMonthTxFilter,
+  computeCreditCardBillingBreakdown,
+  extractCardDigits,
+  fxRateToBase,
+  getAccountBalances,
+  getBaseCurrency,
+  getTaipeiDateIso,
+  getTaipeiMonthKey,
+  latestFxRates,
+  offsetMonthKey,
+  resolveTxStatementMonth,
+  toBaseMinor,
+} from "@acc/core";
 import { fromDecimal } from "@acc/money";
 import { TRPCError } from "@trpc/server";
-import { and, eq, desc } from "drizzle-orm";
+import { and, eq, desc, inArray, lte, or } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 
@@ -34,60 +48,139 @@ export const accountsRouter = router({
       .orderBy(accounts.createdAt);
   }),
 
-  listWithBalances: protectedProcedure.query(async ({ ctx }) => {
-    const base = getBaseCurrency();
-    const [rows, rates, meta] = await Promise.all([
-      getAccountBalances(ctx.db, ctx.user.id),
-      latestFxRates(ctx.db),
-      ctx.db
-        .select({
-          id: accounts.id,
-          loanRateAnnual: accounts.loanRateAnnual,
-          loanTermMonths: accounts.loanTermMonths,
-          loanStartDate: accounts.loanStartDate,
-          openingBalanceMinor: accounts.openingBalanceMinor,
-          parentId: accounts.parentId,
-          bankCode: accounts.bankCode,
-          accountNumber: accounts.accountNumber,
-          billingDay: accounts.billingDay,
-          repaymentDay: accounts.repaymentDay,
-          balanceUpdatedAt: accounts.balanceUpdatedAt,
-          archived: accounts.archived,
-          createdAt: accounts.createdAt,
-          cardNumber: accounts.cardNumber,
-          cardExpiry: accounts.cardExpiry,
-          cardBrand: accounts.cardBrand,
-          excludeFromNetWorth: accounts.excludeFromNetWorth,
+  listWithBalances: protectedProcedure
+    .input(
+      z
+        .object({
+          month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
         })
-        .from(accounts)
-        .where(and(eq(accounts.userId, ctx.user.id), eq(accounts.archived, false))),
-    ]);
+        .optional()
+    )
+    .query(async ({ ctx, input }) => {
+      const base = getBaseCurrency();
+      const targetMonth = input?.month || getTaipeiMonthKey();
+      const nextMonth = offsetMonthKey(targetMonth, 1);
 
-    const metaById = new Map(meta.map((m) => [m.id, m]));
-    return rows.map((row) => {
-      const meta = metaById.get(row.accountId);
-      const balanceBaseMinor = toBaseMinor(row.balanceMinor, row.currency, base, rates);
-      return {
-        ...row,
-        ...meta,
-        balanceBaseMinor,
-        baseCurrency: base,
-      };
-    });
-  }),
+      const [rows, rates, meta] = await Promise.all([
+        getAccountBalances(ctx.db, ctx.user.id, input?.month),
+        latestFxRates(ctx.db),
+        ctx.db
+          .select({
+            id: accounts.id,
+            loanRateAnnual: accounts.loanRateAnnual,
+            loanTermMonths: accounts.loanTermMonths,
+            loanStartDate: accounts.loanStartDate,
+            openingBalanceMinor: accounts.openingBalanceMinor,
+            parentId: accounts.parentId,
+            bankCode: accounts.bankCode,
+            accountNumber: accounts.accountNumber,
+            billingDay: accounts.billingDay,
+            repaymentDay: accounts.repaymentDay,
+            balanceUpdatedAt: accounts.balanceUpdatedAt,
+            archived: accounts.archived,
+            createdAt: accounts.createdAt,
+            cardNumber: accounts.cardNumber,
+            cardExpiry: accounts.cardExpiry,
+            cardBrand: accounts.cardBrand,
+            excludeFromNetWorth: accounts.excludeFromNetWorth,
+          })
+          .from(accounts)
+          .where(and(eq(accounts.userId, ctx.user.id), eq(accounts.archived, false))),
+      ]);
+
+      // Compute per-credit-card current statement & next unbilled breakdown (including multi-card last4 digits)
+      const creditIds = rows.filter((r) => r.type === "credit").map((r) => r.accountId);
+      const creditSummaryByAcc = new Map<
+        string,
+        {
+          statementBillMinor: bigint;
+          unbilledNextMinor: bigint;
+          cardBreakdown: { last4: string; statementMinor: bigint; unbilledMinor: bigint }[];
+        }
+      >();
+
+      if (creditIds.length > 0) {
+        const creditTxs = await ctx.db
+          .select({
+            accountId: transactions.accountId,
+            type: transactions.type,
+            amountMinor: transactions.amountMinor,
+            occurredAt: transactions.occurredAt,
+            statementMonth: transactions.statementMonth,
+            statementSummary: transactions.statementSummary,
+            note: transactions.note,
+          })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.userId, ctx.user.id),
+              inArray(transactions.accountId, creditIds),
+              buildMonthRangeTxFilter(targetMonth, nextMonth)
+            )
+          );
+
+        for (const cid of creditIds) {
+          const cardMeta = meta.find((m) => m.id === cid);
+          const defaultLast4 = cardMeta?.cardNumber ? cardMeta.cardNumber.slice(-4) : "";
+          const acctTxs = creditTxs.filter((t) => t.accountId === cid);
+
+          let statementBillMinor = 0n;
+          let unbilledNextMinor = 0n;
+          const byLast4 = new Map<string, { statementMinor: bigint; unbilledMinor: bigint }>();
+
+          for (const t of acctTxs) {
+            const signed = t.type === "expense" ? t.amountMinor : t.type === "income" ? -t.amountMinor : 0n;
+            const effMonth = resolveTxStatementMonth(t.occurredAt, t.statementMonth, cardMeta?.billingDay);
+            const last4 = extractCardDigits(t.statementSummary ?? t.note) || defaultLast4 || "主卡";
+
+            if (effMonth === targetMonth) {
+              statementBillMinor += signed;
+              const cur = byLast4.get(last4) ?? { statementMinor: 0n, unbilledMinor: 0n };
+              cur.statementMinor += signed;
+              byLast4.set(last4, cur);
+            } else if (effMonth === nextMonth) {
+              unbilledNextMinor += signed;
+              const cur = byLast4.get(last4) ?? { statementMinor: 0n, unbilledMinor: 0n };
+              cur.unbilledMinor += signed;
+              byLast4.set(last4, cur);
+            }
+          }
+
+          const cardBreakdown = Array.from(byLast4.entries())
+            .map(([last4, vals]) => ({ last4, ...vals }))
+            .sort((a, b) => (b.statementMinor > a.statementMinor ? 1 : -1));
+
+          creditSummaryByAcc.set(cid, {
+            statementBillMinor,
+            unbilledNextMinor,
+            cardBreakdown,
+          });
+        }
+      }
+
+      const metaById = new Map(meta.map((m) => [m.id, m]));
+      return rows.map((row) => {
+        const m = metaById.get(row.accountId);
+        const creditInfo = creditSummaryByAcc.get(row.accountId);
+        const balanceBaseMinor = toBaseMinor(row.balanceMinor, row.currency, base, rates);
+        return {
+          ...row,
+          ...m,
+          balanceBaseMinor,
+          baseCurrency: base,
+          statementBillMinor: creditInfo?.statementBillMinor ?? 0n,
+          unbilledNextMinor: creditInfo?.unbilledNextMinor ?? 0n,
+          cardBreakdown: creditInfo?.cardBreakdown ?? [],
+        };
+      });
+    }),
 
   activeFxRates: protectedProcedure.query(async ({ ctx }) => {
-    const userAccounts = await ctx.db
-      .select({ currency: accounts.currency })
-      .from(accounts)
-      .where(and(eq(accounts.userId, ctx.user.id), eq(accounts.archived, false)));
-
-    const currencies = Array.from(new Set(userAccounts.map((a) => a.currency.toUpperCase())));
     const base = getBaseCurrency();
     const rates = await latestFxRates(ctx.db);
 
     const result: { currency: string; rate: number }[] = [];
-    for (const cur of currencies) {
+    for (const cur of ["USD"]) {
       if (cur === base) continue;
       const rateStr = fxRateToBase(cur, base, rates);
       if (rateStr) {
@@ -102,6 +195,209 @@ export const accountsRouter = router({
       rates: result,
     };
   }),
+
+  monthlySettlementPreview: protectedProcedure
+    .input(z.object({ month: z.string().regex(/^\d{4}-\d{2}$/) }))
+    .query(async ({ ctx, input }) => {
+      const [userAccounts, monthTxs, confirmationRow] = await Promise.all([
+        ctx.db
+          .select()
+          .from(accounts)
+          .where(and(eq(accounts.userId, ctx.user.id), eq(accounts.archived, false)))
+          .orderBy(accounts.createdAt),
+        ctx.db
+          .select()
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.userId, ctx.user.id),
+              buildMonthTxFilter(input.month)
+            )
+          ),
+        ctx.db
+          .select()
+          .from(monthConfirmations)
+          .where(
+            and(
+              eq(monthConfirmations.userId, ctx.user.id),
+              eq(monthConfirmations.month, input.month)
+            )
+          )
+          .limit(1),
+      ]);
+
+      const assetAccounts = userAccounts.filter((a) => ["bank", "cash"].includes(a.type));
+      const creditAccounts = userAccounts.filter((a) => a.type === "credit");
+
+      // Credit card bills in this month
+      const creditBillByCardId = new Map<string, bigint>();
+      for (const c of creditAccounts) {
+        let sum = 0n;
+        for (const t of monthTxs) {
+          if (t.accountId === c.id) {
+            if (t.type === "expense") sum += t.amountMinor;
+            else if (t.type === "income") sum -= t.amountMinor;
+          }
+        }
+        creditBillByCardId.set(c.id, sum > 0n ? sum : 0n);
+      }
+
+      const accountRows = assetAccounts.map((acc) => {
+        let directIncomeMinor = 0n;
+        let directExpenseMinor = 0n;
+        let loanTransferMinor = 0n;
+
+        for (const t of monthTxs) {
+          if (t.accountId === acc.id) {
+            if (t.type === "income") directIncomeMinor += t.amountMinor;
+            else if (t.type === "expense") directExpenseMinor += t.amountMinor;
+            else if (t.type === "transfer") loanTransferMinor += t.amountMinor;
+          }
+          if (t.transferAccountId === acc.id && t.type === "transfer") {
+            directIncomeMinor += t.transferAmountMinor ?? t.amountMinor;
+          }
+        }
+
+        // Credit cards linked to this bank account (only match same currency TWD)
+        const linkedCards = creditAccounts.filter(
+          (c) =>
+            c.currency === acc.currency &&
+            (c.parentId === acc.id || (!c.parentId && c.name.includes(acc.name)))
+        );
+        const linkedCreditBillMinor = linkedCards.reduce(
+          (s, c) => s + (creditBillByCardId.get(c.id) ?? 0n),
+          0n
+        );
+
+        const currentBalanceMinor = acc.openingBalanceMinor;
+        const netChangeMinor =
+          directIncomeMinor - directExpenseMinor - linkedCreditBillMinor - loanTransferMinor;
+        const projectedEndingMinor = currentBalanceMinor + netChangeMinor;
+
+        return {
+          accountId: acc.id,
+          name: acc.name,
+          type: acc.type,
+          currency: acc.currency,
+          currentBalanceMinor,
+          directIncomeMinor,
+          directExpenseMinor,
+          linkedCreditBillMinor,
+          loanTransferMinor,
+          netChangeMinor,
+          projectedEndingMinor,
+        };
+      });
+
+      const totalIncomeMinor = monthTxs
+        .filter((t) => t.type === "income")
+        .reduce((s, t) => s + t.amountMinor, 0n);
+      const totalExpenseMinor = monthTxs
+        .filter((t) => t.type === "expense")
+        .reduce((s, t) => s + t.amountMinor, 0n);
+      const totalCreditBillMinor = Array.from(creditBillByCardId.values()).reduce(
+        (s, v) => s + v,
+        0n
+      );
+
+      return {
+        month: input.month,
+        isConfirmed: Boolean(confirmationRow[0]?.confirmed),
+        confirmedAt: confirmationRow[0]?.confirmedAt ?? null,
+        note: confirmationRow[0]?.note ?? null,
+        totalIncomeMinor,
+        totalExpenseMinor,
+        totalCreditBillMinor,
+        accountRows,
+      };
+    }),
+
+  confirmMonthlySettlement: protectedProcedure
+    .input(
+      z.object({
+        month: z.string().regex(/^\d{4}-\d{2}$/),
+        updates: z.array(
+          z.object({
+            accountId: z.string().uuid(),
+            newBalance: signedDecimal,
+          })
+        ),
+        note: z.string().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      await ctx.db.transaction(async (tx) => {
+        for (const u of input.updates) {
+          const [acct] = await tx
+            .select()
+            .from(accounts)
+            .where(and(eq(accounts.id, u.accountId), eq(accounts.userId, ctx.user.id)))
+            .limit(1);
+          if (!acct) continue;
+          const newBalMinor = fromDecimal(u.newBalance, acct.currency).amount;
+          await tx
+            .update(accounts)
+            .set({
+              openingBalanceMinor: newBalMinor,
+              balanceUpdatedAt: new Date(),
+            })
+            .where(eq(accounts.id, acct.id));
+        }
+
+      // Mark credit card transactions for this settled month (including rows without explicit statementMonth) as paid
+      const userCredits = await tx
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(and(eq(accounts.userId, ctx.user.id), eq(accounts.type, "credit")));
+      if (userCredits.length > 0) {
+        await tx
+          .update(transactions)
+          .set({ isPaid: true })
+          .where(
+            and(
+              eq(transactions.userId, ctx.user.id),
+              inArray(transactions.accountId, userCredits.map((c) => c.id)),
+              or(
+                lte(transactions.statementMonth, input.month),
+                buildMonthTxFilter(input.month),
+              ),
+            ),
+          );
+      }
+
+      const [existing] = await tx
+          .select()
+          .from(monthConfirmations)
+          .where(
+            and(
+              eq(monthConfirmations.userId, ctx.user.id),
+              eq(monthConfirmations.month, input.month)
+            )
+          )
+          .limit(1);
+
+        if (existing) {
+          await tx
+            .update(monthConfirmations)
+            .set({
+              confirmed: true,
+              confirmedAt: new Date(),
+              note: input.note ?? existing.note,
+            })
+            .where(eq(monthConfirmations.id, existing.id));
+        } else {
+          await tx.insert(monthConfirmations).values({
+            userId: ctx.user.id,
+            month: input.month,
+            confirmed: true,
+            confirmedAt: new Date(),
+            note: input.note ?? `${input.month} 月底結算確認並更新帳戶餘額`,
+          });
+        }
+      });
+
+      return { ok: true };
+    }),
 
   create: protectedProcedure
     .input(
@@ -262,12 +558,10 @@ export const accountsRouter = router({
 
       const targetMinor = fromDecimal(input.balance, existing.currency).amount;
 
-      // Shift the opening balance by the delta so the ledger stays consistent.
-      const newOpening = existing.openingBalanceMinor + (targetMinor - currentMinor);
-
+      // Confirmed/manual balance is stored directly in openingBalanceMinor (no daily auto-deduction).
       const [updated] = await ctx.db
         .update(accounts)
-        .set({ openingBalanceMinor: newOpening, balanceUpdatedAt: new Date() })
+        .set({ openingBalanceMinor: targetMinor, balanceUpdatedAt: new Date() })
         .where(eq(accounts.id, input.id))
         .returning();
       return updated;
@@ -347,6 +641,7 @@ export const accountsRouter = router({
           amountMinor: transactions.amountMinor,
           currency: transactions.currency,
           occurredAt: transactions.occurredAt,
+          statementSummary: transactions.statementSummary,
           note: transactions.note,
           categoryId: transactions.categoryId,
           categoryName: categories.name,
@@ -369,6 +664,7 @@ export const accountsRouter = router({
           amountMinor: transactions.amountMinor,
           transferAmountMinor: transactions.transferAmountMinor,
           occurredAt: transactions.occurredAt,
+          statementSummary: transactions.statementSummary,
           note: transactions.note,
         })
         .from(transactions)
@@ -381,163 +677,41 @@ export const accountsRouter = router({
         )
         .orderBy(desc(transactions.occurredAt));
 
-      let currentOutstandingMinor = acct.openingBalanceMinor;
-      for (const t of txs) {
-        if (t.type === "transfer") {
-          currentOutstandingMinor += t.amountMinor;
-        } else if (t.type === "expense") {
-          currentOutstandingMinor += t.amountMinor;
-        } else if (t.type === "income") {
-          currentOutstandingMinor -= t.amountMinor;
-        }
-      }
-      for (const t of incomingTransfers) {
-        const amt = t.transferAmountMinor !== null && t.transferAmountMinor !== undefined
-          ? t.transferAmountMinor
-          : t.amountMinor;
-        currentOutstandingMinor -= amt;
-      }
-      if (currentOutstandingMinor < 0n) currentOutstandingMinor = 0n;
-
-      const now = new Date();
-      const currentYear = now.getFullYear();
-      const currentMonth = now.getMonth();
-      const todayDate = now.getDate();
-
-      // Find latest closed statement date
-      let latestBillingDate: Date;
-      if (todayDate >= billingDay) {
-        latestBillingDate = new Date(currentYear, currentMonth, billingDay, 23, 59, 59, 999);
-      } else {
-        latestBillingDate = new Date(currentYear, currentMonth - 1, billingDay, 23, 59, 59, 999);
-      }
-
-      // Format statement cycle month key "YYYY-MM"
-      const getMonthKey = (d: Date) => {
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, "0");
-        return `${y}-${m}`;
-      };
-
-      // Unbilled is next cycle
-      const unbilledBillingDate = new Date(
-        latestBillingDate.getFullYear(),
-        latestBillingDate.getMonth() + 1,
-        billingDay,
-        23, 59, 59, 999
-      );
-      const unbilledMonthKey = getMonthKey(unbilledBillingDate);
-      const currentStatementMonthKey = getMonthKey(latestBillingDate);
-
-      // Previous billing date (cycle start for current statement)
-      const previousBillingDate = new Date(
-        latestBillingDate.getFullYear(),
-        latestBillingDate.getMonth() - 1,
-        billingDay,
-        23, 59, 59, 999
-      );
-      const previousStatementMonthKey = getMonthKey(previousBillingDate);
-
-      // Pre-previous billing date (for past statement)
-      const prePreviousBillingDate = new Date(
-        previousBillingDate.getFullYear(),
-        previousBillingDate.getMonth() - 1,
-        billingDay,
-        23, 59, 59, 999
-      );
-
-      const getDueDate = (billingDate: Date) => {
-        const y = billingDate.getFullYear();
-        const m = billingDate.getMonth();
-        if (repaymentDay > billingDay) {
-          return new Date(y, m, repaymentDay);
-        } else {
-          return new Date(y, m + 1, repaymentDay);
-        }
-      };
-
-      const currentDueDate = getDueDate(latestBillingDate);
-      const pastDueDate = getDueDate(previousBillingDate);
-
-      const unbilledTxs: typeof txs = [];
-      const currentStatementTxs: typeof txs = [];
-      const pastStatementTxs: typeof txs = [];
-
-      let unbilledExpenses = 0n;
-      let currentStatementExpenses = 0n;
-      let pastStatementExpenses = 0n;
-
-      // Helper to determine which statement cycle month a date belongs to when statementMonth is not explicitly set
-      const inferStatementMonth = (d: Date) => {
-        const y = d.getFullYear();
-        const m = d.getMonth();
-        const day = d.getDate();
-        if (day <= billingDay) {
-          return `${y}-${String(m + 1).padStart(2, "0")}`;
-        } else {
-          const next = new Date(y, m + 1, 1);
-          return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`;
-        }
-      };
-
-      for (const t of txs) {
-        const d = new Date(t.occurredAt);
-        const cycle = t.statementMonth || inferStatementMonth(d);
-        const signedAmt = t.type === "expense" ? t.amountMinor : (t.type === "income" ? -t.amountMinor : t.amountMinor);
-
-        if (cycle >= unbilledMonthKey) {
-          unbilledTxs.push(t);
-          unbilledExpenses += signedAmt;
-        } else if (cycle === currentStatementMonthKey) {
-          currentStatementTxs.push(t);
-          currentStatementExpenses += signedAmt;
-        } else {
-          pastStatementTxs.push(t);
-          pastStatementExpenses += signedAmt;
-        }
-      }
-
-      if (unbilledExpenses < 0n) unbilledExpenses = 0n;
-      if (currentStatementExpenses < 0n) currentStatementExpenses = 0n;
-      if (pastStatementExpenses < 0n) pastStatementExpenses = 0n;
-
-      // Portion of current debt belonging to closed statements
-      const statementDueMinor = currentOutstandingMinor > unbilledExpenses
-        ? currentOutstandingMinor - unbilledExpenses
-        : 0n;
-
-      const formatIso = (d: Date) => {
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, "0");
-        const day = String(d.getDate()).padStart(2, "0");
-        return `${y}-${m}-${day}`;
-      };
-
-      const unbilledCycleStart = new Date(latestBillingDate);
-      unbilledCycleStart.setDate(unbilledCycleStart.getDate() + 1);
-
-      const currentCycleStart = new Date(previousBillingDate);
-      currentCycleStart.setDate(currentCycleStart.getDate() + 1);
-
-      const pastCycleStart = new Date(prePreviousBillingDate);
-      pastCycleStart.setDate(pastCycleStart.getDate() + 1);
-
-      return {
+      const breakdown = computeCreditCardBillingBreakdown({
         billingDay,
         repaymentDay,
-        currentOutstandingMinor,
+        txs,
+        incomingTransfers,
+      });
+
+      const {
+        cycles,
+        unbilledTxs,
+        currentStatementTxs,
+        pastStatementTxs,
+        unbilledExpenses,
+        currentStatementExpenses,
+        pastStatementExpenses,
+        statementDueMinor,
+        currentOutstandingMinor: computedOutstandingMinor,
+      } = breakdown;
+
+      return {
+        billingDay: cycles.billingDay,
+        repaymentDay: cycles.repaymentDay,
+        currentOutstandingMinor: computedOutstandingMinor,
         unbilledMinor: unbilledExpenses,
         installmentRemainingMinor: remainingInstallmentMinor,
         unbilled: {
-          cycleStart: formatIso(unbilledCycleStart),
+          cycleStart: getTaipeiDateIso(cycles.unbilledCycleStart),
           totalMinor: unbilledExpenses,
           transactions: unbilledTxs,
         },
         currentStatement: {
-          statementName: `${latestBillingDate.getFullYear()}/${String(latestBillingDate.getMonth() + 1).padStart(2, "0")} 號帳單`,
-          cycleStart: formatIso(currentCycleStart),
-          cycleEnd: formatIso(latestBillingDate),
-          dueDate: formatIso(currentDueDate),
+          statementName: `${cycles.currentStatementMonthKey.replace("-", "/")} 號帳單`,
+          cycleStart: getTaipeiDateIso(cycles.currentCycleStart),
+          cycleEnd: getTaipeiDateIso(cycles.latestBillingDate),
+          dueDate: getTaipeiDateIso(cycles.currentDueDate),
           totalMinor: currentStatementExpenses,
           dueMinor: statementDueMinor,
           isSettled: statementDueMinor === 0n,
@@ -545,10 +719,10 @@ export const accountsRouter = router({
         },
         pastStatements: [
           {
-            statementName: `${previousBillingDate.getFullYear()}/${String(previousBillingDate.getMonth() + 1).padStart(2, "0")} 號帳單`,
-            cycleStart: formatIso(pastCycleStart),
-            cycleEnd: formatIso(previousBillingDate),
-            dueDate: formatIso(pastDueDate),
+            statementName: `${cycles.previousStatementMonthKey.replace("-", "/")} 號帳單`,
+            cycleStart: getTaipeiDateIso(cycles.pastCycleStart),
+            cycleEnd: getTaipeiDateIso(cycles.previousBillingDate),
+            dueDate: getTaipeiDateIso(cycles.pastDueDate),
             totalMinor: pastStatementExpenses,
             transactions: pastStatementTxs,
           },

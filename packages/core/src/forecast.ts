@@ -145,8 +145,8 @@ async function buildScheduleContext(
       else linesByProfile.set(line.profileId, [line]);
     }
     for (const profile of profiles) {
-      const net = sumPayrollLines(linesByProfile.get(profile.id) ?? []).netMinor;
-      payrollIncome += toBase(net, profile.currency);
+      const totals = sumPayrollLines(linesByProfile.get(profile.id) ?? []);
+      payrollIncome += toBase(totals.netMinor, profile.currency);
     }
   }
 

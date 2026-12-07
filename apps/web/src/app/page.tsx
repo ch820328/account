@@ -11,7 +11,7 @@ import { TopBar } from "@/components/TopBar";
 import { TransactionList } from "@/components/TransactionList";
 import { CreditTransactionGroupedList } from "@/components/CreditTransactionGroupedList";
 import { CreditCardSelector } from "@/components/CreditCardSelector";
-import { SkeletonCard, SkeletonList } from "@/components/Skeleton";
+import { SkeletonDashboard } from "@/components/Skeleton";
 import { DashboardStats } from "@/components/dashboard/DashboardStats";
 import { DashboardAccountOverview } from "@/components/dashboard/DashboardAccountOverview";
 import { DashboardPendingExpenses } from "@/components/dashboard/DashboardPendingExpenses";
@@ -62,10 +62,13 @@ export default function HomePage() {
   const [selectedCreditCardId, setSelectedCreditCardId] = useState<string>("");
 
   // Queries
-  const balances = trpc.accounts.listWithBalances.useQuery(undefined, {
-    enabled: !!session?.user,
-    staleTime: 30_000,
-  });
+  const balances = trpc.accounts.listWithBalances.useQuery(
+    { month: selectedMonth },
+    {
+      enabled: !!session?.user,
+      staleTime: 30_000,
+    }
+  );
   const breakdown = trpc.transactions.monthlyBreakdown.useQuery(
     { month: selectedMonth, baseCurrency },
     { enabled: !!session?.user, staleTime: 30_000 }
@@ -94,6 +97,12 @@ export default function HomePage() {
   // Cashflow projection for the month (全年月度收支現金流預算)
   const cashflow = trpc.annualBudgets.cashflowProjection.useQuery(
     { year: targetYear },
+    { enabled: !!session?.user, staleTime: 30_000 }
+  );
+
+  // Monthly budget & unscheduled (non-planned) expense summary
+  const budgetsSummary = trpc.budgets.list.useQuery(
+    { month: selectedMonth, baseCurrency },
     { enabled: !!session?.user, staleTime: 30_000 }
   );
 
@@ -163,7 +172,7 @@ export default function HomePage() {
       const matchAcc =
         (u.sourceAccountId && targetCardIds.includes(u.sourceAccountId)) ||
         (u.transferAccountId && targetCardIds.includes(u.transferAccountId));
-      return matchAcc && (u.date.startsWith(selectedMonth) || !u.paid);
+      return matchAcc && !u.paid && u.date.startsWith(selectedMonth);
     });
   }, [upcomingBills.data, selectedCreditCardId, creditAccounts, selectedMonth]);
 
@@ -174,7 +183,7 @@ export default function HomePage() {
       const matchAcc =
         (u.sourceAccountId && allCardIds.includes(u.sourceAccountId)) ||
         (u.transferAccountId && allCardIds.includes(u.transferAccountId));
-      return matchAcc && (u.date.startsWith(selectedMonth) || !u.paid);
+      return matchAcc && !u.paid && u.date.startsWith(selectedMonth);
     });
   }, [upcomingBills.data, creditAccounts, selectedMonth]);
 
@@ -295,7 +304,7 @@ export default function HomePage() {
       const isCredit =
         (u.sourceAccountId && creditIds.includes(u.sourceAccountId)) ||
         (u.transferAccountId && creditIds.includes(u.transferAccountId));
-      if (!u.paid && u.kind === "expense" && !isCredit && u.date.startsWith(selectedMonth)) {
+      if (!u.paid && (u.kind === "expense" || u.kind === "transfer") && !isCredit && u.date.startsWith(selectedMonth)) {
         return sum + BigInt(u.amountMinor);
       }
       return sum;
@@ -304,26 +313,11 @@ export default function HomePage() {
 
   // Total Expected Expenses (預期發生的開銷)
   const expectedExpenseMinor = useMemo(() => {
-    const sumUpcoming = pendingFixedExpensesMinor + pendingCreditExpensesMinor + otherUpcomingExpensesMinor;
-    const targetMonthCashflow = cashflow.data?.forecastMonths.find((m) => m.month === targetMonth);
-
-    if (targetMonthCashflow) {
-      const projectedTotalExpense =
-        targetMonthCashflow.fixedOutflowMinor + targetMonthCashflow.budgetOutflowMinor;
-      const budgetRemaining =
-        projectedTotalExpense > actualExpenseMinor
-          ? projectedTotalExpense - actualExpenseMinor
-          : 0n;
-      return sumUpcoming > budgetRemaining ? sumUpcoming : budgetRemaining;
-    }
-    return sumUpcoming;
+    return pendingFixedExpensesMinor + pendingCreditExpensesMinor + otherUpcomingExpensesMinor;
   }, [
     pendingFixedExpensesMinor,
     pendingCreditExpensesMinor,
     otherUpcomingExpensesMinor,
-    cashflow.data?.forecastMonths,
-    targetMonth,
-    actualExpenseMinor,
   ]);
 
   // 本月總預計開銷 (已發生 + 預期發生)
@@ -335,24 +329,15 @@ export default function HomePage() {
 
   // 預期發生的收入 (Expected Income e.g. 薪資發薪日待入帳)
   const expectedIncomeMinor = useMemo(() => {
-    const targetMonthCashflow = cashflow.data?.forecastMonths.find((m) => m.month === targetMonth);
-    const upcomingIncomeBills =
+    return (
       upcomingBills.data?.reduce((sum, u) => {
         if (!u.paid && u.kind === "income" && u.date.startsWith(selectedMonth)) {
           return sum + BigInt(u.amountMinor);
         }
         return sum;
-      }, 0n) ?? 0n;
-
-    if (targetMonthCashflow?.inflowMinor) {
-      const remainingProjected =
-        targetMonthCashflow.inflowMinor > actualIncomeMinor
-          ? targetMonthCashflow.inflowMinor - actualIncomeMinor
-          : 0n;
-      return upcomingIncomeBills > remainingProjected ? upcomingIncomeBills : remainingProjected;
-    }
-    return upcomingIncomeBills;
-  }, [cashflow.data?.forecastMonths, targetMonth, actualIncomeMinor, upcomingBills.data, selectedMonth]);
+      }, 0n) ?? 0n
+    );
+  }, [upcomingBills.data, selectedMonth]);
 
   // 本月總預計收入 (已入帳 + 預期發生)
   const totalProjectedIncomeMinor = actualIncomeMinor + expectedIncomeMinor;
@@ -366,12 +351,7 @@ export default function HomePage() {
     return (
       <>
         <TopBar />
-        <div style={{ maxWidth: 1540, margin: "0 auto", padding: 24 }}>
-          <div style={{ marginBottom: 20 }}>
-            <SkeletonCard />
-          </div>
-          <SkeletonList rows={5} />
-        </div>
+        <SkeletonDashboard />
       </>
     );
   }
@@ -415,7 +395,7 @@ export default function HomePage() {
               }}
             >
               <span style={{ fontSize: 12, color: "var(--muted)", marginRight: 2 }}>💱 幣別:</span>
-              {(["TWD", "USD", "JPY", "EUR"] as const).map((curr) => (
+              {(["TWD", "USD"] as const).map((curr) => (
                 <button
                   key={curr}
                   type="button"
@@ -550,6 +530,7 @@ export default function HomePage() {
           actualExpenseMinor={actualExpenseMinor}
           expectedExpenseMinor={expectedExpenseMinor}
           totalProjectedExpenseMinor={totalProjectedExpenseMinor}
+          unscheduledExpenseMinor={budgetsSummary.data?.unscheduledSummary?.monthTotalMinor}
           actualIncomeMinor={actualIncomeMinor}
           expectedIncomeMinor={expectedIncomeMinor}
           totalProjectedIncomeMinor={totalProjectedIncomeMinor}
@@ -561,12 +542,36 @@ export default function HomePage() {
           selectedMonth={selectedMonth}
         />
 
-        {/* 1.5. Real Expense Categories Breakdown PieChart (Dual Concentric Donut Rings) */}
+        {/* 1.5. Unified Sankey Cashflow & Expense Categories Breakdown */}
         <div className="ff3-card" style={{ marginBottom: 24 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, borderBottom: "1px solid var(--border)", paddingBottom: 10 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, borderBottom: "1px solid var(--border)", paddingBottom: 10, flexWrap: "wrap", gap: 8 }}>
             <h3 style={{ margin: 0, fontSize: 16, display: "flex", alignItems: "center", gap: 8 }}>
-              <span>🥧</span> 當月分類支出結構 ({selectedMonth})
+              <span>🌊</span> 當月現金流向與各大類預算實支對照 ({selectedMonth})
             </h3>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                統計本月已發生開銷（已發生 <strong style={{ color: "var(--fg)" }}>{fmt(actualExpenseMinor, baseCurrency)}</strong>
+                {expectedExpenseMinor > 0n && (
+                  <span> + 預期發生 <strong>{fmt(expectedExpenseMinor, baseCurrency)}</strong> ＝ 全月預估 <strong>{fmt(totalProjectedExpenseMinor, baseCurrency)}</strong></span>
+                )}）
+              </span>
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => router.push("/budgets")}
+                style={{
+                  fontSize: 12,
+                  padding: "4px 10px",
+                  borderRadius: 6,
+                  border: "1px solid rgba(99, 102, 241, 0.35)",
+                  background: "rgba(99, 102, 241, 0.12)",
+                  color: "#a5b4fc",
+                  fontWeight: 600,
+                }}
+              >
+                🎯 設定各大類預算 ➔
+              </button>
+            </div>
           </div>
 
           {pieChartGroups.length > 0 && monthCats.data?.totals && monthCats.data.totals.some((t) => Number(t.expenseMinor) > 0) ? (
@@ -574,6 +579,12 @@ export default function HomePage() {
               size={340}
               data={pieChartGroups}
               currency={monthCats.data.baseCurrency || "TWD"}
+              selectedMonth={selectedMonth}
+              centerTitle="當月已發生支出"
+              subtitle={expectedExpenseMinor > 0n ? `全月預估 ${fmt(totalProjectedExpenseMinor, baseCurrency)}` : undefined}
+              incomeMinor={totalProjectedIncomeMinor}
+              actualIncomeMinor={actualIncomeMinor}
+              projectedExpenseMinor={totalProjectedExpenseMinor}
               onSelectCategory={({ parentName, subCategoryName, categoryId, categoryIds, totalAmount }) => {
                 const exp = currencyExponent(monthCats.data.baseCurrency || "TWD");
                 const totalMinor = totalAmount ? BigInt(Math.round(totalAmount * 10 ** exp)) : undefined;
@@ -598,8 +609,12 @@ export default function HomePage() {
           )}
         </div>
 
-        {/* 2. Account Overview Cards (Assets, Credit Cards with Pay Modal, Mortgages) */}
-        <DashboardAccountOverview accounts={accountsList} />
+        {/* 2. Account Overview Cards (Assets, Credit Cards synced with statement/unbilled CSVs, Mortgages) */}
+        <DashboardAccountOverview
+          accounts={accountsList}
+          selectedMonth={selectedMonth}
+          onRefresh={invalidateAll}
+        />
 
         {/* 3. Dual-Panel Recent Transactions: General vs Credit Card */}
         <div

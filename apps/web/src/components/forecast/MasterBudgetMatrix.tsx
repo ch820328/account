@@ -31,6 +31,7 @@ export function MasterBudgetMatrix({
 
   const confirmMutation = trpc.annualBudgets.confirmSettlement.useMutation({
     onSuccess: async () => {
+      setSettleModalItem(null);
       await Promise.all([
         utils.annualBudgets.list.invalidate(),
         utils.annualBudgets.pendingMonthlyItems.invalidate(),
@@ -39,7 +40,6 @@ export function MasterBudgetMatrix({
         utils.transactions.monthCategories.invalidate(),
         utils.accounts.listWithBalances.invalidate(),
       ]);
-      setSettleModalItem(null);
       if (onSettled) onSettled();
     },
     onError: (err) => {
@@ -89,7 +89,8 @@ export function MasterBudgetMatrix({
       }
     },
     onSettled: () => {
-      utils.annualBudgets.list.invalidate({ year: targetYear });
+      utils.annualBudgets.list.invalidate();
+      utils.budgets.list.invalidate();
     },
   });
 
@@ -97,39 +98,17 @@ export function MasterBudgetMatrix({
   const fixedItems = budgetItems.filter((b) => b.allocationType === "fixed_months");
   const rollingItems = budgetItems.filter((b) => b.allocationType !== "fixed_months");
 
-  function handleMove(id: string, allocationType: "fixed_months" | "rolling", direction: "up" | "down") {
-    const isFixed = allocationType === "fixed_months";
-    const currentGroup = isFixed ? [...fixedItems] : [...rollingItems];
-    const otherGroup = isFixed ? [...rollingItems] : [...fixedItems];
-
-    const idx = currentGroup.findIndex((item) => item.id === id);
-    if (idx < 0) return;
-    if (direction === "up" && idx === 0) return;
-    if (direction === "down" && idx === currentGroup.length - 1) return;
-
-    const targetIdx = direction === "up" ? idx - 1 : idx + 1;
-    const temp = currentGroup[idx]!;
-    currentGroup[idx] = currentGroup[targetIdx]!;
-    currentGroup[targetIdx] = temp;
-
-    const newFixed = isFixed ? currentGroup : otherGroup;
-    const newRolling = isFixed ? otherGroup : currentGroup;
-
-    const newOrder = [...newFixed, ...newRolling].map((item, index) => ({
-      id: item.id,
-      sortOrder: index,
-    }));
-
-    updateSort.mutate(newOrder);
-  }
-
   function handleDragStart(e: React.DragEvent, id: string) {
+    const item = budgetItems.find((b) => b.id === id);
+    if (item?.isAutoLoan) return;
     e.dataTransfer.setData("text/plain", id);
+    e.dataTransfer.effectAllowed = "move";
     setDraggedId(id);
   }
 
   function handleDragOver(e: React.DragEvent, targetId: string) {
     e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
     if (draggedId && draggedId !== targetId && dragOverId !== targetId) {
       setDragOverId(targetId);
     }
@@ -156,6 +135,7 @@ export function MasterBudgetMatrix({
     const fromIdx = currentGroup.findIndex((item) => item.id === sourceId);
     const toIdx = currentGroup.findIndex((item) => item.id === dropTargetId);
     if (fromIdx < 0 || toIdx < 0) return;
+    if (currentGroup[fromIdx]?.isAutoLoan || currentGroup[toIdx]?.isAutoLoan) return;
 
     const [movedItem] = currentGroup.splice(fromIdx, 1);
     if (!movedItem) return;
@@ -164,10 +144,12 @@ export function MasterBudgetMatrix({
     const newFixed = isFixed ? currentGroup : otherGroup;
     const newRolling = isFixed ? otherGroup : currentGroup;
 
-    const newOrder = [...newFixed, ...newRolling].map((item, index) => ({
-      id: item.id,
-      sortOrder: index,
-    }));
+    const newOrder = [...newFixed, ...newRolling]
+      .filter((item) => !item.isAutoLoan && !item.id.startsWith("loan-"))
+      .map((item, index) => ({
+        id: item.id,
+        sortOrder: index,
+      }));
 
     updateSort.mutate(newOrder);
   }
@@ -177,7 +159,11 @@ export function MasterBudgetMatrix({
     const currentGroup = isFixed ? [...fixedItems] : [...rollingItems];
     const otherGroup = isFixed ? [...rollingItems] : [...fixedItems];
 
-    currentGroup.sort((a, b) => {
+    // Keep auto loans at the very beginning of fixed items
+    const loans = isFixed ? currentGroup.filter((b) => b.isAutoLoan) : [];
+    const nonLoans = isFixed ? currentGroup.filter((b) => !b.isAutoLoan) : currentGroup;
+
+    nonLoans.sort((a, b) => {
       if (sortBy === "months") {
         const aMonths = parseMonthsList(a.targetMonths || "");
         const bMonths = parseMonthsList(b.targetMonths || "");
@@ -192,13 +178,16 @@ export function MasterBudgetMatrix({
       return a.name.localeCompare(b.name, "zh-Hant");
     });
 
-    const newFixed = isFixed ? currentGroup : otherGroup;
-    const newRolling = isFixed ? otherGroup : currentGroup;
+    const sortedGroup = isFixed ? [...loans, ...nonLoans] : nonLoans;
+    const newFixed = isFixed ? sortedGroup : otherGroup;
+    const newRolling = isFixed ? otherGroup : sortedGroup;
 
-    const newOrder = [...newFixed, ...newRolling].map((item, index) => ({
-      id: item.id,
-      sortOrder: index,
-    }));
+    const newOrder = [...newFixed, ...newRolling]
+      .filter((item) => !item.isAutoLoan && !item.id.startsWith("loan-"))
+      .map((item, index) => ({
+        id: item.id,
+        sortOrder: index,
+      }));
 
     updateSort.mutate(newOrder);
   }
@@ -207,10 +196,12 @@ export function MasterBudgetMatrix({
   const monthlyFixedTotals: Record<number, number> = {};
   const monthlyRollingTotals: Record<number, number> = {};
   const monthlyGrandTotals: Record<number, number> = {};
+  const monthlyPlannedTotals: Record<number, number> = {};
   for (let m = 1; m <= 12; m++) {
     monthlyFixedTotals[m] = 0;
     monthlyRollingTotals[m] = 0;
     monthlyGrandTotals[m] = 0;
+    monthlyPlannedTotals[m] = 0;
   }
 
   let yearFixedSum = 0;
@@ -222,62 +213,84 @@ export function MasterBudgetMatrix({
   let yearRollingBudgetToDateSum = 0;
 
   for (const b of fixedItems) {
+    const isForeign = b.currency && b.currency !== "TWD";
     const annual = Number(b.annualAmountMinor) / 100;
-    yearFixedSum += annual;
+    const annualInBase = isForeign && b.baseAnnualAmountMinor ? Number(b.baseAnnualAmountMinor) / 100 : annual;
+    yearFixedSum += annualInBase;
     const spentVal = Math.ceil(Number(b.spentAmountMinor) / 100);
-    yearFixedSpentSum += spentVal;
+    const spentInBase = isForeign && b.baseSpentAmountMinor ? Math.ceil(Number(b.baseSpentAmountMinor) / 100) : spentVal;
+    yearFixedSpentSum += spentInBase;
 
     const mList = parseMonthsList(b.targetMonths || "");
-    const perPeriod = mList.length > 0 ? Math.ceil(annual / mList.length) : annual;
+    const maxPeriods = mList.length > 0 ? mList.length : 1;
+    const perPeriodInBase = Math.ceil(annualInBase / maxPeriods);
+    const rate = isForeign ? (b.fxRate || 1) : 1;
+    let recordedPeriodsForItem = 0;
 
     for (const m of b.months) {
       const isTarget = mList.includes(m.month);
       const actualVal = Math.ceil(Number(m.actualMinor) / 100);
+      const actualValInBase = isForeign ? Math.ceil(actualVal * rate) : actualVal;
       const isPast = m.month < currentMonthIdx;
+
+      // Pure scheduled planned budget for month m:
+      if (isTarget) {
+        monthlyPlannedTotals[m.month] = (monthlyPlannedTotals[m.month] ?? 0) + perPeriodInBase;
+      }
 
       if (isPast) {
         if (actualVal > 0) {
-          yearFixedBudgetToDateSum += perPeriod;
-          monthlyFixedTotals[m.month] = (monthlyFixedTotals[m.month] ?? 0) + actualVal;
-          monthlyGrandTotals[m.month] = (monthlyGrandTotals[m.month] ?? 0) + actualVal;
+          recordedPeriodsForItem++;
+          monthlyFixedTotals[m.month] = (monthlyFixedTotals[m.month] ?? 0) + actualValInBase;
+          monthlyGrandTotals[m.month] = (monthlyGrandTotals[m.month] ?? 0) + actualValInBase;
         }
       } else {
         if (m.month === currentMonthIdx && actualVal > 0) {
-          yearFixedBudgetToDateSum += perPeriod;
+          recordedPeriodsForItem++;
         }
-        const displayVal = actualVal > 0 ? actualVal : (isTarget ? perPeriod : 0);
-        monthlyFixedTotals[m.month] = (monthlyFixedTotals[m.month] ?? 0) + displayVal;
-        monthlyGrandTotals[m.month] = (monthlyGrandTotals[m.month] ?? 0) + displayVal;
+        const displayValInBase = actualVal > 0 ? actualValInBase : (isTarget ? perPeriodInBase : 0);
+        monthlyFixedTotals[m.month] = (monthlyFixedTotals[m.month] ?? 0) + displayValInBase;
+        monthlyGrandTotals[m.month] = (monthlyGrandTotals[m.month] ?? 0) + displayValInBase;
       }
     }
+    yearFixedBudgetToDateSum += Math.min(maxPeriods, recordedPeriodsForItem) * perPeriodInBase;
   }
 
   for (const b of rollingItems) {
+    const isForeign = b.currency && b.currency !== "TWD";
     const annual = Number(b.annualAmountMinor) / 100;
-    yearRollingSum += annual;
+    const annualInBase = isForeign && b.baseAnnualAmountMinor ? Number(b.baseAnnualAmountMinor) / 100 : annual;
+    yearRollingSum += annualInBase;
     const spentVal = Math.ceil(Number(b.spentAmountMinor) / 100);
-    yearRollingSpentSum += spentVal;
+    const spentInBase = isForeign && b.baseSpentAmountMinor ? Math.ceil(Number(b.baseSpentAmountMinor) / 100) : spentVal;
+    yearRollingSpentSum += spentInBase;
 
-    const baseMonthly = Math.ceil(annual / 12);
+    const baseMonthlyInBase = Math.ceil(annualInBase / 12);
+    const rate = isForeign ? (b.fxRate || 1) : 1;
 
     for (const m of b.months) {
       const actualVal = Math.ceil(Number(m.actualMinor) / 100);
+      const actualValInBase = isForeign ? Math.ceil(actualVal * rate) : actualVal;
       const effectiveVal = Math.ceil(Number(m.effectiveMinor) / 100);
+      const effectiveValInBase = isForeign ? Math.ceil(effectiveVal * rate) : effectiveVal;
       const isPast = m.month < currentMonthIdx;
+
+      // Pure scheduled planned budget for month m:
+      monthlyPlannedTotals[m.month] = (monthlyPlannedTotals[m.month] ?? 0) + baseMonthlyInBase;
 
       if (isPast) {
         if (actualVal > 0) {
-          yearRollingBudgetToDateSum += baseMonthly;
-          monthlyRollingTotals[m.month] = (monthlyRollingTotals[m.month] ?? 0) + actualVal;
-          monthlyGrandTotals[m.month] = (monthlyGrandTotals[m.month] ?? 0) + actualVal;
+          yearRollingBudgetToDateSum += baseMonthlyInBase;
+          monthlyRollingTotals[m.month] = (monthlyRollingTotals[m.month] ?? 0) + actualValInBase;
+          monthlyGrandTotals[m.month] = (monthlyGrandTotals[m.month] ?? 0) + actualValInBase;
         }
       } else {
         if (m.month === currentMonthIdx && actualVal > 0) {
-          yearRollingBudgetToDateSum += baseMonthly;
+          yearRollingBudgetToDateSum += baseMonthlyInBase;
         }
-        const displayVal = actualVal > 0 ? actualVal : (effectiveVal > 0 ? effectiveVal : baseMonthly);
-        monthlyRollingTotals[m.month] = (monthlyRollingTotals[m.month] ?? 0) + displayVal;
-        monthlyGrandTotals[m.month] = (monthlyGrandTotals[m.month] ?? 0) + displayVal;
+        const displayValInBase = actualVal > 0 ? actualValInBase : (effectiveValInBase > 0 ? effectiveValInBase : baseMonthlyInBase);
+        monthlyRollingTotals[m.month] = (monthlyRollingTotals[m.month] ?? 0) + displayValInBase;
+        monthlyGrandTotals[m.month] = (monthlyGrandTotals[m.month] ?? 0) + displayValInBase;
       }
     }
   }
@@ -285,6 +298,11 @@ export function MasterBudgetMatrix({
   const yearGrandSum = yearFixedSum + yearRollingSum;
   const yearGrandSpentSum = yearFixedSpentSum + yearRollingSpentSum;
   const yearGrandBudgetToDateSum = yearFixedBudgetToDateSum + yearRollingBudgetToDateSum;
+
+  let yearPlannedToDateSum = 0;
+  for (let m = 1; m <= currentMonthIdx; m++) {
+    yearPlannedToDateSum += monthlyPlannedTotals[m] ?? 0;
+  }
 
   return (
     <div
@@ -342,10 +360,13 @@ export function MasterBudgetMatrix({
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
                 onAutoSort={handleAutoSort}
-                onMove={handleMove}
                 onStartEdit={onStartEdit}
                 onDelete={onDelete}
                 onOpenSettleModal={(item) => setSettleModalItem(item)}
+                onOpenBillModal={(item) => {
+                  setBillModalItem(item);
+                  setIsBillModalOpen(true);
+                }}
                 onTogglePaid={(transactionId, willBePaid) =>
                   setPaidMutation.mutate({ id: transactionId, isPaid: willBePaid })
                 }
@@ -362,7 +383,6 @@ export function MasterBudgetMatrix({
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
                 onAutoSort={handleAutoSort}
-                onMove={handleMove}
                 onStartEdit={onStartEdit}
                 onDelete={onDelete}
                 onOpenBillModal={(item) => {
@@ -389,6 +409,8 @@ export function MasterBudgetMatrix({
               yearGrandSpentSum={yearGrandSpentSum}
               yearGrandBudgetToDateSum={yearGrandBudgetToDateSum}
               monthlyGrandTotals={monthlyGrandTotals}
+              monthlyPlannedTotals={monthlyPlannedTotals}
+              yearPlannedToDateSum={yearPlannedToDateSum}
               hasEditAction={!!onStartEdit}
             />
           </table>
@@ -427,6 +449,9 @@ export function MasterBudgetMatrix({
         <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
           <span style={{ color: "#a5b4fc", fontWeight: 700 }}>★ 本月</span>：當前進行中之基準月份
         </span>
+        <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
+          <span style={{ color: "#38bdf8", fontWeight: 700 }}>🎯 預計支出</span>：各月份原定預算排程支出加總（基準規劃）
+        </span>
       </div>
 
       {/* 1-Click Settlement Modal */}
@@ -437,7 +462,16 @@ export function MasterBudgetMatrix({
           accounts={accounts}
           isPending={confirmMutation.isPending}
           onClose={() => setSettleModalItem(null)}
-          onConfirm={(item) => confirmMutation.mutate(item)}
+          onConfirm={(item) =>
+            confirmMutation.mutate({
+              budgetId: item.budgetId,
+              month: item.month,
+              amount: item.amount,
+              accountId: item.accountId || undefined,
+              note: item.note || undefined,
+              year: targetYear,
+            })
+          }
           onChange={(updated) => setSettleModalItem(updated)}
         />
       )}

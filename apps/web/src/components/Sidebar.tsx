@@ -36,7 +36,7 @@ export function Sidebar() {
     { label: "儀表板", href: "/", icon: "📊" },
     { label: "交易紀錄", href: "/transactions", icon: "💸" },
     { label: "預算管理", href: "/budgets", icon: "📅" },
-    { label: "排程中心", href: "/schedule", icon: "⏱️" },
+    { label: "薪資管理", href: "/payroll", icon: "💼" },
     { label: "帳戶管理", href: "/accounts", icon: "🏦" },
     { label: "借貸管理", href: "/lending", icon: "🤝" },
     { label: "年度報告", href: "/reports", icon: "📊" },

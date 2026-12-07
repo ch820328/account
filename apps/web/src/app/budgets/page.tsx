@@ -2,32 +2,35 @@
 
 import { useState } from "react";
 import { TopBar } from "@/components/TopBar";
+import { SkeletonBudgetsPage } from "@/components/Skeleton";
 import { useAuthGuard } from "@/lib/use-auth-guard";
 import { usePersistentTab } from "@/lib/use-persistent-tab";
 import { trpc } from "@/lib/trpc";
 import { Amount } from "@/components/Amount";
 import { BudgetModal } from "@/components/forecast/BudgetModal";
 import { MasterBudgetMatrix } from "@/components/forecast/MasterBudgetMatrix";
-import { CategoryEnvelopes } from "@/components/forecast/CategoryEnvelopes";
-import { BudgetsTab } from "@/components/forecast/BudgetsTab";
+import { DailyAmortizedExpenseModal } from "@/components/forecast/DailyAmortizedExpenseModal";
+import { MajorCategoryBudgetsManager } from "@/components/forecast/MajorCategoryBudgetsManager";
 import type { BudgetItem, ForecastAccount } from "@/components/forecast/types";
 
-const VALID_BUDGET_TABS = ["matrix", "envelopes", "settings"] as const;
+const VALID_BUDGET_TABS = ["allocation", "categories", "tax", "matrix"] as const;
+type BudgetTab = (typeof VALID_BUDGET_TABS)[number];
 
 export default function BudgetsPage() {
   const { ready } = useAuthGuard();
   const utils = trpc.useUtils();
 
   const [targetYear, setTargetYear] = useState<number>(() => new Date().getFullYear());
-  const [activeTab, setActiveTab] = usePersistentTab<"matrix" | "envelopes" | "settings">(
-    "tab:budgets_view",
+  const [activeTab, setActiveTab] = usePersistentTab<BudgetTab>(
+    "tab:budgets_view_v4",
     VALID_BUDGET_TABS,
-    "matrix"
+    "allocation"
   );
 
   // Modal states
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<BudgetItem | null>(null);
+  const [dailyModalOpen, setDailyModalOpen] = useState(false);
 
   // Queries
   const budgetsQuery = trpc.annualBudgets.list.useQuery(
@@ -44,6 +47,7 @@ export default function BudgetsPage() {
       await Promise.all([
         utils.annualBudgets.list.invalidate(),
         utils.annualBudgets.cashflowProjection.invalidate(),
+        utils.budgets.list.invalidate(),
       ]);
       setModalOpen(false);
       setEditingItem(null);
@@ -55,6 +59,7 @@ export default function BudgetsPage() {
       await Promise.all([
         utils.annualBudgets.list.invalidate(),
         utils.annualBudgets.cashflowProjection.invalidate(),
+        utils.budgets.list.invalidate(),
       ]);
       setModalOpen(false);
       setEditingItem(null);
@@ -66,15 +71,16 @@ export default function BudgetsPage() {
       await Promise.all([
         utils.annualBudgets.list.invalidate(),
         utils.annualBudgets.cashflowProjection.invalidate(),
+        utils.budgets.list.invalidate(),
       ]);
     },
   });
 
-  if (!ready) {
+  if (!ready || (budgetsQuery.isLoading && !budgetsQuery.data)) {
     return (
       <>
         <TopBar />
-        <div className="container muted" style={{ padding: 24 }}>載入中…</div>
+        <SkeletonBudgetsPage />
       </>
     );
   }
@@ -88,6 +94,18 @@ export default function BudgetsPage() {
   const majorCategoryEnvelopes = budgetsQuery.data?.majorCategoryEnvelopes ?? [];
 
   const remainingMonths = safeToSpend?.remainingMonths ?? Math.max(1, 12 - currentMonthIdx + 1);
+
+  const dailyAmortized = safeToSpend?.dailyAmortized;
+  const isLeap = (targetYear % 4 === 0 && targetYear % 100 !== 0) || (targetYear % 400 === 0);
+  const daysInYear = dailyAmortized?.daysInYear ?? (isLeap ? 366 : 365);
+  const totalAnnualBudgetMinor = BigInt(safeToSpend?.totalAnnualBudgetMinor || "0");
+  const dailyBudgetMinor = dailyAmortized?.dailyBudgetMinor
+    ? BigInt(dailyAmortized.dailyBudgetMinor)
+    : daysInYear > 0 ? totalAnnualBudgetMinor / BigInt(daysInYear) : 0n;
+  const elapsedDays = dailyAmortized?.elapsedDays ?? 0;
+  const elapsedAmortizedSpentMinor = dailyAmortized?.elapsedAmortizedSpentMinor
+    ? BigInt(dailyAmortized.elapsedAmortizedSpentMinor)
+    : dailyBudgetMinor * BigInt(elapsedDays);
 
   function handleStartAdd() {
     setEditingItem(null);
@@ -105,7 +123,9 @@ export default function BudgetsPage() {
     name: string;
     icon: string;
     annualAmount: string;
+    currency?: string;
     allocationType: "rolling" | "fixed_months";
+    fundingSource: "salary" | "bonus" | "stock";
     targetMonths?: string;
     accountId?: string | null;
     categoryId?: string | null;
@@ -119,7 +139,9 @@ export default function BudgetsPage() {
         name: data.name,
         icon: data.icon,
         annualAmount: data.annualAmount,
+        currency: data.currency,
         allocationType: data.allocationType,
+        fundingSource: data.fundingSource,
         targetMonths: data.targetMonths,
         accountId: data.accountId,
         categoryId: data.categoryId,
@@ -132,7 +154,9 @@ export default function BudgetsPage() {
         name: data.name,
         icon: data.icon,
         annualAmount: data.annualAmount,
+        currency: data.currency,
         allocationType: data.allocationType,
+        fundingSource: data.fundingSource,
         targetMonths: data.targetMonths,
         accountId: data.accountId,
         categoryId: data.categoryId,
@@ -158,29 +182,45 @@ export default function BudgetsPage() {
           }}
         >
           <div>
-            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+              <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, whiteSpace: "nowrap", flexShrink: 0 }}>
                 📋 年度預算與固定開銷管理
               </h1>
-              <select
-                value={targetYear}
-                onChange={(e) => setTargetYear(Number(e.target.value))}
+              {/* Year Switcher (pill style matching previous month switcher) */}
+              <div
                 style={{
-                  fontSize: 14,
-                  fontWeight: 600,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 10,
+                  background: "rgba(0, 0, 0, 0.35)",
+                  border: "1px solid rgba(255, 255, 255, 0.12)",
+                  borderRadius: 8,
                   padding: "4px 10px",
-                  borderRadius: 6,
-                  background: "rgba(255,255,255,0.06)",
-                  border: "1px solid var(--border)",
-                  color: "var(--fg)",
+                  flexShrink: 0,
                 }}
               >
-                {[2025, 2026, 2027].map((y) => (
-                  <option key={y} value={y}>
-                    {y} 年度
-                  </option>
-                ))}
-              </select>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  style={{ padding: "2px 8px", fontSize: 13 }}
+                  onClick={() => setTargetYear((y) => y - 1)}
+                  aria-label="上一年"
+                >
+                  ◀
+                </button>
+                <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 15, whiteSpace: "nowrap" }}>
+                  📅 對照年份：{targetYear}
+                </span>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  style={{ padding: "2px 8px", fontSize: 13 }}
+                  onClick={() => setTargetYear((y) => y + 1)}
+                  aria-label="下一年"
+                >
+                  ▶
+                </button>
+              </div>
             </div>
             <p style={{ color: "var(--muted)", margin: "6px 0 0", fontSize: 13, maxWidth: 1080 }}>
               扣除已過月份實支與後續已排定之固定開銷，精準掌握<strong>「後續剩下可花」</strong>安全額度；並按<strong>食、衣、住、行、育、樂</strong>六大分類歸納管理 12 個月預算排程。
@@ -208,6 +248,47 @@ export default function BudgetsPage() {
             marginBottom: 20,
           }}
         >
+          {/* Card 1: Daily Amortized Living Cost (Hero Card) */}
+          <div
+            className="ff3-card"
+            onClick={() => setDailyModalOpen(true)}
+            style={{
+              cursor: "pointer",
+              padding: "16px 18px",
+              borderLeft: "4px solid #f59e0b",
+              background: "linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(0,0,0,0.25) 100%)",
+              boxShadow: "0 4px 16px rgba(245, 158, 11, 0.08)",
+              transition: "transform 0.15s ease",
+            }}
+            title="點擊查看每日生活成本與各分類每日均攤明細"
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+              <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700 }}>
+                ☀️ 每日預期生活成本
+              </div>
+              <span
+                style={{
+                  fontSize: 10,
+                  fontWeight: 700,
+                  background: "rgba(245, 158, 11, 0.25)",
+                  color: "#fef3c7",
+                  padding: "2px 6px",
+                  borderRadius: 4,
+                  border: "1px solid rgba(245, 158, 11, 0.4)",
+                }}
+              >
+                點開看明細 🔍
+              </span>
+            </div>
+            <div style={{ fontSize: 22, fontWeight: 900, fontFamily: "monospace", color: "#fbbf24" }}>
+              <Amount value={dailyBudgetMinor} currency="TWD" />
+              <span style={{ fontSize: 11, fontWeight: 400, color: "var(--muted)" }}> / 天</span>
+            </div>
+            <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>
+              今年已過 {elapsedDays} 天 · 累計已花 <span style={{ color: "#38bdf8", fontWeight: 700 }}><Amount value={elapsedAmortizedSpentMinor} currency="TWD" /></span>
+            </div>
+          </div>
+
           <div
             className="ff3-card"
             style={{
@@ -305,44 +386,74 @@ export default function BudgetsPage() {
           </div>
         </div>
 
-        {/* View Switcher Tabs */}
+        {/* View Switcher Tabs (4 Equal-Width Annual Tabs) */}
         <div
           style={{
-            display: "flex",
-            gap: 8,
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+            gap: 10,
             marginBottom: 18,
-            borderBottom: "1px solid var(--border)",
-            paddingBottom: 10,
-            overflowX: "auto",
           }}
         >
-          <button
-            type="button"
-            className={`chip${activeTab === "matrix" ? " chip-on" : ""}`}
-            onClick={() => setActiveTab("matrix")}
-            style={{ fontSize: 13, padding: "6px 18px", fontWeight: 600 }}
-          >
-            📅 一年 12 個月預算全景總表
-          </button>
-          <button
-            type="button"
-            className={`chip${activeTab === "envelopes" ? " chip-on" : ""}`}
-            onClick={() => setActiveTab("envelopes")}
-            style={{ fontSize: 13, padding: "6px 18px", fontWeight: 600 }}
-          >
-            🌳 六大項預算與後續剩餘可花 (食衣住行育樂)
-          </button>
-          <button
-            type="button"
-            className={`chip${activeTab === "settings" ? " chip-on" : ""}`}
-            onClick={() => setActiveTab("settings")}
-            style={{ fontSize: 13, padding: "6px 18px", fontWeight: 600 }}
-          >
-            ⚙️ 各項目詳細設定與執行進度 ({budgetItems.length})
-          </button>
+          {(
+            [
+              { id: "allocation", label: "🌊 年度預算分配" },
+              { id: "categories", label: "🛠️ 年度大類預算設定" },
+              { id: "tax", label: "🧾 年度所得稅試算" },
+              { id: "matrix", label: `📅 年度固定開銷總表 (${budgetItems.length})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={`chip${activeTab === tab.id ? " chip-on" : ""}`}
+              onClick={() => setActiveTab(tab.id)}
+              style={{
+                width: "100%",
+                fontSize: 14,
+                padding: "12px 14px",
+                fontWeight: 700,
+                borderRadius: 10,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 6,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
-        {/* Tab 1: Master 12-Month Matrix */}
+        {/* Tab 1: Annual 3-Pool Budget Allocation + Sankey Flow */}
+        {activeTab === "allocation" && (
+          <MajorCategoryBudgetsManager
+            targetYear={targetYear}
+            onSelectYear={setTargetYear}
+            section="allocation"
+          />
+        )}
+
+        {/* Tab 2: Annual Major Category Budgets & Dynamic Allocation */}
+        {activeTab === "categories" && (
+          <MajorCategoryBudgetsManager
+            targetYear={targetYear}
+            onSelectYear={setTargetYear}
+            section="categories"
+          />
+        )}
+
+        {/* Tab 3: Standalone Annual Taiwan Income Tax Estimator */}
+        {activeTab === "tax" && (
+          <MajorCategoryBudgetsManager
+            targetYear={targetYear}
+            onSelectYear={setTargetYear}
+            section="tax"
+          />
+        )}
+
+        {/* Tab 4: Annual Fixed Expense Master Matrix */}
         {activeTab === "matrix" && (
           <MasterBudgetMatrix
             targetYear={targetYear}
@@ -355,32 +466,6 @@ export default function BudgetsPage() {
             }}
             onSettled={() => {
               budgetsQuery.refetch();
-            }}
-          />
-        )}
-
-        {/* Tab 2: 6 Major Categories (食、衣、住、行、育、樂) Envelopes */}
-        {activeTab === "envelopes" && (
-          <CategoryEnvelopes
-            envelopes={majorCategoryEnvelopes}
-            budgetItems={budgetItems}
-            currentMonthIdx={currentMonthIdx}
-            remainingMonths={remainingMonths}
-            onStartEdit={handleStartEdit}
-            onStartAdd={handleStartAdd}
-          />
-        )}
-
-        {/* Tab 3: Item Cards Settings & Execution Progress */}
-        {activeTab === "settings" && (
-          <BudgetsTab
-            isLoading={budgetsQuery.isLoading}
-            budgetItems={budgetItems}
-            isDeleting={deleteMutation.isPending}
-            onStartAdd={handleStartAdd}
-            onStartEdit={handleStartEdit}
-            onDelete={async (id) => {
-              await deleteMutation.mutateAsync({ id });
             }}
           />
         )}
@@ -401,6 +486,20 @@ export default function BudgetsPage() {
         onSubmit={handleSubmitBudget}
         onDelete={async (id) => {
           await deleteMutation.mutateAsync({ id });
+        }}
+      />
+      {/* Daily Amortized Expense Breakdown Modal */}
+      <DailyAmortizedExpenseModal
+        isOpen={dailyModalOpen}
+        onClose={() => setDailyModalOpen(false)}
+        targetYear={targetYear}
+        totalAnnualBudgetMinor={totalAnnualBudgetMinor}
+        dailyAmortized={dailyAmortized}
+        budgetItems={budgetItems}
+        majorCategoryEnvelopes={majorCategoryEnvelopes}
+        onStartEdit={(item) => {
+          setDailyModalOpen(false);
+          handleStartEdit(item);
         }}
       />
     </>

@@ -14,6 +14,7 @@ import { convert, fromDecimal, money, multiply } from "@acc/money";
 import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import { getAccountBalances } from "./balances";
 import { getBaseCurrency } from "./currency";
+import { getTaipeiDateIso, getTaipeiDateParts } from "./dates";
 import { signedLedgerAmount, type LoanLedgerKind } from "./lending";
 
 export interface NetWorthBreakdown {
@@ -65,7 +66,7 @@ export async function latestFxRates(
   const base = getBaseCurrency();
   const asOfStr = asOf
     ? asOf instanceof Date
-      ? asOf.toISOString().slice(0, 10)
+      ? getTaipeiDateIso(asOf)
       : asOf
     : undefined;
 
@@ -297,9 +298,10 @@ export async function computeNetWorth(
     cashflowByCurrency.set(row.currency, entry);
   }
 
-  const todayIso = now.toISOString().slice(0, 10);
-  const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  const endOfMonthIso = `${endOfMonth.getFullYear()}-${String(endOfMonth.getMonth() + 1).padStart(2, "0")}-${String(endOfMonth.getDate()).padStart(2, "0")}`;
+  const todayIso = getTaipeiDateIso(now);
+  const nowParts = getTaipeiDateParts(now);
+  const endOfMonthDay = new Date(Date.UTC(nowParts.year, nowParts.month, 0)).getUTCDate();
+  const endOfMonthIso = `${nowParts.year}-${String(nowParts.month).padStart(2, "0")}-${String(endOfMonthDay).padStart(2, "0")}`;
 
   for (const rule of activeRecurring) {
     // Only project rules whose next execution date is still upcoming in the current month.

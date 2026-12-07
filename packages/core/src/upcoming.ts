@@ -24,12 +24,15 @@ export interface UpcomingItem {
   name: string;
   kind: UpcomingKind;
   amountMinor: bigint;
+  grossAmountMinor?: bigint;
   currency: string;
   note?: string;
   sourceAccountId?: string;
   transferAccountId?: string;
   categoryId?: string;
   ruleId?: string;
+  loanScheduleId?: string;
+  installmentScheduleId?: string;
   autoCommit?: boolean;
   paid?: boolean;
 }
@@ -134,13 +137,18 @@ export async function upcomingScheduled(
     }
     for (const p of profiles) {
       let curDate = p.nextRunDate;
+      const totals = sumPayrollLines(byProfile.get(p.id) ?? []);
       while (curDate <= end) {
+        // 儀表板與預估現金流顯示「實領入帳淨額（Net Pay）」，避免使用者誤會總額為實質進帳收入
         items.push({
           date: curDate,
           name: p.name,
           kind: "income",
-          amountMinor: sumPayrollLines(byProfile.get(p.id) ?? []).netMinor,
+          amountMinor: totals.netMinor, // 實領金額 (Net Pay)
+          grossAmountMinor: totals.earningsMinor, // 應發總額保留給所得稅計算
           currency: p.currency,
+          sourceAccountId: p.depositAccountId,
+          note: `應發總額：$${(Number(totals.earningsMinor) / 100).toLocaleString()}，扣除總額：$${(Number(totals.deductionsMinor) / 100).toLocaleString()}`,
         });
         curDate = computeNextDateIso(curDate, "monthly", 1, p.dayOfMonth);
       }
@@ -165,6 +173,7 @@ export async function upcomingScheduled(
         currency: i.currency,
         sourceAccountId: i.accountId,
         categoryId: i.categoryId || undefined,
+        installmentScheduleId: i.id,
       });
       completed++;
       curDate = computeNextDateIso(curDate, "monthly", 1, i.dayOfMonth);
@@ -221,7 +230,7 @@ export async function upcomingScheduled(
       
       const adjustments = adjustmentsBySchedule.get(l.id) ?? [];
       const acctBalance = balances.find(b => b.accountId === l.liabilityAccountId);
-      const currentOwed = acctBalance ? (acctBalance.balanceMinor * -1n) : 0n;
+      const currentOwed = acctBalance ? acctBalance.balanceMinor : 0n;
 
       while (curDate <= end) {
         if (total != null && completed >= total) break;
@@ -233,6 +242,7 @@ export async function upcomingScheduled(
           currency: l.currency,
           note: "貸款還款",
           sourceAccountId: l.sourceAccountId,
+          loanScheduleId: l.id,
         });
         completed++;
         curDate = computeNextDateIso(curDate, "monthly", 1, l.dayOfMonth);

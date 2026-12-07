@@ -115,27 +115,53 @@ export async function generateDueRecurringTransactions(
       weekday: rule.weekday,
     };
 
-    // Atomic per rule: all due postings + the next-run advance commit together,
-    // so a crash can't post without advancing (which would double-post on retry).
+    // Atomic per rule: acquire row-level lock + idempotency guard so concurrent
+    // workers or retries can never double-post the same recurring occurrence.
     await db.transaction(async (tx) => {
-      let runDate = rule.nextRunDate;
-      while (runDate <= asOf) {
-        if (rule.endDate && runDate > rule.endDate) break;
+      const [fresh] = await tx
+        .select()
+        .from(recurringRules)
+        .where(eq(recurringRules.id, rule.id))
+        .for("update")
+        .limit(1);
 
-        await tx.insert(transactions).values({
-          userId: rule.userId,
-          accountId: rule.accountId,
-          transferAccountId: rule.kind === "transfer" ? rule.transferAccountId : null,
-          categoryId: rule.kind === "transfer" ? null : rule.categoryId,
-          type: rule.kind,
-          amountMinor: rule.amountMinor,
-          currency: rule.currency,
-          occurredAt: parseIsoDate(runDate),
-          note: rule.note ?? rule.name,
-          source: "recurring",
-          recurringRuleId: rule.id,
-        });
-        created += 1;
+      if (!fresh || !fresh.active || !fresh.autoCommit || fresh.nextRunDate > asOf) {
+        return;
+      }
+
+      let runDate = fresh.nextRunDate;
+      while (runDate <= asOf) {
+        if (fresh.endDate && runDate > fresh.endDate) break;
+
+        const occurredAt = parseIsoDate(runDate);
+        const [existingTx] = await tx
+          .select({ id: transactions.id })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.recurringRuleId, fresh.id),
+              eq(transactions.occurredAt, occurredAt),
+              eq(transactions.source, "recurring"),
+            ),
+          )
+          .limit(1);
+
+        if (!existingTx) {
+          await tx.insert(transactions).values({
+            userId: fresh.userId,
+            accountId: fresh.accountId,
+            transferAccountId: fresh.kind === "transfer" ? fresh.transferAccountId : null,
+            categoryId: fresh.kind === "transfer" ? null : fresh.categoryId,
+            type: fresh.kind,
+            amountMinor: fresh.amountMinor,
+            currency: fresh.currency,
+            occurredAt,
+            note: fresh.note ?? fresh.name,
+            source: "recurring",
+            recurringRuleId: fresh.id,
+          });
+          created += 1;
+        }
 
         runDate = advanceRecurringDate(runDate, schedule);
       }
@@ -143,7 +169,7 @@ export async function generateDueRecurringTransactions(
       await tx
         .update(recurringRules)
         .set({ nextRunDate: runDate })
-        .where(eq(recurringRules.id, rule.id));
+        .where(eq(recurringRules.id, fresh.id));
     });
   }
 

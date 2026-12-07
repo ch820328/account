@@ -6,6 +6,8 @@ import { createPortal } from "react-dom";
 export interface DatePickerProps {
   value: string; // "YYYY-MM-DD"
   onChange: (value: string) => void;
+  displayValue?: string;
+  fullWidth?: boolean;
   placeholder?: string;
   isDirty?: boolean;
   disabled?: boolean;
@@ -23,6 +25,8 @@ const MONTH_NAMES = [
 export function DatePicker({
   value,
   onChange,
+  displayValue,
+  fullWidth = false,
   placeholder = "選擇日期",
   isDirty = false,
   disabled = false,
@@ -193,7 +197,7 @@ export function DatePicker({
   };
 
   return (
-    <div style={{ position: "relative", display: "inline-block", ...style }}>
+    <div style={{ position: "relative", display: fullWidth ? "block" : "inline-block", width: fullWidth ? "100%" : undefined, ...style }}>
       {/* Trigger Button */}
       <button
         ref={triggerRef}
@@ -203,8 +207,10 @@ export function DatePicker({
         style={{
           display: "inline-flex",
           alignItems: "center",
+          width: fullWidth ? "100%" : undefined,
+          height: fullWidth ? 34 : undefined,
           gap: 6,
-          padding: "5px 9px",
+          padding: fullWidth ? "5px 10px" : "5px 9px",
           background: isDirty ? "rgba(59, 130, 246, 0.12)" : "rgba(255, 255, 255, 0.04)",
           border: isDirty
             ? "1px solid var(--accent, #398bf7)"
@@ -214,8 +220,8 @@ export function DatePicker({
           borderRadius: 6,
           color: value ? "var(--text, #e2e8f0)" : "var(--muted, #8b99a8)",
           fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-          fontSize: 12,
-          fontWeight: 500,
+          fontSize: fullWidth ? 13 : 12,
+          fontWeight: fullWidth ? 700 : 500,
           cursor: disabled ? "not-allowed" : "pointer",
           outline: "none",
           transition: "all 0.15s ease",
@@ -252,7 +258,7 @@ export function DatePicker({
           <line x1="8" y1="2" x2="8" y2="6" />
           <line x1="3" y1="10" x2="21" y2="10" />
         </svg>
-        <span>{value || placeholder}</span>
+        <span>{displayValue ?? (value || placeholder)}</span>
       </button>
 
       {/* Popover via Portal */}

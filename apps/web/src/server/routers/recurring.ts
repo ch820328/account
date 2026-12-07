@@ -1,5 +1,5 @@
 import { FREQUENCIES, recurringRules, transactions } from "@acc/db";
-import { initialNextRunDate } from "@acc/core";
+import { getTaipeiMonthKey, initialNextRunDate } from "@acc/core";
 import { fromDecimal } from "@acc/money";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, lte } from "drizzle-orm";
@@ -336,7 +336,7 @@ export const recurringRouter = router({
         );
 
       for (const t of existing) {
-        const d = t.occurredAt instanceof Date ? t.occurredAt.toISOString().slice(0, 7) : String(t.occurredAt).slice(0, 7);
+        const d = getTaipeiMonthKey(t.occurredAt);
         if (d === monthPrefix) {
           await ctx.db.delete(transactions).where(eq(transactions.id, t.id));
         }

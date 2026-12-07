@@ -1,5 +1,13 @@
 import { accounts, loanPaymentSchedules, loanPaymentTiers, loanRateAdjustments, forecastSettings, transactions, categories } from "@acc/db";
-import { firstLoanPaymentDate, simulateLoanPrepayment, totalAdjustmentForPeriod, parseIsoDate, todayIsoDate } from "@acc/core";
+import {
+  firstLoanPaymentDate,
+  getLoanCurrentOwed,
+  getTaipeiDateIso,
+  simulateLoanPrepayment,
+  totalAdjustmentForPeriod,
+  parseIsoDate,
+  todayIsoDate,
+} from "@acc/core";
 import { fromDecimal } from "@acc/money";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, inArray, gte, lte, or } from "drizzle-orm";
@@ -410,7 +418,7 @@ export const loanPaymentsRouter = router({
         .limit(1);
       if (!schedule) throw new TRPCError({ code: "NOT_FOUND", message: "找不到還款計畫" });
 
-      const currentOwed = await getCurrentOwed(ctx.db, ctx.user.id, schedule.liabilityAccountId);
+      const currentOwed = await getLoanCurrentOwed(ctx.db, ctx.user.id, schedule.liabilityAccountId);
 
       const [settings] = await ctx.db
         .select({ loanBaseRate: forecastSettings.loanBaseRate })
@@ -509,7 +517,7 @@ export const loanPaymentsRouter = router({
         throw new TRPCError({ code: "BAD_REQUEST", message: "提前還本金額必須大於 0" });
       }
 
-      const currentOwed = await getCurrentOwed(ctx.db, ctx.user.id, schedule.liabilityAccountId);
+      const currentOwed = await getLoanCurrentOwed(ctx.db, ctx.user.id, schedule.liabilityAccountId);
       if (prepaymentMinor > currentOwed && currentOwed > 0n) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -680,7 +688,7 @@ export const loanPaymentsRouter = router({
         detailedList.push({
           id: tx.id,
           loanName,
-          occurredAt: tx.occurredAt.toISOString().slice(0, 10),
+          occurredAt: getTaipeiDateIso(tx.occurredAt),
           month: m,
           amountMinor: tx.amountMinor.toString(),
           currency: tx.currency,
@@ -718,48 +726,3 @@ export const loanPaymentsRouter = router({
       };
     }),
 });
-
-async function getCurrentOwed(db: any, userId: string, liabilityAccountId: string): Promise<bigint> {
-  const [acct] = await db
-    .select({ openingBalanceMinor: accounts.openingBalanceMinor })
-    .from(accounts)
-    .where(and(eq(accounts.id, liabilityAccountId), eq(accounts.userId, userId)))
-    .limit(1);
-  let currentOwed = acct ? acct.openingBalanceMinor : 0n;
-
-  const txs = await db
-    .select({
-      accountId: transactions.accountId,
-      transferAccountId: transactions.transferAccountId,
-      type: transactions.type,
-      amountMinor: transactions.amountMinor,
-      transferAmountMinor: transactions.transferAmountMinor,
-    })
-    .from(transactions)
-    .where(
-      and(
-        eq(transactions.userId, userId),
-        or(
-          eq(transactions.accountId, liabilityAccountId),
-          eq(transactions.transferAccountId, liabilityAccountId)
-        )
-      )
-    );
-
-  for (const tx of txs) {
-    if (tx.accountId === liabilityAccountId) {
-      if (tx.type === "transfer" || tx.type === "expense") {
-        currentOwed += tx.amountMinor;
-      } else if (tx.type === "income") {
-        currentOwed -= tx.amountMinor;
-      }
-    }
-    if (tx.transferAccountId === liabilityAccountId) {
-      const amt = tx.transferAmountMinor !== null && tx.transferAmountMinor !== undefined
-        ? tx.transferAmountMinor
-        : tx.amountMinor;
-      currentOwed -= amt;
-    }
-  }
-  return currentOwed < 0n ? 0n : currentOwed;
-}

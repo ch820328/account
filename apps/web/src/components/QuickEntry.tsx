@@ -534,8 +534,6 @@ export function QuickEntry({ onDone }: { onDone?: () => void }) {
               外幣幣別
               <select style={{ fontSize: 12, padding: "4px 8px" }} value={foreignCurrency} onChange={(e) => setForeignCurrency(e.target.value)}>
                 <option value="USD">USD</option>
-                <option value="JPY">JPY</option>
-                <option value="HKD">HKD</option>
               </select>
             </label>
             <label style={{ fontSize: 11 }}>
@@ -562,16 +560,84 @@ export function QuickEntry({ onDone }: { onDone?: () => void }) {
       </div>
 
       <div style={{ marginTop: 2, marginBottom: 12 }}>
-        <label style={{ fontSize: 12, color: "var(--muted)", display: "flex", alignItems: "center", gap: 8 }}>
-          <span>📎 附加單據 / PDF (選填)：</span>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,.jpg,.jpeg,.png,.webp,.heic"
-            style={{ fontSize: 12, color: "var(--fg)" }}
-            onChange={(e) => setAttachmentFile(e.target.files?.[0] || null)}
-          />
-        </label>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,.jpg,.jpeg,.png,.webp,.heic"
+          style={{ display: "none" }}
+          onChange={(e) => setAttachmentFile(e.target.files?.[0] || null)}
+        />
+        {!attachmentFile ? (
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "6px 12px",
+              background: "rgba(255, 255, 255, 0.03)",
+              border: "1px dashed rgba(255, 255, 255, 0.2)",
+              borderRadius: 6,
+              color: "var(--muted)",
+              fontSize: 12,
+              cursor: "pointer",
+              transition: "all 0.15s ease",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.borderColor = "var(--accent)";
+              e.currentTarget.style.color = "var(--accent)";
+              e.currentTarget.style.background = "rgba(79, 140, 255, 0.05)";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.borderColor = "rgba(255, 255, 255, 0.2)";
+              e.currentTarget.style.color = "var(--muted)";
+              e.currentTarget.style.background = "rgba(255, 255, 255, 0.03)";
+            }}
+          >
+            <span>📎</span>
+            <span>附加單據 / 發票 (選填)</span>
+          </button>
+        ) : (
+          <div
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "5px 10px",
+              background: "rgba(79, 140, 255, 0.08)",
+              border: "1px solid rgba(79, 140, 255, 0.3)",
+              borderRadius: 6,
+              fontSize: 12,
+            }}
+          >
+            <span>📄</span>
+            <span style={{ maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--fg)", fontWeight: 500 }}>
+              {attachmentFile.name}
+            </span>
+            <span style={{ fontSize: 11, color: "var(--muted)" }}>
+              ({(attachmentFile.size / 1024 / 1024).toFixed(2)} MB)
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setAttachmentFile(null);
+                if (fileInputRef.current) fileInputRef.current.value = "";
+              }}
+              style={{
+                background: "none",
+                border: "none",
+                color: "var(--muted)",
+                cursor: "pointer",
+                padding: "0 2px",
+                fontSize: 12,
+              }}
+              title="移除"
+            >
+              ✕
+            </button>
+          </div>
+        )}
       </div>
 
       {error && <div className="error">{error}</div>}

@@ -154,26 +154,111 @@ export default function AttachmentsPage() {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  required
                   accept=".pdf,.jpg,.jpeg,.png,.webp,.heic"
+                  style={{ display: "none" }}
                   onChange={(e) => {
                     const file = e.target.files?.[0] || null;
                     setSelectedFile(file);
                     if (file && !uploadNote) {
-                      // Pre-fill note suggestion from filename without extension
                       const baseName = file.name.replace(/\.[^/.]+$/, "");
                       setUploadNote(baseName);
                     }
                   }}
-                  style={{
-                    width: "100%",
-                    padding: "8px 12px",
-                    background: "rgba(0,0,0,0.2)",
-                    border: "1px solid var(--border)",
-                    borderRadius: 6,
-                    fontSize: 13,
-                  }}
                 />
+                {!selectedFile ? (
+                  <div
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const file = e.dataTransfer.files?.[0];
+                      if (file) {
+                        setSelectedFile(file);
+                        if (!uploadNote) {
+                          setUploadNote(file.name.replace(/\.[^/.]+$/, ""));
+                        }
+                      }
+                    }}
+                    style={{
+                      padding: "10px 14px",
+                      background: "rgba(255, 255, 255, 0.02)",
+                      border: "1px dashed rgba(255, 255, 255, 0.22)",
+                      borderRadius: 8,
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      transition: "all 0.15s ease",
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = "var(--accent)";
+                      e.currentTarget.style.background = "rgba(79, 140, 255, 0.05)";
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = "rgba(255, 255, 255, 0.22)";
+                      e.currentTarget.style.background = "rgba(255, 255, 255, 0.02)";
+                    }}
+                  >
+                    <span style={{ fontSize: 18 }}>📎</span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--accent)" }}>
+                        點擊選取檔案 或 拖曳至此
+                      </div>
+                      <div style={{ fontSize: 11, color: "var(--muted)" }}>支援 PDF, 圖片格式 (上限 25MB)</div>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      padding: "8px 12px",
+                      background: "rgba(79, 140, 255, 0.08)",
+                      border: "1px solid rgba(79, 140, 255, 0.35)",
+                      borderRadius: 8,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
+                    <span style={{ fontSize: 16 }}>📄</span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          color: "var(--fg)",
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                        title={selectedFile.name}
+                      >
+                        {selectedFile.name}
+                      </div>
+                      <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                        {(selectedFile.size / 1024 / 1024).toFixed(2)} MB
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedFile(null);
+                        if (fileInputRef.current) fileInputRef.current.value = "";
+                      }}
+                      style={{
+                        background: "rgba(255, 255, 255, 0.05)",
+                        border: "1px solid rgba(255, 255, 255, 0.1)",
+                        color: "var(--muted)",
+                        borderRadius: 4,
+                        padding: "2px 6px",
+                        fontSize: 11,
+                        cursor: "pointer",
+                      }}
+                      title="移除檔案"
+                    >
+                      ✕ 移除
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>

@@ -14,7 +14,6 @@ interface MatrixRollingSectionProps {
   onDragLeave: (e: React.DragEvent, id: string) => void;
   onDrop: (e: React.DragEvent, id: string, allocationType: "fixed_months" | "rolling") => void;
   onAutoSort: (allocationType: "fixed_months" | "rolling", sortBy: "months" | "amount" | "name") => void;
-  onMove: (id: string, allocationType: "fixed_months" | "rolling", direction: "up" | "down") => void;
   onStartEdit?: (item: BudgetItem) => void;
   onDelete?: (id: string) => Promise<void>;
   onOpenBillModal: (item: BudgetItem) => void;
@@ -32,7 +31,6 @@ export function MatrixRollingSection({
   onDragLeave,
   onDrop,
   onAutoSort,
-  onMove,
   onStartEdit,
   onDelete,
   onOpenBillModal,
@@ -117,7 +115,7 @@ export function MatrixRollingSection({
         </td>
       </tr>
 
-      {rollingItems.map((b, idx) => {
+      {rollingItems.map((b) => {
         const annual = Number(b.annualAmountMinor) / 100;
         const baseMonthly = Math.round(annual / 12);
 
@@ -150,7 +148,6 @@ export function MatrixRollingSection({
                 >
                   ⠿
                 </span>
-                <span>{b.icon || "🔄"}</span>
                 <span>{b.name}</span>
               </div>
               <div
@@ -158,7 +155,7 @@ export function MatrixRollingSection({
                   fontSize: 11,
                   color: "var(--muted)",
                   marginTop: 3,
-                  paddingLeft: 24,
+                  paddingLeft: 18,
                   display: "flex",
                   alignItems: "center",
                   gap: 6,
@@ -292,38 +289,42 @@ export function MatrixRollingSection({
 
               if (isActual && val > 0) {
                 const isUnpaidCredit = m.hasUnpaidCredit || m.isPaid === false;
+                const isCreditCell = Boolean(isUnpaidCredit || m.txDateNote);
                 const diffMonth = Math.round(val - baseMonthly);
 
                 return (
                   <td
                     key={m.month}
-                    onClick={async () => {
-                      if (!m.transactionId || !onTogglePaid) return;
-                      const actionText = isUnpaidCredit ? "標記為已付清" : "還原為待扣繳";
-                      const msg = isUnpaidCredit
-                        ? `此筆信用卡款項「${b.name}」（$${val.toLocaleString()}${m.txDateNote ? `，${m.txDateNote}` : ""}）是否已隨帳單自銀行帳戶扣繳付清？`
-                        : `是否將「${b.name}」（$${val.toLocaleString()}）還原為待扣繳狀態？`;
-                      const confirmed = await niceConfirm(
-                        `${actionText}確認`,
-                        msg
-                      );
-                      if (confirmed) {
-                        onTogglePaid(m.transactionId, !isUnpaidCredit);
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      if (isCreditCell && m.transactionId && onTogglePaid) {
+                        const actionText = isUnpaidCredit ? "標記為已付清" : "還原為待扣繳";
+                        const msg = isUnpaidCredit
+                          ? `此筆信用卡款項「${b.name}」（$${val.toLocaleString()}${m.txDateNote ? `，${m.txDateNote}` : ""}）是否已隨帳單自銀行帳戶扣繳付清？`
+                          : `是否將「${b.name}」（$${val.toLocaleString()}）還原為待扣繳狀態？`;
+                        const confirmed = await niceConfirm(`${actionText}確認`, msg);
+                        if (confirmed) {
+                          onTogglePaid(m.transactionId, !isUnpaidCredit);
+                        }
+                        return;
                       }
+                      onOpenBillModal(b);
                     }}
                     style={{
                       padding: "4px 2px",
                       fontFamily: "monospace",
                       background: m.month === currentMonthIdx ? "rgba(99, 102, 241, 0.07)" : undefined,
-                      cursor: m.transactionId && onTogglePaid ? "pointer" : "default",
+                      cursor: "pointer",
                       textAlign: "center",
                     }}
                     title={
                       isUnpaidCredit
                         ? `💳 信用卡已出帳待繳 $${val.toLocaleString()}${m.txDateNote ? ` (${m.txDateNote})` : ""} · 尚未自銀行扣款付清 (點擊可標記為已繳款)`
-                        : `✓ 已扣款付清 $${val.toLocaleString()}${m.txDateNote ? ` (${m.txDateNote})` : ""} (預算 $${Math.round(baseMonthly).toLocaleString()}，${
+                        : isCreditCell
+                        ? `✓ 信用卡已繳清 $${val.toLocaleString()}${m.txDateNote ? ` (${m.txDateNote})` : ""} (點擊可還原為待繳)`
+                        : `✓ 已扣款付清 $${val.toLocaleString()} (預算 $${Math.round(baseMonthly).toLocaleString()}，${
                             diffMonth > 0 ? `多花 $${diffMonth.toLocaleString()}` : diffMonth < 0 ? `省下 $${Math.abs(diffMonth).toLocaleString()}` : "符合預算"
-                          })`
+                          }) · 點擊查看帳單明細`
                     }
                   >
                     <div
@@ -386,42 +387,6 @@ export function MatrixRollingSection({
 
             <td style={{ padding: "6px 4px", textAlign: "center" }}>
               <div style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={idx === 0}
-                  onClick={() => onMove(b.id, "rolling", "up")}
-                  style={{
-                    fontSize: 10,
-                    padding: "2px 4px",
-                    minWidth: 20,
-                    height: 22,
-                    opacity: idx === 0 ? 0.2 : 0.85,
-                    cursor: idx === 0 ? "default" : "pointer",
-                    lineHeight: 1,
-                  }}
-                  title="往上移動順序"
-                >
-                  ▲
-                </button>
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={idx === rollingItems.length - 1}
-                  onClick={() => onMove(b.id, "rolling", "down")}
-                  style={{
-                    fontSize: 10,
-                    padding: "2px 4px",
-                    minWidth: 20,
-                    height: 22,
-                    opacity: idx === rollingItems.length - 1 ? 0.2 : 0.85,
-                    cursor: idx === rollingItems.length - 1 ? "default" : "pointer",
-                    lineHeight: 1,
-                  }}
-                  title="往下移動順序"
-                >
-                  ▼
-                </button>
                 <button
                   type="button"
                   className="btn ghost"

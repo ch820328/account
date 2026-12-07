@@ -23,8 +23,6 @@ export function isLiabilityType(type: string): boolean {
 export const SUPPORTED_CURRENCIES = [
   "TWD",
   "USD",
-  "JPY",
-  "HKD",
 ] as const;
 
 export const FREQUENCY_OPTIONS = ["daily", "weekly", "monthly", "yearly"] as const;
@@ -58,7 +56,7 @@ export const TRANSACTION_SOURCE_LABELS: Record<string, string | null> = {
   payroll: "薪資",
   installment: "分期",
   loan: "貸款",
-  rsu: "RSU",
+  rsu: "GSU",
 };
 
 export function transactionSourceLabel(source: string | null | undefined): string | null {

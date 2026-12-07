@@ -6,10 +6,15 @@ import { useRouter } from "next/navigation";
 import { TopBar } from "@/components/TopBar";
 import { Amount } from "@/components/Amount";
 import { LineChart, DonutChart, type DonutSegment } from "@/components/Charts";
-import { Skeleton, SkeletonList } from "@/components/Skeleton";
+import { SkeletonList, SkeletonReportsPage } from "@/components/Skeleton";
+import { MonthlyReconciliationTab } from "@/components/reports/MonthlyReconciliationTab";
 import { useSession } from "@/lib/auth-client";
+import { usePersistentTab } from "@/lib/use-persistent-tab";
 import { fmt, toMajor } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
+
+const VALID_REPORT_TABS = ["monthly", "annual"] as const;
+type ReportTab = (typeof VALID_REPORT_TABS)[number];
 
 // Dual line/area chart for 12-Month Income vs Expense (Dynamic 1:1 Pixel Ratio)
 function AnnualTrendChart({
@@ -256,10 +261,27 @@ export default function ReportsPage() {
   const router = useRouter();
 
   const currentYear = useMemo(() => new Date().getFullYear(), []);
+  const currentMonthKey = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  }, []);
+  const [reportTab, setReportTab] = usePersistentTab<ReportTab>(
+    "tab:reports_view_v1",
+    VALID_REPORT_TABS,
+    "monthly",
+  );
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
   const [targetYear, setTargetYear] = useState<number>(currentYear);
   const [trendTab, setTrendTab] = useState<"dual" | "savings">("dual");
   const [openMonth, setOpenMonth] = useState<string | null>(null);
   const [hoveredCategoryIdx, setHoveredCategoryIdx] = useState<number | null>(null);
+  const [showUnscheduledCats, setShowUnscheduledCats] = useState(false);
+
+  const handleSelectMonth = (m: string) => {
+    setSelectedMonth(m);
+    const y = Number(m.slice(0, 4));
+    if (Number.isFinite(y) && y !== targetYear) setTargetYear(y);
+  };
 
   useEffect(() => {
     if (!isPending && !session?.user) router.replace("/login");
@@ -280,39 +302,54 @@ export default function ReportsPage() {
     enabled: !!session?.user,
   });
 
-  if (isPending || !session?.user) {
+  const budgetsUnscheduledQuery = trpc.budgets.list.useQuery(
+    { month: `${targetYear}-12` },
+    { enabled: !!session?.user }
+  );
+
+  if (isPending || !session?.user || (annualBreakdownQuery.isLoading && !annualBreakdownQuery.data)) {
     return (
       <>
         <TopBar />
-        <div className="container" style={{ padding: 24 }}>
-          <Skeleton width={180} height={32} style={{ marginBottom: 20 }} />
-          <SkeletonList rows={4} />
-        </div>
+        <SkeletonReportsPage />
       </>
     );
   }
 
   const base = annualBreakdownQuery.data?.baseCurrency ?? "TWD";
   const breakdown = annualBreakdownQuery.data;
+  const unscheduledSummary = budgetsUnscheduledQuery.data?.unscheduledSummary;
+  const unscheduledYtdMinor = unscheduledSummary?.ytdTotalMinor ?? 0n;
+  const unscheduledAvg3Minor = unscheduledSummary?.avg3MonthMinor ?? 0n;
+  const unscheduledTxCount = unscheduledSummary?.txCountYtd ?? 0;
 
   // Filter and prepare 12 calendar months for targetYear from history
   const allHistoryMonths = historyQuery.data?.months ?? [];
   const yearPrefix = `${targetYear}-`;
 
-  // Build full 12 months array for targetYear
+  // Build full 12 months array for targetYear with running YTD cumulative net balance (年初至當月累計結餘)
+  let runningYearNetMinor = 0n;
+  let seenAnyYearRecord = false;
   const monthsData = Array.from({ length: 12 }, (_, idx) => {
     const mNum = String(idx + 1).padStart(2, "0");
     const mKey = `${targetYear}-${mNum}`;
     const matched = allHistoryMonths.find((h) => h.month === mKey);
+    const incomeMinor = matched?.incomeMinor ?? 0n;
+    const expenseMinor = matched?.expenseMinor ?? 0n;
+    const netMinor = incomeMinor - expenseMinor;
+    const hasActivity = incomeMinor > 0n || expenseMinor > 0n;
+    if (hasActivity) seenAnyYearRecord = true;
+    runningYearNetMinor += netMinor;
 
     return {
       month: mKey,
       monthLabel: `${idx + 1} 月`,
-      incomeMinor: matched?.incomeMinor ?? 0n,
-      expenseMinor: matched?.expenseMinor ?? 0n,
-      netMinor: matched?.netMinor ?? 0n,
-      endCashMinor: matched?.endCashMinor ?? 0n,
-      hasData: Boolean(matched),
+      incomeMinor,
+      expenseMinor,
+      netMinor,
+      cumulativeNetMinor: runningYearNetMinor,
+      hasData: Boolean(matched) && hasActivity,
+      showCumulative: seenAnyYearRecord,
     };
   });
 
@@ -331,10 +368,7 @@ export default function ReportsPage() {
 
   const avgMonthlyIncome = totalIncome / BigInt(activeMonthsCount);
   const avgMonthlyExpense = totalExpense / BigInt(activeMonthsCount);
-
-  // Latest end of month cash for this year
-  const recordedMonthsDesc = [...monthsData].reverse().filter((m) => m.hasData && m.endCashMinor > 0n);
-  const latestCashMinor = recordedMonthsDesc[0]?.endCashMinor ?? 0n;
+  const avgMonthlyNet = netSavings / BigInt(activeMonthsCount);
 
   // Best & Peak months
   const maxIncomeMonth = activeMonths.reduce((best, m) => (m.incomeMinor > (best?.incomeMinor ?? 0n) ? m : best), activeMonths[0]);
@@ -416,70 +450,95 @@ export default function ReportsPage() {
         >
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ fontSize: 24 }}>📊</span>
+              <span style={{ fontSize: 24 }}>{reportTab === "monthly" ? "🧾" : "📊"}</span>
               <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>
-                {targetYear} 年度財務決算與資產報告
+                {reportTab === "monthly"
+                  ? `${selectedMonth} 月度對帳報表`
+                  : `${targetYear} 年度財務決算與資產報告`}
               </h1>
             </div>
             <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>
-              全年度收支總覽、12 個月現金流軌跡、資金結構分項與各大分類決算排行（基準幣別：{base}）
+              {reportTab === "monthly"
+                ? `單月收支核對、帳戶／信用卡帳單小計、預算實支對照與即時單筆交易編輯（基準幣別：${base}）`
+                : `全年度收支總覽、12 個月現金流軌跡、資金結構分項與各大分類決算排行（基準幣別：${base}）`}
             </div>
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            {/* Year Navigator Controls */}
-            <div
+            {reportTab === "annual" && (
+              <>
+                {/* Year Navigator Controls */}
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    background: "rgba(0, 0, 0, 0.35)",
+                    border: "1px solid rgba(255, 255, 255, 0.12)",
+                    borderRadius: 8,
+                    padding: "2px 4px",
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => setTargetYear((y) => y - 1)}
+                    style={{ padding: "4px 8px", fontSize: 12 }}
+                    title="前一年"
+                  >
+                    ◀
+                  </button>
+                  <span
+                    style={{
+                      fontSize: 14,
+                      fontWeight: 700,
+                      fontFamily: "monospace",
+                      padding: "4px 10px",
+                      color: "#38bdf8",
+                      letterSpacing: "0.5px",
+                    }}
+                  >
+                    {targetYear} 年度
+                  </span>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => setTargetYear((y) => y + 1)}
+                    style={{ padding: "4px 8px", fontSize: 12 }}
+                    title="後一年"
+                  >
+                    ▶
+                  </button>
+                </div>
+
+                {targetYear !== currentYear && (
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => setTargetYear(currentYear)}
+                    style={{ fontSize: 12, padding: "5px 10px", color: "var(--accent)" }}
+                  >
+                    回到今年 ({currentYear})
+                  </button>
+                )}
+              </>
+            )}
+
+            <Link
+              href="/audit"
+              className="btn ghost"
               style={{
+                fontSize: 12,
+                padding: "6px 12px",
+                textDecoration: "none",
                 display: "inline-flex",
                 alignItems: "center",
-                background: "rgba(0, 0, 0, 0.35)",
-                border: "1px solid rgba(255, 255, 255, 0.12)",
-                borderRadius: 8,
-                padding: "2px 4px",
+                gap: 5,
+                background: "rgba(255, 255, 255, 0.05)",
               }}
             >
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => setTargetYear((y) => y - 1)}
-                style={{ padding: "4px 8px", fontSize: 12 }}
-                title="前一年"
-              >
-                ◀
-              </button>
-              <span
-                style={{
-                  fontSize: 14,
-                  fontWeight: 700,
-                  fontFamily: "monospace",
-                  padding: "4px 10px",
-                  color: "#38bdf8",
-                  letterSpacing: "0.5px",
-                }}
-              >
-                {targetYear} 年度
-              </span>
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => setTargetYear((y) => y + 1)}
-                style={{ padding: "4px 8px", fontSize: 12 }}
-                title="後一年"
-              >
-                ▶
-              </button>
-            </div>
-
-            {targetYear !== currentYear && (
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => setTargetYear(currentYear)}
-                style={{ fontSize: 12, padding: "5px 10px", color: "var(--accent)" }}
-              >
-                回到今年 ({currentYear})
-              </button>
-            )}
+              <span>🔍</span>
+              <span>疑似重複查帳</span>
+            </Link>
 
             <Link
               href="/budgets"
@@ -500,11 +559,74 @@ export default function ReportsPage() {
           </div>
         </div>
 
-        {/* Top 4 Annual Executive KPI Metric Cards */}
+        {/* Report Mode Tabs: Monthly Reconciliation vs Annual Report */}
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+            gridTemplateColumns: "1fr 1fr",
+            gap: 8,
+            marginBottom: 18,
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setReportTab("monthly")}
+            style={{
+              padding: "10px 16px",
+              borderRadius: 10,
+              border: "1px solid",
+              borderColor: reportTab === "monthly" ? "rgba(56, 189, 248, 0.55)" : "rgba(255, 255, 255, 0.08)",
+              background: reportTab === "monthly" ? "rgba(56, 189, 248, 0.14)" : "rgba(255, 255, 255, 0.025)",
+              color: reportTab === "monthly" ? "#e0f2fe" : "var(--muted)",
+              fontSize: 14,
+              fontWeight: 700,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 8,
+            }}
+          >
+            <span>🧾</span>
+            <span>月度對帳報表（單筆編輯與對帳）</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setReportTab("annual")}
+            style={{
+              padding: "10px 16px",
+              borderRadius: 10,
+              border: "1px solid",
+              borderColor: reportTab === "annual" ? "rgba(99, 102, 241, 0.55)" : "rgba(255, 255, 255, 0.08)",
+              background: reportTab === "annual" ? "rgba(99, 102, 241, 0.16)" : "rgba(255, 255, 255, 0.025)",
+              color: reportTab === "annual" ? "#e0e7ff" : "var(--muted)",
+              fontSize: 14,
+              fontWeight: 700,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 8,
+            }}
+          >
+            <span>📊</span>
+            <span>{targetYear} 年度財務決算報告</span>
+          </button>
+        </div>
+
+        {reportTab === "monthly" ? (
+          <MonthlyReconciliationTab
+            selectedMonth={selectedMonth}
+            onChangeMonth={handleSelectMonth}
+            baseCurrency={base}
+          />
+        ) : (
+        <>
+        {/* Top Annual Executive KPI Metric Cards */}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
             gap: 14,
             marginBottom: 20,
           }}
@@ -645,7 +767,7 @@ export default function ReportsPage() {
             </div>
           </div>
 
-          {/* Card 4: Year-End Cash Position & Health Rating */}
+          {/* Card 4: Average Monthly Net Balance & Health Rating */}
           <div
             className="ff3-card"
             style={{
@@ -658,7 +780,7 @@ export default function ReportsPage() {
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <span style={{ fontSize: 13, color: "var(--muted)", fontWeight: 600 }}>
-                期末流動現金水位
+                月均淨結餘
               </span>
               <span
                 style={{
@@ -693,16 +815,157 @@ export default function ReportsPage() {
                 fontSize: 22,
                 fontWeight: 700,
                 fontFamily: "monospace",
-                color: "#60a5fa",
+                color: avgMonthlyNet >= 0n ? "#60a5fa" : "var(--expense)",
               }}
             >
-              <Amount value={latestCashMinor} currency={base} kind="auto" />
+              {avgMonthlyNet > 0n ? "+" : ""}
+              <Amount value={avgMonthlyNet} currency={base} kind="auto" />
             </div>
             <div style={{ fontSize: 12, color: "var(--muted)" }}>
-              資產帳戶活存與現金總儲備
+              依已記帳 {activeMonthsCount} 個月平均結餘計算
+            </div>
+          </div>
+
+          {/* Card 5: Annual Unscheduled (Non-Scheduled) Expenses */}
+          <div
+            className="ff3-card"
+            onClick={() => setShowUnscheduledCats((v) => !v)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") setShowUnscheduledCats((v) => !v);
+            }}
+            style={{
+              padding: "18px 20px",
+              border: showUnscheduledCats
+                ? "1px solid rgba(192, 132, 252, 0.45)"
+                : "1px solid rgba(255, 255, 255, 0.08)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+              background: "rgba(168, 85, 247, 0.06)",
+              cursor: "pointer",
+            }}
+            title="排除固定排程、房貸與所得稅後的年度非預定開銷（點擊展開各大類明細）"
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+              <span style={{ fontSize: 13, color: "#d8b4fe", fontWeight: 700 }}>
+                ✨ {targetYear} 非預定開銷
+              </span>
+              <span
+                style={{
+                  fontSize: 11,
+                  padding: "2px 6px",
+                  borderRadius: 4,
+                  fontWeight: 600,
+                  background: "rgba(168, 85, 247, 0.18)",
+                  color: "#e9d5ff",
+                  border: "1px solid rgba(192, 132, 252, 0.32)",
+                }}
+              >
+                {unscheduledTxCount} 筆 {showUnscheduledCats ? "▲" : "▾"}
+              </span>
+            </div>
+            <div
+              style={{
+                fontSize: 22,
+                fontWeight: 700,
+                fontFamily: "monospace",
+                color: "#e9d5ff",
+              }}
+            >
+              <Amount value={unscheduledYtdMinor} currency={base} />
+            </div>
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>
+              三月均 <span style={{ color: "#d8b4fe", fontWeight: 600 }}>{fmt(unscheduledAvg3Minor, base)}</span>/月
+              {totalExpense > 0n && (
+                <span> · 占總支 {((Number(unscheduledYtdMinor) / Number(totalExpense)) * 100).toFixed(0)}%</span>
+              )}
             </div>
           </div>
         </div>
+
+        {/* Optional Compact Unscheduled Category Strip + Top Transactions (toggled by clicking Card 5) */}
+        {showUnscheduledCats && (unscheduledSummary?.byCategory ?? []).length > 0 && (
+          <div
+            className="ff3-card"
+            style={{
+              padding: "14px 16px",
+              marginBottom: 20,
+              border: "1px solid rgba(192, 132, 252, 0.3)",
+              background: "rgba(168, 85, 247, 0.06)",
+            }}
+          >
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: "#e9d5ff", marginBottom: 8 }}>
+              ✨ {targetYear} 各大類非預定開銷（已排除固定排程、房貸與綜合所得稅）
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {(unscheduledSummary?.byCategory ?? []).map((row) => (
+                <div
+                  key={row.parentId}
+                  style={{
+                    padding: "6px 10px",
+                    borderRadius: 7,
+                    background: "rgba(0, 0, 0, 0.32)",
+                    border: "1px solid rgba(255, 255, 255, 0.08)",
+                    fontSize: 12,
+                    fontFamily: "monospace",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                  }}
+                >
+                  <span style={{ fontWeight: 700, color: "#f8fafc" }}>{row.parentName}</span>
+                  <strong style={{ color: "#e9d5ff" }}>{fmt(row.ytdMinor, base)}</strong>
+                  <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                    (月均 {fmt(row.avg3MonthMinor, base)} · {row.txCount}筆)
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {(unscheduledSummary?.topTransactions ?? []).length > 0 && (
+              <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px dashed rgba(192, 132, 252, 0.22)" }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: "#d8b4fe", marginBottom: 6 }}>
+                  單筆金額前 {(unscheduledSummary?.topTransactions ?? []).length} 大非預定開銷
+                </div>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fill, minmax(290px, 1fr))",
+                    gap: 6,
+                  }}
+                >
+                  {(unscheduledSummary?.topTransactions ?? []).map((tx) => (
+                    <div
+                      key={tx.id}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "5px 9px",
+                        borderRadius: 6,
+                        background: "rgba(0, 0, 0, 0.26)",
+                        border: "1px solid rgba(255, 255, 255, 0.06)",
+                        fontSize: 11.5,
+                      }}
+                    >
+                      <div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        <span style={{ color: "var(--muted)", fontFamily: "monospace", marginRight: 6 }}>{tx.date.slice(5)}</span>
+                        <span style={{ color: "#d8b4fe", marginRight: 6 }}>[{tx.parentName}]</span>
+                        <span style={{ color: "var(--fg)" }} title={tx.note}>{tx.note}</span>
+                      </div>
+                      <strong style={{ fontFamily: "monospace", color: "#e9d5ff", flexShrink: 0 }}>
+                        {fmt(tx.amountMinor, base)}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Section 1: 12-Month Annual Cashflow & Savings Rate Trends */}
         <div
@@ -1167,7 +1430,7 @@ export default function ReportsPage() {
                 </h2>
               </div>
               <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-                逐月核對實際現金資產變動、期末結存水位與當月重點消費細項
+                逐月核對收支、單月結餘、年初至今累計結餘與當月重點消費細項
               </div>
             </div>
 
@@ -1281,12 +1544,46 @@ export default function ReportsPage() {
                           {savingsRate >= 0 ? `+${savingsRate.toFixed(0)}%` : `${savingsRate.toFixed(0)}%`}
                         </div>
 
-                        <div style={{ minWidth: 120, textAlign: "right" }}>
-                          <span style={{ color: "var(--muted)", fontSize: 11, marginRight: 4 }}>月底現金</span>
-                          <span style={{ fontWeight: 600, fontFamily: "monospace", color: "#60a5fa" }}>
-                            {mo.endCashMinor > 0n ? fmt(mo.endCashMinor, base) : "—"}
+                        <div style={{ minWidth: 140, textAlign: "right" }}>
+                          <span style={{ color: "var(--muted)", fontSize: 11, marginRight: 4 }}>累計結餘</span>
+                          <span
+                            style={{
+                              fontWeight: 700,
+                              fontFamily: "monospace",
+                              color: !mo.showCumulative
+                                ? "var(--muted)"
+                                : mo.cumulativeNetMinor >= 0n
+                                  ? "#60a5fa"
+                                  : "var(--expense)",
+                            }}
+                          >
+                            {mo.showCumulative
+                              ? `${mo.cumulativeNetMinor > 0n ? "+" : ""}${fmt(mo.cumulativeNetMinor, base)}`
+                              : "—"}
                           </span>
                         </div>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectMonth(mo.month);
+                            setReportTab("monthly");
+                          }}
+                          style={{
+                            padding: "3px 8px",
+                            borderRadius: 5,
+                            background: "rgba(56, 189, 248, 0.14)",
+                            border: "1px solid rgba(56, 189, 248, 0.3)",
+                            color: "#7dd3fc",
+                            fontSize: 11,
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                          title={`切換到 ${mo.month} 月度對帳報表`}
+                        >
+                          🧾 對帳
+                        </button>
 
                         <span style={{ fontSize: 12, color: "var(--muted)" }}>
                           {isOpen ? "▲" : "▼"}
@@ -1360,6 +1657,8 @@ export default function ReportsPage() {
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
     </>
   );

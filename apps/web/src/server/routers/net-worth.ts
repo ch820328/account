@@ -1,4 +1,4 @@
-import { computeNetWorth } from "@acc/core";
+import { computeNetWorth, getTaipeiDateIso } from "@acc/core";
 import { netWorthSnapshots } from "@acc/db";
 import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
 import { z } from "zod";
@@ -46,8 +46,8 @@ export const netWorthRouter = router({
     const d365 = new Date(now);
     d365.setDate(d365.getDate() - 365);
 
-    const d30iso = d30.toISOString().slice(0, 10);
-    const d365iso = d365.toISOString().slice(0, 10);
+    const d30iso = getTaipeiDateIso(d30);
+    const d365iso = getTaipeiDateIso(d365);
 
     // Latest snapshot (today's value)
     const [latest] = await ctx.db
@@ -106,7 +106,7 @@ export const netWorthRouter = router({
       const days = input?.days ?? 365;
       const since = new Date();
       since.setDate(since.getDate() - days);
-      const sinceIso = since.toISOString().slice(0, 10);
+      const sinceIso = getTaipeiDateIso(since);
 
       const rows = await ctx.db
         .select({

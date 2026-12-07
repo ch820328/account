@@ -1,7 +1,7 @@
-import { accounts, holdings, instruments, priceSnapshots, rsuGrants, rsuVests, rsuSells, transactions, MARKETS } from "@acc/db";
+import { accounts, attachments, holdings, instruments, priceSnapshots, rsuGrants, rsuVests, rsuSells, transactions, MARKETS } from "@acc/db";
 import { previewRsuSchedule, rsuVestRows, findOrCreateInstrument, netVestQuantity, recalculateRsuHoldings } from "@acc/core";
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 
@@ -43,6 +43,26 @@ export const rsuRouter = router({
       sellsByVest.set(s.vestId, list);
     }
 
+    // Load archived GSU Release Confirm PDFs and link them to matching vests by vestDate
+    const releaseAttachments = await ctx.db
+      .select({
+        id: attachments.id,
+        filename: attachments.filename,
+        sizeBytes: attachments.sizeBytes,
+        note: attachments.note,
+      })
+      .from(attachments)
+      .where(
+        and(
+          eq(attachments.userId, ctx.user.id),
+          or(
+            ilike(attachments.filename, "%Release Confirm%"),
+            ilike(attachments.note, "%Release Confirm%"),
+            ilike(attachments.note, "%GSU%"),
+          ),
+        ),
+      );
+
     const symbolMarkets = grants.map((g) => `${g.symbol}_${g.market}`);
     const uniquePairs = Array.from(new Set(symbolMarkets)).map((pair) => {
       const [symbol, market] = pair.split("_");
@@ -61,7 +81,7 @@ export const rsuRouter = router({
           .select()
           .from(priceSnapshots)
           .where(eq(priceSnapshots.instrumentId, inst.id))
-          .orderBy(desc(priceSnapshots.asOf))
+          .orderBy(desc(priceSnapshots.asOf), desc(priceSnapshots.createdAt))
           .limit(1);
         if (snap) {
           priceMap.set(`${pair.symbol}_${pair.market}`, { price: snap.price, currency: snap.currency });
@@ -70,10 +90,20 @@ export const rsuRouter = router({
     }
 
     return grants.map((grant) => {
-      const vests = (vestsByGrant.get(grant.id) ?? []).map((v) => ({
-        ...v,
-        sells: sellsByVest.get(v.id) ?? [],
-      }));
+      const vests = (vestsByGrant.get(grant.id) ?? []).map((v) => {
+        const matchedDocs = grant.isDummy
+          ? []
+          : releaseAttachments.filter(
+              (a) =>
+                (a.note && a.note.includes(v.vestDate)) ||
+                (a.filename && a.filename.includes(v.vestDate)),
+            );
+        return {
+          ...v,
+          sells: sellsByVest.get(v.id) ?? [],
+          attachments: matchedDocs,
+        };
+      });
       const vested = vests.filter((v) => v.status === "vested").length;
       const next = vests.find((v) => v.status === "pending");
       const priceInfo = priceMap.get(`${grant.symbol}_${grant.market}`);
@@ -111,6 +141,8 @@ export const rsuRouter = router({
         frequency: z.enum(["monthly", "quarterly"]).default("monthly"),
         estimatedPrice: quantity.optional(),
         sellToCoverPct: z.number().min(0).max(100).default(0),
+        isDummy: z.boolean().optional().default(false),
+        grantUsdAmount: quantity.optional(),
         customVests: z
           .array(
             z.object({
@@ -156,6 +188,8 @@ export const rsuRouter = router({
             frequency: input.frequency,
             estimatedPrice: input.estimatedPrice || null,
             sellToCoverPct: String(input.sellToCoverPct),
+            isDummy: input.isDummy ?? false,
+            grantUsdAmount: input.grantUsdAmount || null,
           })
           .returning();
 
@@ -190,6 +224,8 @@ export const rsuRouter = router({
         frequency: z.enum(["monthly", "quarterly"]).optional(),
         estimatedPrice: quantity.nullable().optional(),
         sellToCoverPct: z.number().min(0).max(100).optional(),
+        isDummy: z.boolean().optional(),
+        grantUsdAmount: quantity.nullable().optional(),
         customVests: z
           .array(
             z.object({
@@ -207,7 +243,7 @@ export const rsuRouter = router({
         .from(rsuGrants)
         .where(and(eq(rsuGrants.id, input.id), eq(rsuGrants.userId, ctx.user.id)))
         .limit(1);
-      if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 RSU" });
+      if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 GSU" });
 
       const vests = await ctx.db
         .select()
@@ -260,6 +296,9 @@ export const rsuRouter = router({
               input.sellToCoverPct !== undefined
                 ? String(input.sellToCoverPct)
                 : existing.sellToCoverPct,
+            isDummy: input.isDummy !== undefined ? input.isDummy : existing.isDummy,
+            grantUsdAmount:
+              input.grantUsdAmount !== undefined ? input.grantUsdAmount : existing.grantUsdAmount,
           })
           .where(eq(rsuGrants.id, existing.id))
           .returning();
@@ -283,7 +322,19 @@ export const rsuRouter = router({
         .set({ active: input.active })
         .where(and(eq(rsuGrants.id, input.id), eq(rsuGrants.userId, ctx.user.id)))
         .returning();
-      if (!updated) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 RSU" });
+      if (!updated) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 GSU" });
+      return updated;
+    }),
+
+  setDummy: protectedProcedure
+    .input(z.object({ id: z.string().uuid(), isDummy: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      const [updated] = await ctx.db
+        .update(rsuGrants)
+        .set({ isDummy: input.isDummy })
+        .where(and(eq(rsuGrants.id, input.id), eq(rsuGrants.userId, ctx.user.id)))
+        .returning();
+      if (!updated) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 GSU" });
       return updated;
     }),
 
@@ -294,7 +345,7 @@ export const rsuRouter = router({
         .delete(rsuGrants)
         .where(and(eq(rsuGrants.id, input.id), eq(rsuGrants.userId, ctx.user.id)))
         .returning();
-      if (!deleted) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 RSU" });
+      if (!deleted) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 GSU" });
       return deleted;
     }),
 
@@ -316,7 +367,7 @@ export const rsuRouter = router({
         .from(rsuVests)
         .where(eq(rsuVests.id, input.vestId))
         .limit(1);
-      if (!vest) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 RSU 領取紀錄" });
+      if (!vest) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 GSU 領取紀錄" });
       if (vest.status !== "vested") throw new TRPCError({ code: "BAD_REQUEST", message: "該期尚未領取或已全數結清" });
 
       const [grant] = await ctx.db
@@ -381,7 +432,7 @@ export const rsuRouter = router({
             amountMinor: proceedsMinor,
             currency: grant.market === "TW" ? "TWD" : "USD",
             occurredAt: new Date(input.soldDate),
-            note: `RSU 賣出: ${grant.symbol} ${sellQty.toFixed(2)} 股`,
+            note: `GSU 賣出: ${grant.symbol} ${sellQty.toFixed(2)} 股`,
             source: "rsu",
           });
         }
@@ -407,7 +458,7 @@ export const rsuRouter = router({
         .from(rsuVests)
         .where(eq(rsuVests.id, input.vestId))
         .limit(1);
-      if (!vest) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 RSU 領取紀錄" });
+      if (!vest) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 GSU 領取紀錄" });
 
       await ctx.db.transaction(async (tx) => {
         const nextStatus = input.status ?? (input.vestPrice ? "vested" : vest.status);
@@ -461,7 +512,7 @@ export const rsuRouter = router({
         .from(rsuGrants)
         .where(and(eq(rsuGrants.id, input.grantId), eq(rsuGrants.userId, ctx.user.id)))
         .limit(1);
-      if (!grant) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 RSU" });
+      if (!grant) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 GSU" });
 
       await ctx.db.transaction(async (tx) => {
         for (const v of input.vests) {

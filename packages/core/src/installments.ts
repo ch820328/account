@@ -41,39 +41,65 @@ export async function generateDueInstallments(
     };
 
     await db.transaction(async (tx) => {
-      let runDate = schedule.nextRunDate;
-      let completed = schedule.completedPeriods;
+      const [fresh] = await tx
+        .select()
+        .from(installmentSchedules)
+        .where(eq(installmentSchedules.id, schedule.id))
+        .for("update")
+        .limit(1);
+
+      if (!fresh || !fresh.active || fresh.nextRunDate > asOf) {
+        return;
+      }
+
+      let runDate = fresh.nextRunDate;
+      let completed = fresh.completedPeriods;
 
       while (runDate <= asOf) {
-        if (schedule.totalPeriods != null && completed >= schedule.totalPeriods) break;
+        if (fresh.totalPeriods != null && completed >= fresh.totalPeriods) break;
 
-        await tx.insert(transactions).values({
-          userId: schedule.userId,
-          accountId: schedule.accountId,
-          categoryId: schedule.categoryId,
-          type: "expense",
-          amountMinor: schedule.amountMinor,
-          currency: schedule.currency,
-          occurredAt: parseIsoDate(runDate),
-          note: schedule.note ?? schedule.name,
-          source: "installment",
-          installmentScheduleId: schedule.id,
-        });
-        created += 1;
+        const occurredAt = parseIsoDate(runDate);
+        const [existingTx] = await tx
+          .select({ id: transactions.id })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.installmentScheduleId, fresh.id),
+              eq(transactions.occurredAt, occurredAt),
+              eq(transactions.source, "installment"),
+            ),
+          )
+          .limit(1);
+
+        if (!existingTx) {
+          await tx.insert(transactions).values({
+            userId: fresh.userId,
+            accountId: fresh.accountId,
+            categoryId: fresh.categoryId,
+            type: "expense",
+            amountMinor: fresh.amountMinor,
+            currency: fresh.currency,
+            occurredAt,
+            note: fresh.note ?? fresh.name,
+            source: "installment",
+            installmentScheduleId: fresh.id,
+          });
+          created += 1;
+        }
         completed += 1;
 
         runDate = advanceRecurringDate(runDate, monthly);
       }
 
-      const done = schedule.totalPeriods != null && completed >= schedule.totalPeriods;
+      const done = fresh.totalPeriods != null && completed >= fresh.totalPeriods;
       await tx
         .update(installmentSchedules)
         .set({
           nextRunDate: runDate,
           completedPeriods: completed,
-          active: done ? false : schedule.active,
+          active: done ? false : fresh.active,
         })
-        .where(eq(installmentSchedules.id, schedule.id));
+        .where(eq(installmentSchedules.id, fresh.id));
     });
   }
 

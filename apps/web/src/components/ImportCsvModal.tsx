@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { parseCreditCardStatementText, type ParsedStatementRow } from "@acc/core/credit-parsers";
 import { trpc } from "@/lib/trpc";
 import { AccountOptions } from "@/components/AccountOptions";
 
@@ -15,17 +16,12 @@ interface ImportCsvModalProps {
     currency: string;
     cardNumber?: string | null;
   }[];
+  defaultMonth?: string;
 }
 
-interface ParsedRow {
-  occurredAt: string; // YYYY-MM-DD
-  note: string;
-  amountMinor: string;
-  type: "expense" | "income";
-  isPayment?: boolean;
-}
+type ParsedRow = ParsedStatementRow;
 
-export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts }: ImportCsvModalProps) {
+export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts, defaultMonth }: ImportCsvModalProps) {
   // Pre-select CTBC credit card or first credit card
   const ctbcCard = accounts.find((a) => a.type === "credit" && a.name.includes("中國信託"));
   const defaultAccId = ctbcCard?.id || accounts.find((a) => a.type === "credit")?.id || accounts[0]?.id || "";
@@ -34,12 +30,33 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts }: ImportC
   const [fileName, setFileName] = useState<string>("");
   const [parsedRows, setParsedRows] = useState<ParsedRow[]>([]);
   const [skipPayments, setSkipPayments] = useState(true);
+  const [isStatement, setIsStatement] = useState(false);
+  const [statementMonth, setStatementMonth] = useState(defaultMonth || new Date().toISOString().slice(0, 7));
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [resultMsg, setResultMsg] = useState<{ imported: number; skipped: number } | null>(null);
+  const [resultMsg, setResultMsg] = useState<{
+    imported: number;
+    updated: number;
+    skipped: number;
+    potentialDuplicates: {
+      importedDate: string;
+      importedNote: string;
+      importedAmountMinor: string;
+      existingDate: string;
+      existingAccountName: string;
+      existingNote: string;
+      existingAmountMinor: string;
+      reason: string;
+    }[];
+  } | null>(null);
 
   const importMutation = trpc.transactions.importCsv.useMutation({
     onSuccess: (res) => {
-      setResultMsg({ imported: res.importedCount, skipped: res.skippedCount });
+      setResultMsg({
+        imported: res.importedCount,
+        updated: res.updatedCount ?? 0,
+        skipped: res.skippedCount,
+        potentialDuplicates: res.potentialDuplicates ?? [],
+      });
       onSuccess();
     },
     onError: (err) => {
@@ -60,16 +77,31 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts }: ImportC
     try {
       // 1. Read file with Big5 fallback detection
       const text = await readFileWithEncoding(file);
-      const rows = parseCreditCardCsv(text);
-      if (rows.length === 0) {
-        setErrorMsg("未能自 CSV 檔案解析出有效交易紀錄，請確認檔案格式是否正確。");
+      const parsed = parseCreditCardStatementText(text);
+
+      setIsStatement(parsed.isStatement);
+      if (parsed.statementMonth) {
+        setStatementMonth(parsed.statementMonth);
+      }
+
+      // Auto-select matching credit card account (Fubon vs CTBC) when detected
+      if (parsed.bank === "fubon") {
+        const fubonCard = accounts.find((a) => a.type === "credit" && a.name.includes("富邦"));
+        if (fubonCard) setAccountId(fubonCard.id);
+      } else if (parsed.bank === "ctbc" && ctbcCard) {
+        setAccountId(ctbcCard.id);
+      }
+
+      if (parsed.rows.length === 0) {
+        setErrorMsg("未能自檔案解析出有效交易紀錄，請確認檔案格式是否正確。");
         setParsedRows([]);
         return;
       }
-      setParsedRows(rows);
+
+      setParsedRows(parsed.rows);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      setErrorMsg(`解析 CSV 失敗：${msg}`);
+      setErrorMsg(`解析檔案失敗：${msg}`);
       setParsedRows([]);
     }
   }
@@ -81,9 +113,9 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts }: ImportC
       reader.readAsText(file, "UTF-8");
       reader.onload = () => {
         const result = reader.result as string;
-        // Check for Big5 mojibake or replacement characters
-        if (result.includes("\uFFFD") || !result.includes("消費日")) {
-          // Re-read as Big5 (standard for CTBC Taiwan)
+        // Check for Big5 mojibake or missing Chinese headers
+        if (result.includes("\uFFFD") || (!result.includes("消費日") && !result.includes("帳單"))) {
+          // Re-read as Big5 (standard for CTBC & Fubon Taiwan exports)
           const big5Reader = new FileReader();
           big5Reader.readAsText(file, "Big5");
           big5Reader.onload = () => resolve(big5Reader.result as string);
@@ -94,125 +126,6 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts }: ImportC
       };
       reader.onerror = () => reject(new Error("讀取檔案失敗"));
     });
-  }
-
-  function parseCreditCardCsv(content: string): ParsedRow[] {
-    const lines = content.split(/\r?\n/);
-    const parsed: ParsedRow[] = [];
-
-    // Find header line index
-    let headerIdx = -1;
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i]!.trim();
-      if (l.includes("消費日") || (l.toLowerCase().includes("date") && l.toLowerCase().includes("amount"))) {
-        headerIdx = i;
-        break;
-      }
-    }
-
-    if (headerIdx === -1) {
-      return [];
-    }
-
-    const headerLine = lines[headerIdx]!;
-    const headerCols = parseCsvLine(headerLine).map((c) => c.trim());
-    const isCtbc = headerCols.some((c) => c.includes("消費日")) && headerCols.some((c) => c.includes("金額"));
-
-    // Find dynamic column indices
-    let dateIdx = -1;
-    let noteIdx = -1;
-    let amountIdx = -1;
-    let cardIdx = -1;
-
-    if (isCtbc) {
-      for (let i = 0; i < headerCols.length; i++) {
-        const col = headerCols[i]!;
-        if (col.includes("消費日")) dateIdx = i;
-        else if (col.includes("摘要")) noteIdx = i;
-        else if (col.includes("新臺幣金額") || (col.includes("金額") && amountIdx === -1)) amountIdx = i;
-        else if (col.includes("末四碼")) cardIdx = i;
-      }
-    }
-
-    for (let i = headerIdx + 1; i < lines.length; i++) {
-      const line = lines[i]!.trim();
-      if (!line) continue;
-
-      if (isCtbc && dateIdx !== -1 && amountIdx !== -1) {
-        const cols = parseCsvLine(line);
-        if (cols.length <= Math.max(dateIdx, amountIdx)) continue;
-
-        const rawDate = cols[dateIdx]?.trim();
-        const rawNote = (noteIdx !== -1 ? cols[noteIdx]?.trim() : "") || "";
-        const rawAmount = cols[amountIdx]?.trim().replace(/[",\s]/g, "");
-        const cardLast4 = cardIdx !== -1 ? cols[cardIdx]?.trim() : "";
-
-        if (!rawDate || !rawAmount) continue;
-
-        // Convert YYYY/MM/DD to YYYY-MM-DD
-        const dateParts = rawDate.split("/");
-        if (dateParts.length !== 3 || !dateParts[0] || !dateParts[1] || !dateParts[2]) continue;
-        const occurredAt = `${dateParts[0]}-${dateParts[1].padStart(2, "0")}-${dateParts[2].padStart(2, "0")}`;
-
-        const numAmount = parseFloat(rawAmount);
-        if (isNaN(numAmount)) continue;
-
-        const isPayment = numAmount < 0 || rawNote.includes("繳") || rawNote.includes("繳款");
-        const absAmount = Math.abs(numAmount);
-        const amountMinor = BigInt(Math.round(absAmount * 100)).toString();
-
-        // Note decoration: add last4 if multiple cards present
-        const noteWithCard = cardLast4 ? `${rawNote} (${cardLast4})`.trim() : rawNote;
-
-        parsed.push({
-          occurredAt,
-          note: noteWithCard,
-          amountMinor,
-          type: isPayment ? "income" : "expense",
-          isPayment,
-        });
-      } else {
-        // Generic CSV fallback: Date, Amount, Note
-        const cols = parseCsvLine(line);
-        if (cols.length >= 2) {
-          const rawDate = cols[0]?.trim();
-          const rawAmount = cols[1]?.trim().replace(/[",\s]/g, "");
-          const rawNote = cols[2]?.trim() || "";
-
-          if (!rawDate || !rawAmount) continue;
-          const numAmount = parseFloat(rawAmount);
-          if (isNaN(numAmount)) continue;
-
-          parsed.push({
-            occurredAt: rawDate.replace(/\//g, "-"),
-            note: rawNote,
-            amountMinor: BigInt(Math.round(Math.abs(numAmount) * 100)).toString(),
-            type: numAmount < 0 ? "income" : "expense",
-          });
-        }
-      }
-    }
-
-    return parsed;
-  }
-
-  function parseCsvLine(text: string): string[] {
-    const result: string[] = [];
-    let cur = "";
-    let inQuotes = false;
-    for (let i = 0; i < text.length; i++) {
-      const c = text[i];
-      if (c === '"') {
-        inQuotes = !inQuotes;
-      } else if (c === "," && !inQuotes) {
-        result.push(cur);
-        cur = "";
-      } else {
-        cur += c;
-      }
-    }
-    result.push(cur);
-    return result;
   }
 
   const effectiveRows = skipPayments ? parsedRows.filter((r) => !r.isPayment) : parsedRows;
@@ -262,14 +175,50 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts }: ImportC
           <div style={{ textAlign: "center", padding: "24px 0" }}>
             <div style={{ fontSize: 48, marginBottom: 12 }}>🎉</div>
             <h4 style={{ fontSize: 18, fontWeight: 700, margin: "0 0 8px" }}>匯入完成！</h4>
-            <p style={{ color: "var(--fg)", fontSize: 14, margin: "0 0 16px" }}>
-              成功寫入 <strong>{resultMsg.imported}</strong> 筆新交易紀錄。
-              {resultMsg.skipped > 0 && (
-                <span style={{ color: "var(--muted)", display: "block", marginTop: 4 }}>
-                  🛡️ 系統自動為您過濾掉 <strong>{resultMsg.skipped}</strong> 筆已存在的重複項目！
-                </span>
+            <div style={{ color: "var(--fg)", fontSize: 14, margin: "0 0 16px", display: "flex", flexDirection: "column", gap: 6 }}>
+              <div>
+                成功寫入 <strong>{resultMsg.imported}</strong> 筆新交易紀錄。
+              </div>
+              {resultMsg.updated > 0 && (
+                <div style={{ color: "#34d399", fontWeight: 600 }}>
+                  ✅ 成功比對並更新 <strong>{resultMsg.updated}</strong> 筆先前未出帳項目為「{statementMonth} 月已出帳」！
+                </div>
               )}
-            </p>
+              {resultMsg.skipped > 0 && (
+                <div style={{ color: "var(--muted)", fontSize: 13 }}>
+                  🛡️ 系統自動為您過濾掉 <strong>{resultMsg.skipped}</strong> 筆已存在的重複項目！
+                </div>
+              )}
+              {resultMsg.potentialDuplicates.length > 0 && (
+                <div
+                  style={{
+                    marginTop: 10,
+                    padding: "12px 14px",
+                    borderRadius: 8,
+                    background: "rgba(245, 158, 11, 0.12)",
+                    border: "1px solid rgba(245, 158, 11, 0.45)",
+                    textAlign: "left",
+                    fontSize: 12.5,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: "#fbbf24", marginBottom: 6 }}>
+                    ⚠️ 偵測到 {resultMsg.potentialDuplicates.length} 筆跨帳戶疑似重複記帳（建議核對是否需刪掉手動那筆）：
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {resultMsg.potentialDuplicates.map((d, i) => (
+                      <div key={i} style={{ color: "var(--fg)", lineHeight: 1.45 }}>
+                        <span style={{ color: "#fbbf24", fontWeight: 600 }}>[{d.reason}]</span>{" "}
+                        本次匯入 <code>{d.importedDate}</code> {d.importedNote}（NT${" "}
+                        {Math.round(Number(d.importedAmountMinor) / 100).toLocaleString()}）↔ 既有{" "}
+                        <strong>{d.existingAccountName}</strong> <code>{d.existingDate}</code>{" "}
+                        {d.existingNote}（NT${" "}
+                        {Math.round(Number(d.existingAmountMinor) / 100).toLocaleString()}）
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
             <button type="button" className="btn" onClick={onClose}>
               完成並返回交易清單
             </button>
@@ -302,17 +251,50 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts }: ImportC
               <input
                 id="csvFileInput"
                 type="file"
-                accept=".csv,text/csv"
+                accept=".csv,.txt,text/csv,text/plain"
                 style={{ display: "none" }}
                 onChange={handleFileChange}
               />
               <div style={{ fontSize: 32, marginBottom: 6 }}>📄</div>
               <div style={{ fontSize: 14, fontWeight: 600 }}>
-                {fileName ? `已選擇：${fileName}` : "點擊選擇或拖曳 CSV 檔案至此"}
+                {fileName ? `已選擇：${fileName}` : "點擊選擇或拖曳 CSV / TXT 檔案至此"}
               </div>
               <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
-                支援中國信託（CTBC）網銀匯出之 CSV（自動處理 Big5 編碼）與一般標準 CSV
+                支援中國信託（CTBC）CSV、台北富邦未出帳 TXT（自動處理 Big5 編碼）與一般標準 CSV
               </div>
+            </div>
+
+            {/* Statement option */}
+            <div style={{ background: "rgba(255, 255, 255, 0.04)", borderRadius: 8, padding: "10px 14px", marginBottom: 14, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer", fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={isStatement}
+                  onChange={(e) => setIsStatement(e.target.checked)}
+                />
+                <span>🗓️ 此檔案為「已出帳」信用卡帳單明細</span>
+              </label>
+              {isStatement && (
+                <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 10, fontSize: 12, flexWrap: "wrap" }}>
+                  <span style={{ color: "var(--muted)" }}>歸屬帳單月份：</span>
+                  <input
+                    type="month"
+                    value={statementMonth}
+                    onChange={(e) => setStatementMonth(e.target.value)}
+                    style={{
+                      padding: "4px 8px",
+                      borderRadius: 6,
+                      background: "rgba(0,0,0,0.3)",
+                      border: "1px solid rgba(255,255,255,0.2)",
+                      color: "var(--fg)",
+                      fontSize: 12,
+                    }}
+                  />
+                  <span style={{ color: "#a5b4fc", fontSize: 11 }}>
+                    💡 系統比對到先前未出帳的消費將自動更新為「已出帳」，新項目亦自動標記此帳單月。
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Skip payments option */}
@@ -391,12 +373,16 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts }: ImportC
                 onClick={async () => {
                   await importMutation.mutateAsync({
                     accountId,
+                    isStatement,
+                    statementMonth: statementMonth || null,
+                    hasPaymentRow: parsedRows.some((r) => r.isPayment),
                     transactions: effectiveRows.map((r) => ({
                       occurredAt: r.occurredAt,
                       amountMinor: r.amountMinor,
                       type: r.type,
                       note: r.note,
                       currency: "TWD",
+                      statementMonth: statementMonth || null,
                     })),
                   });
                 }}

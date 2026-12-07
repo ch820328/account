@@ -12,6 +12,92 @@ import { and, eq, inArray, lte, or } from "drizzle-orm";
 import { advanceRecurringDate, initialNextRunDate, parseIsoDate } from "./recurring";
 import { todayIsoDate } from "./sync";
 
+/**
+ * Single source of truth for computing remaining loan principal (`currentOwed`)
+ * from `accounts.openingBalanceMinor` plus all recorded principal repayments / drawdowns.
+ * Used by `balances.ts` (/accounts, /net-worth, /upcoming), `generateDueLoanPayments`,
+ * and `loan-payments` router (/loans).
+ */
+export async function getLoanCurrentOwedMap(
+  db: Database,
+  userId: string,
+  liabilityAccountIds?: string[],
+): Promise<Map<string, bigint>> {
+  const acctFilter =
+    liabilityAccountIds && liabilityAccountIds.length > 0
+      ? and(eq(accounts.userId, userId), inArray(accounts.id, liabilityAccountIds))
+      : and(eq(accounts.userId, userId), eq(accounts.type, "loan"));
+
+  const loanAccounts = await db
+    .select({
+      id: accounts.id,
+      openingBalanceMinor: accounts.openingBalanceMinor,
+    })
+    .from(accounts)
+    .where(acctFilter);
+
+  const owedMap = new Map<string, bigint>();
+  if (loanAccounts.length === 0) return owedMap;
+
+  const ids = loanAccounts.map((a) => a.id);
+  for (const acct of loanAccounts) {
+    owedMap.set(acct.id, BigInt(acct.openingBalanceMinor ?? 0));
+  }
+
+  const txs = await db
+    .select({
+      accountId: transactions.accountId,
+      transferAccountId: transactions.transferAccountId,
+      type: transactions.type,
+      amountMinor: transactions.amountMinor,
+      transferAmountMinor: transactions.transferAmountMinor,
+    })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        or(
+          inArray(transactions.accountId, ids),
+          inArray(transactions.transferAccountId, ids),
+        ),
+      ),
+    );
+
+  for (const tx of txs) {
+    if (owedMap.has(tx.accountId)) {
+      const cur = owedMap.get(tx.accountId)!;
+      if (tx.type === "transfer" || tx.type === "expense") {
+        owedMap.set(tx.accountId, cur + tx.amountMinor);
+      } else if (tx.type === "income") {
+        owedMap.set(tx.accountId, cur - tx.amountMinor);
+      }
+    }
+    if (tx.transferAccountId && owedMap.has(tx.transferAccountId)) {
+      const cur = owedMap.get(tx.transferAccountId)!;
+      const amt =
+        tx.transferAmountMinor !== null && tx.transferAmountMinor !== undefined
+          ? tx.transferAmountMinor
+          : tx.amountMinor;
+      owedMap.set(tx.transferAccountId, cur - amt);
+    }
+  }
+
+  for (const [id, val] of owedMap.entries()) {
+    if (val < 0n) owedMap.set(id, 0n);
+  }
+
+  return owedMap;
+}
+
+export async function getLoanCurrentOwed(
+  db: Database,
+  userId: string,
+  liabilityAccountId: string,
+): Promise<bigint> {
+  const map = await getLoanCurrentOwedMap(db, userId, [liabilityAccountId]);
+  return map.get(liabilityAccountId) ?? 0n;
+}
+
 export interface GenerateLoanPaymentsResult {
   processed: number;
   created: number;
@@ -367,57 +453,49 @@ export async function generateDueLoanPayments(
       .limit(1);
     const baseRate = settings ? Number(settings.loanBaseRate) : 1.85;
 
-    // Get current balance of the liability account (outstanding principal)
-    const [acct] = await db
-      .select({ openingBalanceMinor: accounts.openingBalanceMinor })
-      .from(accounts)
-      .where(eq(accounts.id, schedule.liabilityAccountId))
-      .limit(1);
-    let currentOwed = acct ? acct.openingBalanceMinor : 0n;
-
-    const txs = await db
-      .select({
-        accountId: transactions.accountId,
-        transferAccountId: transactions.transferAccountId,
-        type: transactions.type,
-        amountMinor: transactions.amountMinor,
-        transferAmountMinor: transactions.transferAmountMinor,
-      })
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, schedule.userId),
-          or(
-            eq(transactions.accountId, schedule.liabilityAccountId),
-            eq(transactions.transferAccountId, schedule.liabilityAccountId)
-          )
-        )
-      );
-
-    for (const tx of txs) {
-      if (tx.accountId === schedule.liabilityAccountId) {
-        if (tx.type === "transfer") {
-          currentOwed = currentOwed + tx.amountMinor;
-        } else if (tx.type === "expense") {
-          currentOwed = currentOwed + tx.amountMinor;
-        } else if (tx.type === "income") {
-          currentOwed = currentOwed - tx.amountMinor;
-        }
-      }
-      if (tx.transferAccountId === schedule.liabilityAccountId) {
-        const amt = tx.transferAmountMinor !== null && tx.transferAmountMinor !== undefined
-          ? tx.transferAmountMinor
-          : tx.amountMinor;
-        currentOwed = currentOwed - amt;
-      }
-    }
+    // Get current balance of the liability account (outstanding principal) via unified helper
+    let currentOwed = await getLoanCurrentOwed(db, schedule.userId, schedule.liabilityAccountId);
 
     await db.transaction(async (tx) => {
-      let runDate = schedule.nextRunDate;
-      let completed = schedule.completedPeriods;
+      // Acquire row-level lock and re-read fresh schedule state to prevent concurrent
+      // workers from generating duplicate loan payments for the same period.
+      const [fresh] = await tx
+        .select()
+        .from(loanPaymentSchedules)
+        .where(eq(loanPaymentSchedules.id, schedule.id))
+        .for("update")
+        .limit(1);
+
+      if (!fresh || !fresh.active || fresh.nextRunDate > asOf) {
+        return;
+      }
+
+      let runDate = fresh.nextRunDate;
+      let completed = fresh.completedPeriods;
 
       while (runDate <= asOf) {
-        if (schedule.totalPeriods != null && completed >= schedule.totalPeriods) break;
+        if (fresh.totalPeriods != null && completed >= fresh.totalPeriods) break;
+
+        const occurredAt = parseIsoDate(runDate);
+
+        // Idempotency guard: skip if a loan transaction already exists for this schedule + date
+        const [existingTx] = await tx
+          .select({ id: transactions.id })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.loanPaymentScheduleId, fresh.id),
+              eq(transactions.occurredAt, occurredAt),
+              eq(transactions.source, "loan"),
+            ),
+          )
+          .limit(1);
+
+        if (existingTx) {
+          completed += 1;
+          runDate = advanceRecurringDate(runDate, monthly);
+          continue;
+        }
 
         const period = completed + 1;
         let amountMinor = 0n;
@@ -469,6 +547,7 @@ export async function generateDueLoanPayments(
           occurredAt: parseIsoDate(runDate),
           note: schedule.note ?? schedule.name,
           source: "loan",
+          loanPaymentScheduleId: schedule.id,
         });
 
         // Insert interest expense transaction if any
@@ -480,7 +559,7 @@ export async function generateDueLoanPayments(
             .where(
               and(
                 eq(categories.userId, schedule.userId),
-                eq(categories.name, "利息支出")
+                or(eq(categories.name, "房貸支出"), eq(categories.name, "利息支出"))
               )
             )
             .limit(1);
@@ -488,12 +567,23 @@ export async function generateDueLoanPayments(
           if (cat) {
             categoryId = cat.id;
           } else {
+            const [loanRoot] = await tx
+              .select({ id: categories.id })
+              .from(categories)
+              .where(
+                and(
+                  eq(categories.userId, schedule.userId),
+                  or(eq(categories.name, "🏦 貸款"), eq(categories.name, "貸款"))
+                )
+              )
+              .limit(1);
             const [newCat] = await tx
               .insert(categories)
               .values({
                 userId: schedule.userId,
-                name: "利息支出",
+                name: "房貸支出",
                 kind: "expense",
+                parentId: loanRoot?.id ?? null,
               })
               .returning({ id: categories.id });
             categoryId = newCat?.id ?? null;
@@ -509,6 +599,7 @@ export async function generateDueLoanPayments(
             occurredAt: parseIsoDate(runDate),
             note: `${schedule.name} - 利息`,
             source: "loan",
+            loanPaymentScheduleId: schedule.id,
           });
         }
         

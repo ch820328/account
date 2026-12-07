@@ -11,11 +11,42 @@ export async function createContext(opts: { headers: Headers }) {
 export type Context = Awaited<ReturnType<typeof createContext>>;
 
 // ---------------------------------------------------------------------------
-// In-memory rate limiter — 120 requests per IP per minute.
-// Designed for single-server self-hosted use. For multi-instance deployments,
-// replace with a Redis-backed solution.
+// Rate Limiter Interface & In-Memory Implementation
+// (Expandable to RedisRateLimiter for multi-instance / edge deployments)
 // ---------------------------------------------------------------------------
-const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+export interface RateLimiter {
+  check(key: string, limit?: number, windowMs?: number): Promise<boolean> | boolean;
+}
+
+export class MemoryRateLimiter implements RateLimiter {
+  private buckets = new Map<string, { count: number; resetAt: number }>();
+  private readonly maxBuckets: number;
+
+  constructor(maxBuckets = 10_000) {
+    this.maxBuckets = maxBuckets;
+  }
+
+  check(key: string, limit = 120, windowMs = 60_000): boolean {
+    const now = Date.now();
+    let bucket = this.buckets.get(key);
+    if (!bucket || now > bucket.resetAt) {
+      bucket = { count: 0, resetAt: now + windowMs };
+    }
+    bucket.count++;
+    this.buckets.set(key, bucket);
+
+    // Periodic cleanup to prevent unbounded memory growth
+    if (this.buckets.size > this.maxBuckets) {
+      for (const [k, v] of this.buckets) {
+        if (now > v.resetAt) this.buckets.delete(k);
+      }
+    }
+
+    return bucket.count <= limit;
+  }
+}
+
+export const defaultRateLimiter: RateLimiter = new MemoryRateLimiter();
 
 function getClientIp(headers: Headers): string {
   return (
@@ -23,25 +54,6 @@ function getClientIp(headers: Headers): string {
     headers.get("x-real-ip") ??
     "local"
   );
-}
-
-function checkRateLimit(ip: string, maxPerMinute = 120): boolean {
-  const now = Date.now();
-  let bucket = rateBuckets.get(ip);
-  if (!bucket || now > bucket.resetAt) {
-    bucket = { count: 0, resetAt: now + 60_000 };
-  }
-  bucket.count++;
-  rateBuckets.set(ip, bucket);
-
-  // Periodic cleanup to prevent unbounded memory growth (~10 k unique IPs max)
-  if (rateBuckets.size > 10_000) {
-    for (const [k, v] of rateBuckets) {
-      if (Date.now() > v.resetAt) rateBuckets.delete(k);
-    }
-  }
-
-  return bucket.count <= maxPerMinute;
 }
 
 // ---------------------------------------------------------------------------
@@ -55,9 +67,10 @@ const t = initTRPC.context<Context>().create({
 export const router = t.router;
 export const publicProcedure = t.procedure;
 
-const rateLimitMiddleware = t.middleware(({ ctx, next }) => {
+const rateLimitMiddleware = t.middleware(async ({ ctx, next }) => {
   const ip = getClientIp(ctx.headers);
-  if (!checkRateLimit(ip)) {
+  const allowed = await defaultRateLimiter.check(ip);
+  if (!allowed) {
     throw new TRPCError({
       code: "TOO_MANY_REQUESTS",
       message: "請求過於頻繁，請稍後再試（每分鐘上限 120 次）",

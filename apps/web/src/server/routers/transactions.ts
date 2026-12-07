@@ -1,6 +1,9 @@
 import { accounts, auditLog, categories, monthConfirmations, transactions, TRANSACTION_TYPES, attachments, ACCOUNT_TYPES } from "@acc/db";
 import {
+  buildMonthTxFilter,
   categoryExpenseTotals,
+  findSameCategoryDuplicateGroups,
+  importAccountTransactions,
   incomeExpenseTrend,
   monthCategoryTotals,
   monthlyBreakdown,
@@ -16,20 +19,7 @@ import { protectedProcedure, router } from "../trpc";
 
 const decimal = z.string().regex(/^\d+(\.\d+)?$/, "金額格式不正確");
 
-const SMART_CATEGORY_RULES = [
-  { keywords: ["qburger", "滷味", "麥當勞", "師園", "鹽酥雞", "排骨", "外食", "餐廳", "便當", "八方雲集", "鍋貼", "火鍋", "壽司", "拉麵"], catName: "外食" },
-  { keywords: ["黑松", "手搖", "50嵐", "麻古", "飲料", "咖啡", "星巴克", "路易莎"], catName: "飲料" },
-  { keywords: ["youtubepremium", "youtube premium", "netflix", "spotify", "disney", "會員"], catName: "會員" },
-  { keywords: ["google*overgeared", "overgeared her", "chatgpt", "openai", "claude", "github", "cursor", "icloud", "apple.com/bill", "adobe", "jetbrains"], catName: "軟體" },
-  { keywords: ["國外交易手續費", "手續費", "綜所稅", "所得稅", "牌照稅", "房屋稅", "地價稅"], catName: "稅費" },
-  { keywords: ["高鐵", "台鐵", "捷運", "悠遊卡", "一卡通", "客運"], catName: "大眾運輸" },
-  { keywords: ["優步", "uber", "taxi", "車隊", "計程車"], catName: "計程車" },
-  { keywords: ["中油", "台塑", "加油"], catName: "加油" },
-  { keywords: ["自來水", "台電", "台灣電力", "天然氣", "瓦斯"], catName: "水電瓦斯" },
-  { keywords: ["寬頻", "中華電信", "台灣大哥大", "遠傳", "今網寬頻"], catName: "網路電信" },
-  { keywords: ["阿奇立克", "全國電子", "燦坤", "家電", "家具", "ikea"], catName: "家具家電" },
-  { keywords: ["coupang", "momo", "蝦皮", "shopee", "pchome", "統康生活", "全聯", "家樂福", "屈臣氏", "康是美", "隆洲實業", "google store"], catName: "生活用品" },
-];
+
 
 export const transactionsRouter = router({
   list: protectedProcedure
@@ -94,21 +84,16 @@ export const transactionsRouter = router({
         conditions.push(notInArray(accounts.type, input.excludeAccountTypes));
       }
       if (input?.month) {
-        const [y, m] = input.month.split("-").map(Number);
-        const startOfMonth = new Date(y!, m! - 1, 1);
-        const endOfMonth = new Date(y!, m!, 1);
+        conditions.push(buildMonthTxFilter(input.month));
+      }
+      if (input?.search) {
         conditions.push(
           or(
-            eq(transactions.statementMonth, input.month),
-            and(
-              or(isNull(transactions.statementMonth), eq(transactions.statementMonth, "")),
-              gte(transactions.occurredAt, startOfMonth),
-              lt(transactions.occurredAt, endOfMonth),
-            ),
+            ilike(transactions.note, `%${input.search}%`),
+            ilike(transactions.statementSummary, `%${input.search}%`),
           ),
         );
       }
-      if (input?.search) conditions.push(ilike(transactions.note, `%${input.search}%`));
 
       // Cursor-based keyset pagination: avoids slow OFFSET scans on large tables.
       // WHERE (occurredAt < cursor.occurredAt)
@@ -136,6 +121,7 @@ export const transactionsRouter = router({
           amountMinor: transactions.amountMinor,
           currency: transactions.currency,
           occurredAt: transactions.occurredAt,
+          statementSummary: transactions.statementSummary,
           note: transactions.note,
           source: transactions.source,
           accountId: transactions.accountId,
@@ -407,6 +393,7 @@ export const transactionsRouter = router({
         amountMinor: transactions.amountMinor,
         currency: transactions.currency,
         occurredAt: transactions.occurredAt,
+        statementSummary: transactions.statementSummary,
         note: transactions.note,
         source: transactions.source,
         accountId: transactions.accountId,
@@ -518,6 +505,8 @@ export const transactionsRouter = router({
           transferAccountId: t.transferAccountId || undefined,
           categoryId: t.categoryId || undefined,
           ruleId: t.recurringRuleId || undefined,
+          loanScheduleId: t.loanPaymentScheduleId || undefined,
+          installmentScheduleId: t.installmentScheduleId || undefined,
           paid: true,
         };
       });
@@ -526,7 +515,15 @@ export const transactionsRouter = router({
         const sMonth = s.date.slice(0, 7);
         const hasPaid = paidItems.some((p) => {
           const pMonth = p.date.slice(0, 7);
-          return pMonth === sMonth && (p.ruleId === s.ruleId || p.name === s.name);
+          const kindMatch =
+            p.kind === s.kind ||
+            (s.kind === "expense" && p.kind === "transfer") ||
+            (s.kind === "transfer" && p.kind === "expense");
+          const ruleMatch = Boolean(s.ruleId && p.ruleId && s.ruleId === p.ruleId);
+          const loanMatch = Boolean(s.loanScheduleId && p.loanScheduleId && s.loanScheduleId === p.loanScheduleId);
+          const installmentMatch = Boolean(s.installmentScheduleId && p.installmentScheduleId && s.installmentScheduleId === p.installmentScheduleId);
+          const nameMatch = Boolean(s.name && p.name && (s.name === p.name || p.name.startsWith(s.name)));
+          return pMonth === sMonth && kindMatch && (ruleMatch || loanMatch || installmentMatch || nameMatch);
         });
         return !hasPaid;
       });
@@ -700,15 +697,80 @@ export const transactionsRouter = router({
     };
   }),
 
+  auditDuplicates: protectedProcedure
+    .input(
+      z
+        .object({
+          windowDays: z.number().int().min(1).max(180).default(30),
+        })
+        .optional(),
+    )
+    .query(async ({ ctx, input }) => {
+      const windowDays = input?.windowDays ?? 30;
+      const [rows, allCats] = await Promise.all([
+        ctx.db
+          .select({
+            id: transactions.id,
+            type: transactions.type,
+            amountMinor: transactions.amountMinor,
+            currency: transactions.currency,
+            occurredAt: transactions.occurredAt,
+            statementMonth: transactions.statementMonth,
+            statementSummary: transactions.statementSummary,
+            note: transactions.note,
+            source: transactions.source,
+            accountId: transactions.accountId,
+            accountName: accounts.name,
+            accountType: accounts.type,
+            categoryId: transactions.categoryId,
+            categoryName: categories.name,
+          })
+          .from(transactions)
+          .innerJoin(accounts, eq(transactions.accountId, accounts.id))
+          .leftJoin(categories, eq(transactions.categoryId, categories.id))
+          .where(and(eq(transactions.userId, ctx.user.id), ne(transactions.source, "payroll"))),
+        ctx.db
+          .select({ id: categories.id, name: categories.name, parentId: categories.parentId })
+          .from(categories)
+          .where(eq(categories.userId, ctx.user.id)),
+      ]);
+
+      const catById = new Map(allCats.map((c) => [c.id, c]));
+      const enriched = rows.map((r) => {
+        const cat = r.categoryId ? catById.get(r.categoryId) : undefined;
+        const parent = cat?.parentId ? catById.get(cat.parentId) : undefined;
+        return {
+          ...r,
+          parentCategoryName: parent?.name ?? null,
+        };
+      });
+
+      const groups = findSameCategoryDuplicateGroups(enriched, { windowDays });
+      const crossAccountGroups = groups.filter((g) => g.isCrossAccount).length;
+      const totalSuspiciousTxCount = groups.reduce((s, g) => s + g.items.length, 0);
+
+      return {
+        windowDays,
+        totalGroups: groups.length,
+        crossAccountGroups,
+        totalSuspiciousTxCount,
+        groups,
+      };
+    }),
+
   importCsv: protectedProcedure
     .input(
       z.object({
         accountId: z.string().uuid(),
+        isStatement: z.boolean().optional(),
+        statementMonth: z.string().regex(/^\d{4}-\d{2}$/).optional().nullable(),
+        hasPaymentRow: z.boolean().optional(),
         transactions: z.array(
           z.object({
             occurredAt: z.string(),
             amountMinor: z.string(),
             type: z.enum(["income", "expense", "transfer"]).default("expense"),
+            statementSummary: z.string().optional(),
             note: z.string().default(""),
             currency: z.string().default("TWD"),
             statementMonth: z.string().optional().nullable(),
@@ -717,210 +779,21 @@ export const transactionsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const [acct] = await ctx.db
-        .select()
-        .from(accounts)
-        .where(and(eq(accounts.id, input.accountId), eq(accounts.userId, ctx.user.id)))
-        .limit(1);
-      if (!acct) throw new TRPCError({ code: "NOT_FOUND", message: "找不到指定的帳戶" });
-
-      if (input.transactions.length === 0) {
-        return { importedCount: 0, skippedCount: 0, totalCount: 0 };
-      }
-
-      // Query existing transactions for deduplication
-      const dates = input.transactions.map((t) => new Date(t.occurredAt));
-      const minDate = new Date(Math.min(...dates.map((d) => d.getTime())));
-      const maxDate = new Date(Math.max(...dates.map((d) => d.getTime())));
-
-      const queryStart = new Date(minDate.getTime() - 2 * 86400 * 1000);
-      const queryEnd = new Date(maxDate.getTime() + 2 * 86400 * 1000);
-
-      const existingTxs = await ctx.db
-        .select({
-          id: transactions.id,
-          occurredAt: transactions.occurredAt,
-          amountMinor: transactions.amountMinor,
-          note: transactions.note,
-          categoryId: transactions.categoryId,
-          statementMonth: transactions.statementMonth,
-        })
-        .from(transactions)
-        .where(
-          and(
-            eq(transactions.userId, ctx.user.id),
-            eq(transactions.accountId, input.accountId),
-            gte(transactions.occurredAt, queryStart),
-            lte(transactions.occurredAt, queryEnd)
-          )
-        );
-
-      const normalizeNoteForDedup = (note: string | null | undefined): string => {
-        if (!note) return "";
-        return note
-          .normalize("NFKC")
-          .replace(/\s*\(\d{4}\)$/, "") // strip trailing card last 4 digits e.g. (9441)
-          .replace(/\s+/g, " ")         // compress multiple spaces/tabs
-          .trim()
-          .toLowerCase();
-      };
-
-      const isPlaceholderNote = (n: string | null | undefined): boolean => {
-        if (!n) return false;
-        const cleaned = n.replace(/\s*\(\d{4}\)$/, "").trim();
-        return /^(生活消費|連鎖商店消費|美食外食|百貨公司消費|一般消費|餐飲消費|交通運輸)/.test(cleaned);
-      };
-
-      const extractCardDigits = (n: string | null | undefined): string | null => {
-        if (!n) return null;
-        const match = n.match(/\((\d{4})\)$/);
-        return match?.[1] ?? null;
-      };
-
-      // Group existing transactions by `${dStr}_${amountMinor}`
-      const existingByDateAmount = new Map<string, typeof existingTxs>();
-      for (const ex of existingTxs) {
-        const dStr = ex.occurredAt.toISOString().slice(0, 10);
-        const groupKey = `${dStr}_${ex.amountMinor.toString()}`;
-        const list = existingByDateAmount.get(groupKey) ?? [];
-        list.push(ex);
-        existingByDateAmount.set(groupKey, list);
-      }
-
-      // Track consumed existing transaction IDs in this import batch
-      const consumedExistingIds = new Set<string>();
-
-      const toInsert: (typeof transactions.$inferInsert)[] = [];
-      const toUpdate: { id: string; note: string; categoryId: string | null; statementMonth: string | null }[] = [];
-      let skippedCount = 0;
-      let updatedCount = 0;
-
-      // Fetch user categories for smart automatic categorization
-      const userCategories = await ctx.db
-        .select({ id: categories.id, name: categories.name })
-        .from(categories)
-        .where(eq(categories.userId, ctx.user.id));
-      const catNameToId = new Map(userCategories.map((c) => [c.name, c.id]));
-
-      const matchCategory = (rawNote: string): string | null => {
-        const noteNorm = rawNote.normalize("NFKC").toLowerCase();
-        const rule = SMART_CATEGORY_RULES.find((r) =>
-          r.keywords.some((k) => noteNorm.includes(k.toLowerCase())),
-        );
-        if (rule && catNameToId.has(rule.catName)) {
-          return catNameToId.get(rule.catName)!;
-        }
-        return null;
-      };
-
-      for (const t of input.transactions) {
-        const d = new Date(t.occurredAt);
-        const dStr = d.toISOString().slice(0, 10);
-        const amountMinor = BigInt(t.amountMinor);
-        const amountStr = amountMinor.toString();
-        const noteTrimmed = t.note.trim();
-        const groupKey = `${dStr}_${amountStr}`;
-
-        const candidates = (existingByDateAmount.get(groupKey) ?? []).filter(
-          (c) => !consumedExistingIds.has(c.id)
-        );
-
-        let matchedCandidate: (typeof existingTxs)[0] | null = null;
-        const newCard = extractCardDigits(noteTrimmed);
-        const normNew = normalizeNoteForDedup(noteTrimmed);
-
-        // 1. Try exact note match (with or without card digits)
-        for (const c of candidates) {
-          const cCard = extractCardDigits(c.note);
-          if (newCard && cCard && newCard !== cCard) continue; // different card number
-
-          const normC = normalizeNoteForDedup(c.note);
-          if (normC === normNew) {
-            matchedCandidate = c;
-            break;
-          }
-        }
-
-        // 2. Try placeholder / descriptive evolution match
-        if (!matchedCandidate) {
-          for (const c of candidates) {
-            const cCard = extractCardDigits(c.note);
-            if (newCard && cCard && newCard !== cCard) continue;
-
-            const normC = normalizeNoteForDedup(c.note);
-            const cIsPlaceholder = isPlaceholderNote(c.note);
-            const newIsPlaceholder = isPlaceholderNote(noteTrimmed);
-
-            // One is generic placeholder and one is specific, or one is substring of other
-            if (
-              (cIsPlaceholder && !newIsPlaceholder) ||
-              (!cIsPlaceholder && newIsPlaceholder) ||
-              (normC && normNew && (normC.includes(normNew) || normNew.includes(normC)))
-            ) {
-              matchedCandidate = c;
-              break;
-            }
-          }
-        }
-
-        if (matchedCandidate) {
-          consumedExistingIds.add(matchedCandidate.id);
-
-          // If the new note is more specific than a placeholder, update the existing record
-          if (isPlaceholderNote(matchedCandidate.note) && !isPlaceholderNote(noteTrimmed)) {
-            const newCatId = matchCategory(noteTrimmed) ?? matchedCandidate.categoryId;
-            toUpdate.push({
-              id: matchedCandidate.id,
-              note: noteTrimmed,
-              categoryId: newCatId,
-              statementMonth: matchedCandidate.statementMonth ?? (t as { statementMonth?: string | null }).statementMonth ?? null,
-            });
-            updatedCount++;
-          } else {
-            skippedCount++;
-          }
-          continue;
-        }
-
-        // No candidate matched -> insert as new transaction
-        toInsert.push({
+      try {
+        return await importAccountTransactions(ctx.db, {
           userId: ctx.user.id,
           accountId: input.accountId,
-          categoryId: matchCategory(noteTrimmed),
-          type: t.type,
-          amountMinor,
-          currency: t.currency || acct.currency,
-          occurredAt: d,
-          note: noteTrimmed || null,
-          source: "manual",
-          statementMonth: (t as { statementMonth?: string | null }).statementMonth ?? null,
+          rows: input.transactions,
+          defaultSource: "csv",
+          statementMonth: input.isStatement ? (input.statementMonth ?? null) : null,
+          settleBeforeStatementMonth: input.statementMonth ?? null,
+          markPriorStatementsPaid: Boolean(input.hasPaymentRow),
         });
-      }
-
-      if (toUpdate.length > 0) {
-        for (const u of toUpdate) {
-          await ctx.db
-            .update(transactions)
-            .set({
-              note: u.note,
-              categoryId: u.categoryId,
-              statementMonth: u.statementMonth,
-            })
-            .where(eq(transactions.id, u.id));
+      } catch (err) {
+        if ((err as Error).message === "找不到指定的帳戶") {
+          throw new TRPCError({ code: "NOT_FOUND", message: "找不到指定的帳戶" });
         }
+        throw err;
       }
-
-      if (toInsert.length > 0) {
-        await ctx.db.transaction(async (tx) => {
-          await tx.insert(transactions).values(toInsert);
-        });
-      }
-
-      return {
-        importedCount: toInsert.length,
-        updatedCount,
-        skippedCount: skippedCount + updatedCount,
-        totalCount: input.transactions.length,
-      };
     }),
 });

@@ -90,14 +90,18 @@ export function CategoryPickerModal({
     wasOpenRef.current = isOpen;
   }, [isOpen, currentCategoryId, catMap, parentCategories]);
 
-  // Handle ESC key to close
+  // Handle ESC key to close (capture + stopPropagation so parent modals stay open)
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [isOpen, onClose]);
 
   // Fallback: If modal is open and parentCategories just became available, initialize once
@@ -157,7 +161,12 @@ export function CategoryPickerModal({
         padding: 16,
         animation: "fadeIn 0.15s ease-out",
       }}
-      onClick={onClose}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
         style={{

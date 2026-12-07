@@ -29,7 +29,7 @@ export function MatrixHeader({
       <div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--fg)" }}>
-            📅 一年 12 個月固定開銷與預算全景總表 ({targetYear} 年度)
+            📅 年度固定開銷與預算全景總表 ({targetYear} 年度)
           </h3>
           <span
             style={{
@@ -45,7 +45,7 @@ export function MatrixHeader({
           </span>
         </div>
         <p style={{ fontSize: 13, color: "var(--muted)", margin: "6px 0 0" }}>
-          依據設定之扣款週期（如 2,5,8,11 季繳、年繳或每月均攤），在 12 個月份精確對齊預算支出，隨時掌握各月份資金水位。
+          依據設定之扣款週期（如 2,5,8,11 季繳、年繳或每月均攤），精確對齊年度各月預算支出，隨時掌握資金水位。
         </p>
       </div>
 
@@ -73,7 +73,7 @@ export function MatrixTableHead({ currentMonthIdx }: { currentMonthIdx: number }
           background: "rgba(255, 255, 255, 0.02)",
         }}
       >
-        <th style={{ padding: "10px 10px", textAlign: "left", minWidth: 160 }}>項目 / 分類與付款方式</th>
+        <th style={{ padding: "10px 10px", textAlign: "left", minWidth: 230 }}>項目 / 分類與付款方式</th>
         <th style={{ padding: "10px 6px", minWidth: 80 }}>扣款頻率</th>
         <th style={{ padding: "10px 8px", textAlign: "right", minWidth: 90 }}>
           <div>全年總額</div>
@@ -102,7 +102,7 @@ export function MatrixTableHead({ currentMonthIdx }: { currentMonthIdx: number }
             )}
           </th>
         ))}
-        <th style={{ padding: "10px 6px", minWidth: 80, textAlign: "center" }}>順序 / 操作</th>
+        <th style={{ padding: "10px 4px", minWidth: 54, textAlign: "center", whiteSpace: "nowrap" }}>操作</th>
       </tr>
     </thead>
   );

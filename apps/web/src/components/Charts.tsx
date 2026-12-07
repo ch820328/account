@@ -282,7 +282,7 @@ export function DonutChart({
                   textAnchor="middle"
                   fontSize={size >= 240 ? 13 : 11.5}
                   fontWeight={500}
-                  fill="var(--muted)"
+                  fill="var(--muted, #94a3b8)"
                 >
                   {centerLabel ?? "全年度總計"}
                 </text>
@@ -290,10 +290,10 @@ export function DonutChart({
                   x={r}
                   y={r + 14}
                   textAnchor="middle"
-                  fontSize={size >= 240 ? 18 : 15}
+                  fontSize={size >= 240 ? 20 : 16}
                   fontWeight={700}
                   fontFamily="monospace"
-                  fill="var(--fg)"
+                  fill="#f8fafc"
                 >
                   {centerValue ?? `${Math.round(total).toLocaleString()}`}
                 </text>

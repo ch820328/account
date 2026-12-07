@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "seed-admin": "tsx --tsconfig tsconfig.json scripts/seed-admin.ts",
+    "import-ctbc": "tsx --tsconfig tsconfig.json scripts/import-ctbc.ts",
     "lint": "next lint",
     "typecheck": "tsc --noEmit"
   },
