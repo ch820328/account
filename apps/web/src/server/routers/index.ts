@@ -18,6 +18,7 @@ import { quickButtonsRouter } from "./quick-buttons";
 import { annualBudgetsRouter } from "./annual-budgets";
 import { rulesRouter } from "./rules";
 import { tagsRouter } from "./tags";
+import { einvoicesRouter } from "./einvoices";
 
 export const appRouter = router({
   accounts: accountsRouter,
@@ -39,6 +40,7 @@ export const appRouter = router({
   annualBudgets: annualBudgetsRouter,
   rules: rulesRouter,
   tags: tagsRouter,
+  einvoices: einvoicesRouter,
 });
 
 export type AppRouter = typeof appRouter;

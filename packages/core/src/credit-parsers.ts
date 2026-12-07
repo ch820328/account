@@ -15,8 +15,18 @@ export interface ParsedStatementRow {
   isPayment: boolean;
 }
 
+export type SupportedStatementBank =
+  | "ctbc"
+  | "fubon"
+  | "cathay"
+  | "esun"
+  | "taishin"
+  | "sinopac"
+  | "bank_savings"
+  | "generic";
+
 export interface ParsedStatementResult {
-  bank: "ctbc" | "fubon" | "generic";
+  bank: SupportedStatementBank;
   isStatement: boolean;
   isUnbilled: boolean;
   statementMonth: string | null; // "YYYY-MM"
@@ -121,12 +131,14 @@ export function parseCreditCardStatementText(content: string): ParsedStatementRe
     };
   }
 
-  // 2. Locate CSV header line (CTBC or Generic)
+  // 2. Locate CSV header line (Taiwan Credit Cards, Bank Savings CSV, or Generic)
   let headerIdx = -1;
   for (let i = 0; i < Math.min(lines.length, 30); i++) {
     const l = lines[i]!.trim();
     if (
       l.includes("消費日") ||
+      l.includes("交易日期") ||
+      l.includes("記帳日") ||
       (l.toLowerCase().includes("date") && l.toLowerCase().includes("amount"))
     ) {
       headerIdx = i;
@@ -145,15 +157,92 @@ export function parseCreditCardStatementText(content: string): ParsedStatementRe
     };
   }
 
-  const headerCols = parseCsvLine(lines[headerIdx]!).map((c) => c.trim());
-  const isCtbc =
-    headerCols.some((c) => c.includes("消費日")) && headerCols.some((c) => c.includes("金額"));
+  const headerCols = parseCsvLine(lines[headerIdx]!).map((c) => c.trim().replace(/^"|"$/g, ""));
 
-  const isUnbilled = content.includes("未出帳單明細");
+  // 2a. Taiwan Bank Savings Account CSV (separate debit / credit columns: 支出/提款 vs 存入/存款)
+  const debitIdx = headerCols.findIndex((c) => c.includes("支出") || c.includes("提款") || c.includes("借方"));
+  const creditIdx = headerCols.findIndex((c) => c.includes("存入") || c.includes("存款") || c.includes("貸方"));
+  const savingsDateIdx = headerCols.findIndex((c) => c.includes("交易日期") || c.includes("記帳日") || c.includes("日期"));
+  const savingsNoteIdx = headerCols.findIndex(
+    (c) => c.includes("摘要") || c.includes("備註") || c.includes("說明") || c.includes("交易明細"),
+  );
+
+  if (savingsDateIdx !== -1 && debitIdx !== -1 && creditIdx !== -1) {
+    const rows: ParsedStatementRow[] = [];
+    for (let i = headerIdx + 1; i < lines.length; i++) {
+      const line = lines[i]!.trim();
+      if (!line) continue;
+      const cols = parseCsvLine(line);
+      const occurredAt = normalizeTaiwanDate(cols[savingsDateIdx] ?? "");
+      if (!occurredAt) continue;
+      const debitRaw = (cols[debitIdx] ?? "").replace(/[",\s]/g, "");
+      const creditRaw = (cols[creditIdx] ?? "").replace(/[",\s]/g, "");
+      const debitAmt = parseFloat(debitRaw) || 0;
+      const creditAmt = parseFloat(creditRaw) || 0;
+      const rawNote = (savingsNoteIdx !== -1 ? (cols[savingsNoteIdx] ?? "") : "")
+        .replace(/^"|"$/g, "")
+        .trim();
+
+      if (debitAmt > 0) {
+        rows.push({
+          occurredAt,
+          note: rawNote || "銀行提款/支出",
+          amountMinor: BigInt(Math.round(Math.abs(debitAmt) * 100)).toString(),
+          type: "expense",
+          isPayment: false,
+        });
+      } else if (creditAmt > 0) {
+        rows.push({
+          occurredAt,
+          note: rawNote || "銀行存款/入帳",
+          amountMinor: BigInt(Math.round(Math.abs(creditAmt) * 100)).toString(),
+          type: "income",
+          isPayment: false,
+        });
+      }
+    }
+    return {
+      bank: "bank_savings",
+      isStatement: false,
+      isUnbilled: false,
+      statementMonth: null,
+      hasPaymentRow: false,
+      rows,
+    };
+  }
+
+  // 2b. Identify Taiwan Credit Card issuer
+  const joinedHeader = headerCols.join(",");
+  const detectCreditBank = (): SupportedStatementBank => {
+    if (content.includes("國泰世華") || (joinedHeader.includes("消費明細") && joinedHeader.includes("臺幣金額"))) {
+      return "cathay";
+    }
+    if (content.includes("玉山銀行") || content.includes("玉山信用卡") || joinedHeader.includes("消費項目")) {
+      return "esun";
+    }
+    if (content.includes("台新銀行") || content.includes("台新信用卡") || joinedHeader.includes("特約商店名稱")) {
+      return "taishin";
+    }
+    if (content.includes("永豐銀行") || content.includes("永豐信用卡")) {
+      return "sinopac";
+    }
+    if (
+      (headerCols.some((c) => c.includes("消費日") || c.includes("交易日期")) &&
+        headerCols.some((c) => c.includes("金額")))
+    ) {
+      return "ctbc";
+    }
+    return "generic";
+  };
+
+  const detectedBank = detectCreditBank();
+  const isTaiwanCreditCsv = detectedBank !== "generic";
+
+  const isUnbilled = content.includes("未出帳單明細") || content.includes("未出帳明細");
   const isStatement =
     !isUnbilled &&
     (content.includes("帳單明細查詢") ||
-      headerCols.some((c) => c.includes("入帳起息日") || c.includes("外幣折算日")) ||
+      headerCols.some((c) => c.includes("入帳起息日") || c.includes("外幣折算日") || c.includes("入帳日")) ||
       content.includes("製表時間"));
 
   let dateIdx = -1;
@@ -161,14 +250,32 @@ export function parseCreditCardStatementText(content: string): ParsedStatementRe
   let amountIdx = -1;
   let cardIdx = -1;
 
-  if (isCtbc) {
+  if (isTaiwanCreditCsv) {
     for (let i = 0; i < headerCols.length; i++) {
       const col = headerCols[i]!;
-      if (col.includes("消費日")) dateIdx = i;
-      else if (col.includes("摘要") || col.includes("消費說明")) noteIdx = i;
-      else if (col.includes("新臺幣金額") || (col.includes("金額") && amountIdx === -1))
+      if (dateIdx === -1 && (col.includes("消費日") || col.includes("交易日期"))) dateIdx = i;
+      else if (
+        noteIdx === -1 &&
+        (col.includes("摘要") ||
+          col.includes("消費說明") ||
+          col.includes("消費明細") ||
+          col.includes("消費項目") ||
+          col.includes("特約商店") ||
+          col.includes("商店名稱") ||
+          col.includes("交易說明"))
+      ) {
+        noteIdx = i;
+      } else if (
+        col.includes("新臺幣金額") ||
+        col.includes("臺幣金額") ||
+        col.includes("台幣金額") ||
+        col.includes("帳單金額") ||
+        (col.includes("金額") && amountIdx === -1)
+      ) {
         amountIdx = i;
-      else if (col.includes("末四碼")) cardIdx = i;
+      } else if (col.includes("末四碼") || col.includes("後四碼")) {
+        cardIdx = i;
+      }
     }
   }
 
@@ -179,12 +286,12 @@ export function parseCreditCardStatementText(content: string): ParsedStatementRe
     const line = lines[i]!.trim();
     if (!line) continue;
 
-    if (isCtbc && dateIdx !== -1 && amountIdx !== -1) {
+    if (isTaiwanCreditCsv && dateIdx !== -1 && amountIdx !== -1) {
       const cols = parseCsvLine(line);
       if (cols.length <= Math.max(dateIdx, amountIdx)) continue;
 
       const occurredAt = normalizeTaiwanDate(cols[dateIdx] ?? "");
-      const rawNote = (noteIdx !== -1 ? (cols[noteIdx] ?? "").replace(/^"|"$/g, "").trim() : "");
+      const rawNote = noteIdx !== -1 ? (cols[noteIdx] ?? "").replace(/^"|"$/g, "").trim() : "";
       const rawAmount = (cols[amountIdx] ?? "").trim().replace(/[",\s]/g, "");
       const cardLast4 = cardIdx !== -1 ? (cols[cardIdx] ?? "").trim().replace(/['"]/g, "") : "";
 
@@ -245,13 +352,12 @@ export function parseCreditCardStatementText(content: string): ParsedStatementRe
     const y = Number(dataTimeMatch[1]);
     const m = Number(dataTimeMatch[2]);
     const day = Number(dataTimeMatch[3]);
-    // CTBC closes on the 25th; on/after 25th belongs to next month's cycle, otherwise current month's upcoming statement
     const target = day >= 25 ? new Date(Date.UTC(y, m, 1)) : new Date(Date.UTC(y, m - 1, 1));
     statementMonth = `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}`;
   }
 
   return {
-    bank: isCtbc ? "ctbc" : "generic",
+    bank: detectedBank,
     isStatement,
     isUnbilled,
     statementMonth,

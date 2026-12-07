@@ -87,4 +87,54 @@ describe("credit-parsers (CTBC CSV & Fubon TXT)", () => {
       },
     ]);
   });
+
+  it("parses Cathay, Esun, Taishin credit card CSVs", () => {
+    const cathay = [
+      "國泰世華銀行信用卡帳單",
+      "消費日期,入帳日期,消費明細,卡號末四碼,臺幣金額",
+      '2026/11/18,2026/11/19,全聯福利中心,8812,"1,250"',
+    ].join("\n");
+    const resC = parseCreditCardStatementText(cathay);
+    expect(resC.bank).toBe("cathay");
+    expect(resC.rows[0]).toEqual({
+      occurredAt: "2026-11-18",
+      note: "全聯福利中心 (8812)",
+      amountMinor: "125000",
+      type: "expense",
+      isPayment: false,
+    });
+
+    const esun = [
+      "玉山銀行信用卡明細",
+      "消費日,入帳日,消費項目,卡號後四碼,台幣金額",
+      "115/11/20,115/11/21,星巴克台北門市,3344,165",
+    ].join("\n");
+    const resE = parseCreditCardStatementText(esun);
+    expect(resE.bank).toBe("esun");
+    expect(resE.rows[0]?.occurredAt).toBe("2026-11-20");
+    expect(resE.rows[0]?.note).toBe("星巴克台北門市 (3344)");
+
+    const taishin = [
+      "台新銀行信用卡未出帳明細",
+      "消費日,特約商店名稱,卡號末四碼,新臺幣金額",
+      "2026/11/22,蝦皮購物,7788,890",
+    ].join("\n");
+    const resT = parseCreditCardStatementText(taishin);
+    expect(resT.bank).toBe("taishin");
+    expect(resT.isUnbilled).toBe(true);
+    expect(resT.rows[0]?.amountMinor).toBe("89000");
+  });
+
+  it("parses Taiwan bank savings CSV with separate debit/credit columns", () => {
+    const bankCsv = [
+      "交易日期,摘要,支出金額,存入金額,餘額",
+      '2026/11/05,跨行轉出 房租,"25,000",,"120,000"',
+      '2026/11/25,薪資入帳,,"150,000","270,000"',
+    ].join("\n");
+    const res = parseCreditCardStatementText(bankCsv);
+    expect(res.bank).toBe("bank_savings");
+    expect(res.rows).toHaveLength(2);
+    expect(res.rows[0]).toMatchObject({ type: "expense", amountMinor: "2500000", note: "跨行轉出 房租" });
+    expect(res.rows[1]).toMatchObject({ type: "income", amountMinor: "15000000", note: "薪資入帳" });
+  });
 });

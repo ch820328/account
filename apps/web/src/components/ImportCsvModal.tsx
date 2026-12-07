@@ -84,10 +84,21 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts, defaultMo
         setStatementMonth(parsed.statementMonth);
       }
 
-      // Auto-select matching credit card account (Fubon vs CTBC) when detected
-      if (parsed.bank === "fubon") {
-        const fubonCard = accounts.find((a) => a.type === "credit" && a.name.includes("富邦"));
-        if (fubonCard) setAccountId(fubonCard.id);
+      // Auto-select matching credit card / bank account when issuer is detected
+      const issuerKeywords: Record<string, string> = {
+        fubon: "富邦",
+        cathay: "國泰",
+        esun: "玉山",
+        taishin: "台新",
+        sinopac: "永豐",
+      };
+      if (parsed.bank === "bank_savings") {
+        const bankAcct = accounts.find((a) => a.type === "bank");
+        if (bankAcct) setAccountId(bankAcct.id);
+      } else if (parsed.bank in issuerKeywords) {
+        const kw = issuerKeywords[parsed.bank]!;
+        const matchedCard = accounts.find((a) => a.type === "credit" && a.name.includes(kw));
+        if (matchedCard) setAccountId(matchedCard.id);
       } else if (parsed.bank === "ctbc" && ctbcCard) {
         setAccountId(ctbcCard.id);
       }
