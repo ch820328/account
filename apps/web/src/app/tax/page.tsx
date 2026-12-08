@@ -30,6 +30,150 @@ function twdStrToMinor(s: string): bigint {
   return BigInt(Math.round(n * 100));
 }
 
+interface WaterfallDetailLine {
+  label: string;
+  sub?: string;
+  value: string;
+  color?: string;
+}
+
+function WaterfallHoverRow({
+  label,
+  value,
+  valueColor,
+  labelColor,
+  bold,
+  topBorder,
+  indent,
+  detailsTitle,
+  details,
+  footerNote,
+}: {
+  label: string;
+  value: string;
+  valueColor?: string;
+  labelColor?: string;
+  bold?: boolean;
+  topBorder?: boolean;
+  indent?: boolean;
+  detailsTitle: string;
+  details: WaterfallDetailLine[];
+  footerNote?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const hasDetails = details.length > 0;
+
+  return (
+    <div
+      style={{
+        position: "relative",
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+        gap: 8,
+        paddingTop: topBorder ? 6 : 1,
+        marginTop: topBorder ? 2 : 0,
+        paddingLeft: indent ? 10 : 0,
+        borderTop: topBorder ? "1px dashed rgba(255,255,255,0.1)" : undefined,
+        fontWeight: bold ? 700 : 500,
+        cursor: hasDetails ? "help" : "default",
+      }}
+      onMouseEnter={() => hasDetails && setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <span
+        style={{
+          color: labelColor ?? (bold ? "#f8fafc" : "#34d399"),
+          borderBottom: hasDetails ? "1px dashed rgba(255, 255, 255, 0.22)" : undefined,
+        }}
+      >
+        {label}
+      </span>
+      <span style={{ color: valueColor ?? labelColor ?? (bold ? "#f8fafc" : "#34d399") }}>
+        {value}
+      </span>
+
+      {open && hasDetails && (
+        <div
+          style={{
+            position: "absolute",
+            bottom: "calc(100% + 6px)",
+            right: 0,
+            zIndex: 90,
+            width: 315,
+            maxWidth: "85vw",
+            padding: "10px 12px",
+            borderRadius: 9,
+            background: "rgba(15, 23, 42, 0.98)",
+            border: "1px solid rgba(56, 189, 248, 0.45)",
+            boxShadow: "0 12px 28px rgba(0, 0, 0, 0.58)",
+            color: "#e2e8f0",
+            fontSize: 11.5,
+            fontWeight: 500,
+            lineHeight: 1.45,
+            pointerEvents: "none",
+          }}
+        >
+          <div
+            style={{
+              paddingBottom: 5,
+              marginBottom: 6,
+              borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
+              fontWeight: 700,
+              color: "#7dd3fc",
+            }}
+          >
+            {detailsTitle}
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            {details.map((d, i) => (
+              <div
+                key={`${d.label}-${i}`}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "flex-start",
+                  gap: 8,
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ color: "#f1f5f9" }}>{d.label}</div>
+                  {d.sub && (
+                    <div style={{ fontSize: 10, color: "var(--muted)" }}>{d.sub}</div>
+                  )}
+                </div>
+                <span
+                  style={{
+                    fontFamily: "monospace",
+                    fontWeight: 700,
+                    color: d.color ?? "#e2e8f0",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {d.value}
+                </span>
+              </div>
+            ))}
+          </div>
+          {footerNote && (
+            <div
+              style={{
+                marginTop: 6,
+                paddingTop: 5,
+                borderTop: "1px dashed rgba(255, 255, 255, 0.1)",
+                fontSize: 10.5,
+                color: "var(--muted)",
+              }}
+            >
+              {footerNote}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface DetectedTxItem {
   id: string;
   date: string;
@@ -414,6 +558,22 @@ export default function TaxCalculatorPage() {
     compensation?.annualHealthInsMinor ?? taxEstimate?.liveHealthInsMinor ?? 0n;
   const liveLaborInsMinor =
     compensation?.annualLaborInsMinor ?? taxEstimate?.liveLaborInsMinor ?? 0n;
+
+  const totalPreExemptIncomeMinor =
+    liveGrossMinor +
+    effectiveBonusMinor +
+    effectiveRsuMinor +
+    effectiveSpouseSalaryMinor +
+    effectiveOtherMinor;
+
+  const taxExemptPayrollLines = useMemo(() => {
+    const lines = compensation?.payrollLinesBreakdown ?? [];
+    const explicit = lines.filter((l) => l.taxExempt);
+    if (explicit.length > 0) return explicit;
+    return lines.filter(
+      (l) => l.kind === "deduction" && (l.name.includes("自提") || l.name.includes("退休金")),
+    );
+  }, [compensation?.payrollLinesBreakdown]);
 
   const liveCalc = useMemo(() => {
     return calculateTaiwanTax({
@@ -1103,7 +1263,7 @@ export default function TaxCalculatorPage() {
         {/* LEFT COLUMN: Structured Interactive Inputs */}
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {/* Section 1: Income Sources (Auto-Synced + Spouse & Other Income) */}
-          <section className="ff3-card" style={{ padding: "16px 18px", margin: 0 }}>
+          <section className="ff3-card" style={{ padding: "16px 18px", margin: 0, overflow: "visible" }}>
             <div
               style={{
                 display: "flex",
@@ -1141,7 +1301,7 @@ export default function TaxCalculatorPage() {
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ color: "#e2e8f0", fontWeight: 600 }}>本人應稅薪資（年計）</span>
+                  <span style={{ color: "#e2e8f0", fontWeight: 600 }}>本人薪資毛額（年計）</span>
                   <button
                     type="button"
                     onClick={() => setShowPayrollLines((v) => !v)}
@@ -1158,9 +1318,28 @@ export default function TaxCalculatorPage() {
                   </button>
                 </div>
                 <span style={{ fontFamily: "monospace", fontWeight: 700 }}>
-                  {fmt(effectiveGrossMinor, currency)}
+                  {fmt(liveGrossMinor, currency)}
                 </span>
               </div>
+
+              {liveTaxExemptMinor > 0n && (
+                <div style={{ fontSize: 12, fontFamily: "monospace" }}>
+                  <WaterfallHoverRow
+                    label="− 免計入應稅薪資（勞退自提等）"
+                    value={`−${fmt(liveTaxExemptMinor, currency)}`}
+                    labelColor="#34d399"
+                    valueColor="#34d399"
+                    detailsTitle="免計入應稅薪資細項（扣繳憑單直接減除）"
+                    details={taxExemptPayrollLines.map((l) => ({
+                      label: l.name,
+                      sub: `${fmt(l.monthlyMinor, currency)}／月 × 12 個月`,
+                      value: `−${fmt(l.annualMinor, currency)}`,
+                      color: "#6ee7b7",
+                    }))}
+                    footerNote={`減除後本人應稅薪資：${fmt(effectiveGrossMinor, currency)}`}
+                  />
+                </div>
+              )}
 
               {showPayrollLines && compensation && (
                 <div
@@ -2979,73 +3158,478 @@ export default function TaxCalculatorPage() {
           </div>
 
           {/* Waterfall Breakdown */}
-          <div className="ff3-card" style={{ padding: "14px 16px", margin: 0 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 800, color: "#e2e8f0", marginBottom: 8 }}>
-              完整計稅瀑布明細
+          <div className="ff3-card" style={{ padding: "14px 16px", margin: 0, overflow: "visible" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 800, color: "#e2e8f0" }}>
+                完整計稅瀑布明細
+              </span>
+              <span style={{ fontSize: 10.5, color: "var(--muted)" }}>滑鼠移上各列看細項</span>
             </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12, fontFamily: "monospace" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, color: "#f8fafc" }}>
-                <span>綜合所得總額</span>
-                <span>{fmt(liveCalc.totalIncomeMinor, currency)}</span>
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", color: "#34d399" }}>
-                <span>− 免稅額（{clampedDependents} 人）</span>
-                <span>−{fmt(liveCalc.exemptionsMinor, currency)}</span>
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", color: "#34d399" }}>
-                <span>
-                  − {liveCalc.appliedDeductionMethod === "itemized" ? "列舉扣除額" : "標準扣除額"}
-                </span>
-                <span>−{fmt(liveCalc.appliedGeneralDeductionMinor, currency)}</span>
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", color: "#34d399" }}>
-                <span>− 薪資特別扣除額</span>
-                <span>−{fmt(liveCalc.salaryDeductionMinor, currency)}</span>
-              </div>
-              {liveCalc.childDeductionMinor > 0n && (
-                <div style={{ display: "flex", justifyContent: "space-between", color: "#34d399" }}>
-                  <span>− 幼兒學前特扣</span>
-                  <span>−{fmt(liveCalc.childDeductionMinor, currency)}</span>
+            {(() => {
+              const generalMembers = Math.max(0, clampedDependents - clampedElderly);
+              const grossIncomeDetails: WaterfallDetailLine[] = [
+                {
+                  label: "本人全年薪資毛額",
+                  sub: "月薪收入項目 × 12（未扣免稅前）",
+                  value: fmt(liveGrossMinor, currency),
+                },
+                ...(effectiveBonusMinor > 0n
+                  ? [
+                      {
+                        label: `年度獎金（${compensation?.bonusRatePct ?? 15}%）`,
+                        value: fmt(effectiveBonusMinor, currency),
+                      },
+                    ]
+                  : []),
+                ...(effectiveRsuMinor > 0n
+                  ? [
+                      {
+                        label: `GSU 股票所得（${compensation?.rsuTotalShares ?? 0} 股）`,
+                        value: fmt(effectiveRsuMinor, currency),
+                      },
+                    ]
+                  : []),
+                ...(effectiveSpouseSalaryMinor > 0n
+                  ? [{ label: "配偶年薪資", value: fmt(effectiveSpouseSalaryMinor, currency) }]
+                  : []),
+                ...(effectiveOtherMinor > 0n
+                  ? [{ label: "其他應稅所得", value: fmt(effectiveOtherMinor, currency) }]
+                  : []),
+              ];
+
+              const exemptDetails: WaterfallDetailLine[] =
+                taxExemptPayrollLines.length > 0
+                  ? taxExemptPayrollLines.map((l) => ({
+                      label: l.name,
+                      sub: `${fmt(l.monthlyMinor, currency)}／月 × 12`,
+                      value: `−${fmt(l.annualMinor, currency)}`,
+                      color: "#6ee7b7",
+                    }))
+                  : [
+                      {
+                        label: "尚無標記免稅項目",
+                        sub: "可至薪資管理將勞退自提等開啟免稅",
+                        value: fmt(0n, currency),
+                      },
+                    ];
+
+              const exemptionDetails: WaterfallDetailLine[] = [
+                ...(generalMembers > 0
+                  ? [
+                      {
+                        label: `一般免稅額（${generalMembers} 人）`,
+                        sub: `每人 $${rules.generalExemptionTwd.toLocaleString()}`,
+                        value: `−$${(generalMembers * rules.generalExemptionTwd).toLocaleString()}`,
+                        color: "#6ee7b7",
+                      },
+                    ]
+                  : []),
+                ...(clampedElderly > 0
+                  ? [
+                      {
+                        label: `滿 70 歲長輩（${clampedElderly} 人）`,
+                        sub: `每人 $${rules.seniorExemptionTwd.toLocaleString()}（+50%）`,
+                        value: `−$${(clampedElderly * rules.seniorExemptionTwd).toLocaleString()}`,
+                        color: "#fcd34d",
+                      },
+                    ]
+                  : []),
+              ];
+
+              const ib = liveCalc.itemizedBreakdown;
+              const generalDedDetails: WaterfallDetailLine[] =
+                liveCalc.appliedDeductionMethod === "itemized"
+                  ? [
+                      ...(ib.mortgageInterestEffectiveMinor > 0n
+                        ? [
+                            {
+                              label: "自用住宅購屋借款利息",
+                              sub:
+                                ib.savingsInterestDeductionMinor > 0n
+                                  ? `原 ${fmt(ib.mortgageInterestRawMinor, currency)} − 儲蓄利息，上限 $300,000`
+                                  : "上限 $300,000／戶",
+                              value: `−${fmt(ib.mortgageInterestEffectiveMinor, currency)}`,
+                              color: "#6ee7b7",
+                            },
+                          ]
+                        : []),
+                      ...(ib.nhiMinor > 0n
+                        ? [
+                            {
+                              label: "全民健保費（無上限）",
+                              value: `−${fmt(ib.nhiMinor, currency)}`,
+                              color: "#6ee7b7",
+                            },
+                          ]
+                        : []),
+                      ...(ib.laborSocialInsUncappedMinor > 0n
+                        ? [
+                            {
+                              label: "勞保／國保（2026+ 無上限）",
+                              value: `−${fmt(ib.laborSocialInsUncappedMinor, currency)}`,
+                              color: "#6ee7b7",
+                            },
+                          ]
+                        : []),
+                      ...(ib.commercialInsuranceEffectiveMinor > 0n
+                        ? [
+                            {
+                              label: `商業人身保險（${deductionConfig.insuranceMembers.length} 人）`,
+                              sub: deductionConfig.insuranceMembers
+                                .map((m, i) => {
+                                  const linkedTwd = (m.linkedBudgetIds ?? []).reduce((s, id) => {
+                                    const amt = scheduledExpenseAmountById[id];
+                                    return s + (amt ? Math.round(Number(amt) / 100) : 0);
+                                  }, 0);
+                                  const rawTwd = linkedTwd + Math.max(0, m.commercialTwd || 0);
+                                  const labor =
+                                    !ib.isSocialInsUncappedRule && i === 0
+                                      ? Number(ib.laborSocialInsRawMinor) / 100
+                                      : 0;
+                                  const eff = Math.min(24_000, rawTwd + labor);
+                                  return `${m.label} $${eff.toLocaleString()}`;
+                                })
+                                .join(" · "),
+                              value: `−${fmt(ib.commercialInsuranceEffectiveMinor, currency)}`,
+                              color: "#6ee7b7",
+                            },
+                          ]
+                        : []),
+                      ...(ib.medicalMinor > 0n
+                        ? [
+                            {
+                              label: "醫藥及生育費（無上限）",
+                              value: `−${fmt(ib.medicalMinor, currency)}`,
+                              color: "#6ee7b7",
+                            },
+                          ]
+                        : []),
+                      ...(ib.donationEffectiveMinor > 0n
+                        ? [
+                            {
+                              label: "公益／政府捐贈",
+                              value: `−${fmt(ib.donationEffectiveMinor, currency)}`,
+                              color: "#6ee7b7",
+                            },
+                          ]
+                        : []),
+                      ...(ib.disasterLossMinor > 0n
+                        ? [
+                            {
+                              label: "災害損失",
+                              value: `−${fmt(ib.disasterLossMinor, currency)}`,
+                              color: "#6ee7b7",
+                            },
+                          ]
+                        : []),
+                    ]
+                  : [
+                      {
+                        label: marriedFilingJointly ? "夫妻合併標準扣除額" : "單身標準扣除額",
+                        sub: `目前列舉合計 ${fmt(ib.itemizedTotalMinor, currency)}`,
+                        value: `−${fmt(liveCalc.standardDeductionMinor, currency)}`,
+                        color: "#7dd3fc",
+                      },
+                    ];
+
+              const totalDeductionsDetails: WaterfallDetailLine[] = [
+                {
+                  label: `免稅額（${clampedDependents} 人）`,
+                  value: `−${fmt(liveCalc.exemptionsMinor, currency)}`,
+                  color: "#6ee7b7",
+                },
+                {
+                  label: liveCalc.appliedDeductionMethod === "itemized" ? "列舉扣除額" : "標準扣除額",
+                  value: `−${fmt(liveCalc.appliedGeneralDeductionMinor, currency)}`,
+                  color: "#6ee7b7",
+                },
+                {
+                  label: "薪資特別扣除額",
+                  value: `−${fmt(liveCalc.salaryDeductionMinor, currency)}`,
+                  color: "#6ee7b7",
+                },
+                ...(liveCalc.childDeductionMinor > 0n
+                  ? [
+                      {
+                        label: `幼兒學前特扣（${youngChildrenCount} 位）`,
+                        value: `−${fmt(liveCalc.childDeductionMinor, currency)}`,
+                        color: "#6ee7b7",
+                      },
+                    ]
+                  : []),
+                ...(liveCalc.savingsInterestDeductionMinor > 0n
+                  ? [
+                      {
+                        label: "儲蓄投資特扣",
+                        value: `−${fmt(liveCalc.savingsInterestDeductionMinor, currency)}`,
+                        color: "#6ee7b7",
+                      },
+                    ]
+                  : []),
+                ...(liveCalc.otherSpecialDeductionsMinor > 0n
+                  ? [
+                      {
+                        label: "進階特別扣除額",
+                        value: `−${fmt(liveCalc.otherSpecialDeductionsMinor, currency)}`,
+                        color: "#6ee7b7",
+                      },
+                    ]
+                  : []),
+                ...(liveCalc.basicLivingDiffMinor > 0n
+                  ? [
+                      {
+                        label: "基本生活費差額",
+                        value: `−${fmt(liveCalc.basicLivingDiffMinor, currency)}`,
+                        color: "#6ee7b7",
+                      },
+                    ]
+                  : []),
+              ];
+
+              const salaryDedDetails: WaterfallDetailLine[] = [
+                {
+                  label: "本人薪資特別扣除額",
+                  sub: `上限 $${rules.salaryDeductionCapTwd.toLocaleString()}`,
+                  value: `−$${Math.min(Math.round(Number(effectiveGrossMinor + effectiveBonusMinor) / 100), rules.salaryDeductionCapTwd).toLocaleString()}`,
+                  color: "#6ee7b7",
+                },
+                ...(effectiveSpouseSalaryMinor > 0n
+                  ? [
+                      {
+                        label: "配偶薪資特別扣除額",
+                        sub: `上限 $${rules.salaryDeductionCapTwd.toLocaleString()}`,
+                        value: `−$${Math.min(Math.round(Number(effectiveSpouseSalaryMinor) / 100), rules.salaryDeductionCapTwd).toLocaleString()}`,
+                        color: "#6ee7b7",
+                      },
+                    ]
+                  : []),
+              ];
+
+              return (
+                <div style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12, fontFamily: "monospace" }}>
+                  {/* 1. Pre-Exempt Gross Total */}
+                  <WaterfallHoverRow
+                    label="所得總額（未扣免稅前）"
+                    value={fmt(totalPreExemptIncomeMinor, currency)}
+                    labelColor="#f8fafc"
+                    valueColor="#f8fafc"
+                    bold
+                    detailsTitle="全年所得毛額組成"
+                    details={grossIncomeDetails}
+                  />
+
+                  {/* 2. Tax-Exempt Payroll Deductions (e.g. 勞退自提) */}
+                  <WaterfallHoverRow
+                    label="− 免計入應稅薪資（勞退自提等）"
+                    value={`−${fmt(liveTaxExemptMinor, currency)}`}
+                    labelColor="#6ee7b7"
+                    valueColor="#6ee7b7"
+                    detailsTitle="免稅薪資／勞退自提明細"
+                    details={exemptDetails}
+                    footerNote="發薪即免計入扣繳憑單，無論標扣或列舉皆可減稅"
+                  />
+
+                  {/* 3. Reported Gross Taxable Income */}
+                  <WaterfallHoverRow
+                    label="＝ 申報綜合所得總額"
+                    value={fmt(liveCalc.totalIncomeMinor, currency)}
+                    labelColor="#e2e8f0"
+                    valueColor="#e2e8f0"
+                    bold
+                    topBorder
+                    detailsTitle="報稅申報所得總額"
+                    details={[
+                      { label: "所得毛額", value: fmt(totalPreExemptIncomeMinor, currency) },
+                      {
+                        label: "減：免計入應稅薪資",
+                        value: `−${fmt(liveTaxExemptMinor, currency)}`,
+                        color: "#6ee7b7",
+                      },
+                    ]}
+                  />
+
+                  {/* 4. Total Exemptions & Deductions Summary + Sub-rows */}
+                  <WaterfallHoverRow
+                    label="− 免稅與各項扣除總額"
+                    value={`−${fmt(liveCalc.totalDeductionsMinor, currency)}`}
+                    labelColor="#34d399"
+                    valueColor="#34d399"
+                    bold
+                    topBorder
+                    detailsTitle="免稅額與各項扣除加總"
+                    details={totalDeductionsDetails}
+                  />
+
+                  <WaterfallHoverRow
+                    label={`· 免稅額（${clampedDependents} 人）`}
+                    value={`−${fmt(liveCalc.exemptionsMinor, currency)}`}
+                    labelColor="var(--muted)"
+                    valueColor="#34d399"
+                    indent
+                    detailsTitle="申報戶免稅額明細"
+                    details={exemptionDetails}
+                  />
+
+                  <WaterfallHoverRow
+                    label={`· ${liveCalc.appliedDeductionMethod === "itemized" ? "列舉扣除額" : "標準扣除額"}`}
+                    value={`−${fmt(liveCalc.appliedGeneralDeductionMinor, currency)}`}
+                    labelColor="var(--muted)"
+                    valueColor="#34d399"
+                    indent
+                    detailsTitle={
+                      liveCalc.appliedDeductionMethod === "itemized"
+                        ? "列舉扣除額細項"
+                        : "標準扣除額"
+                    }
+                    details={generalDedDetails}
+                    footerNote={
+                      liveCalc.appliedDeductionMethod === "itemized" && ib.taxSavedByItemizedMinor > 0n
+                        ? `較標準扣除多扣 ${fmt(ib.itemizedAdvantageMinor, currency)}，省稅 ${fmt(ib.taxSavedByItemizedMinor, currency)}`
+                        : undefined
+                    }
+                  />
+
+                  <WaterfallHoverRow
+                    label="· 薪資特別扣除額"
+                    value={`−${fmt(liveCalc.salaryDeductionMinor, currency)}`}
+                    labelColor="var(--muted)"
+                    valueColor="#34d399"
+                    indent
+                    detailsTitle="薪資所得特別扣除額"
+                    details={salaryDedDetails}
+                  />
+
+                  {liveCalc.childDeductionMinor > 0n && (
+                    <WaterfallHoverRow
+                      label={`· 幼兒學前特扣（${youngChildrenCount} 位）`}
+                      value={`−${fmt(liveCalc.childDeductionMinor, currency)}`}
+                      labelColor="var(--muted)"
+                      valueColor="#34d399"
+                      indent
+                      detailsTitle="幼兒學前特別扣除額（不排富）"
+                      details={[
+                        {
+                          label: "第 1 名 6 歲以下子女",
+                          value: `−$${rules.childDeductionFirstTwd.toLocaleString()}`,
+                          color: "#6ee7b7",
+                        },
+                        ...(youngChildrenCount > 1
+                          ? [
+                              {
+                                label: `第 2 名起（${youngChildrenCount - 1} 位）`,
+                                sub: `每位 $${rules.childDeductionAdditionalTwd.toLocaleString()}`,
+                                value: `−$${((youngChildrenCount - 1) * rules.childDeductionAdditionalTwd).toLocaleString()}`,
+                                color: "#6ee7b7",
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  )}
+
+                  {liveCalc.savingsInterestDeductionMinor > 0n && (
+                    <WaterfallHoverRow
+                      label="· 儲蓄投資特扣"
+                      value={`−${fmt(liveCalc.savingsInterestDeductionMinor, currency)}`}
+                      labelColor="var(--muted)"
+                      valueColor="#34d399"
+                      indent
+                      detailsTitle="儲蓄投資特別扣除額"
+                      details={[
+                        {
+                          label: "銀行定存／活存利息（上限 $270,000）",
+                          value: `−${fmt(liveCalc.savingsInterestDeductionMinor, currency)}`,
+                          color: "#6ee7b7",
+                        },
+                      ]}
+                    />
+                  )}
+
+                  {liveCalc.otherSpecialDeductionsMinor > 0n && (
+                    <WaterfallHoverRow
+                      label="· 進階特別扣除額"
+                      value={`−${fmt(liveCalc.otherSpecialDeductionsMinor, currency)}`}
+                      labelColor="var(--muted)"
+                      valueColor="#34d399"
+                      indent
+                      detailsTitle="進階特別扣除額明細"
+                      details={[
+                        ...(deductionConfig.disabilityCount > 0
+                          ? [
+                              {
+                                label: `身心障礙（${deductionConfig.disabilityCount} 人）`,
+                                value: `−$${(deductionConfig.disabilityCount * rules.salaryDeductionCapTwd).toLocaleString()}`,
+                                color: "#6ee7b7",
+                              },
+                            ]
+                          : []),
+                        ...(deductionConfig.educationTuitionCount > 0
+                          ? [
+                              {
+                                label: `大專教育學費（${deductionConfig.educationTuitionCount} 人）`,
+                                value: `−$${(deductionConfig.educationTuitionCount * 25_000).toLocaleString()}`,
+                                color: "#6ee7b7",
+                              },
+                            ]
+                          : []),
+                        ...(deductionConfig.longTermCareCount > 0
+                          ? [
+                              {
+                                label: `長期照顧（${deductionConfig.longTermCareCount} 人）`,
+                                value: `−$${(deductionConfig.longTermCareCount * (targetYear >= 2025 ? 180_000 : 120_000)).toLocaleString()}`,
+                                color: "#6ee7b7",
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  )}
+
+                  {liveCalc.basicLivingDiffMinor > 0n && (
+                    <WaterfallHoverRow
+                      label="· 基本生活費差額"
+                      value={`−${fmt(liveCalc.basicLivingDiffMinor, currency)}`}
+                      labelColor="var(--muted)"
+                      valueColor="#34d399"
+                      indent
+                      detailsTitle="基本生活費差額（納稅者權利保護法）"
+                      details={[
+                        {
+                          label: `基本生活費總額（${clampedDependents} 人 × $${rules.basicLivingExpensePerPersonTwd.toLocaleString()}）`,
+                          value: fmt(liveCalc.basicLivingTotalMinor, currency),
+                        },
+                        {
+                          label: "差額加計扣除",
+                          value: `−${fmt(liveCalc.basicLivingDiffMinor, currency)}`,
+                          color: "#6ee7b7",
+                        },
+                      ]}
+                    />
+                  )}
+
+                  {/* 5. Net Taxable Income & Tax */}
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      fontWeight: 700,
+                      color: "#93c5fd",
+                      paddingTop: 6,
+                      borderTop: "1px dashed rgba(255,255,255,0.1)",
+                    }}
+                  >
+                    <span>＝ 綜合所得淨額</span>
+                    <span>{fmt(liveCalc.netTaxableIncomeMinor, currency)}</span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", color: "var(--muted)", fontSize: 11 }}>
+                    <span>× {liveCalc.bracketRatePercent}% − 累進差額 {fmt(liveCalc.bracketProgressiveDifferenceMinor, currency)}</span>
+                    <span style={{ color: "#f8fafc", fontWeight: 700 }}>
+                      {fmt(liveCalc.calculatedTaxMinor, currency)}
+                    </span>
+                  </div>
                 </div>
-              )}
-              {liveCalc.savingsInterestDeductionMinor > 0n && (
-                <div style={{ display: "flex", justifyContent: "space-between", color: "#34d399" }}>
-                  <span>− 儲蓄投資特扣</span>
-                  <span>−{fmt(liveCalc.savingsInterestDeductionMinor, currency)}</span>
-                </div>
-              )}
-              {liveCalc.otherSpecialDeductionsMinor > 0n && (
-                <div style={{ display: "flex", justifyContent: "space-between", color: "#34d399" }}>
-                  <span>− 進階特別扣除額</span>
-                  <span>−{fmt(liveCalc.otherSpecialDeductionsMinor, currency)}</span>
-                </div>
-              )}
-              {liveCalc.basicLivingDiffMinor > 0n && (
-                <div style={{ display: "flex", justifyContent: "space-between", color: "#34d399" }}>
-                  <span>− 基本生活費差額</span>
-                  <span>−{fmt(liveCalc.basicLivingDiffMinor, currency)}</span>
-                </div>
-              )}
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  fontWeight: 700,
-                  color: "#93c5fd",
-                  paddingTop: 6,
-                  borderTop: "1px dashed rgba(255,255,255,0.1)",
-                }}
-              >
-                <span>綜合所得淨額</span>
-                <span>{fmt(liveCalc.netTaxableIncomeMinor, currency)}</span>
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", color: "var(--muted)", fontSize: 11 }}>
-                <span>× {liveCalc.bracketRatePercent}% − 累進差額 {fmt(liveCalc.bracketProgressiveDifferenceMinor, currency)}</span>
-                <span style={{ color: "#f8fafc", fontWeight: 700 }}>
-                  {fmt(liveCalc.calculatedTaxMinor, currency)}
-                </span>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Save & Sync Buttons */}
             <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 14 }}>
