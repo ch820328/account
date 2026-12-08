@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { calculateTaiwanTax, resolveTaxRulesForYear, TAIWAN_TAX_RULES_2026 } from "./tax";
+import {
+  calculateTaiwanTax,
+  createDefaultDeductionConfig,
+  resolveTaxRulesForYear,
+  TAIWAN_TAX_RULES_2026,
+} from "./tax";
 
 describe("calculateTaiwanTax", () => {
   it("correctly calculates Taiwan 2025 (114年度) progressive tax with exemptions, married deduction, preschool child, and 3 installments", () => {
@@ -120,5 +125,154 @@ describe("calculateTaiwanTax", () => {
     // 2028 & 2029 automatically switch to 2028 version
     expect(resolveTaxRulesForYear(2028, versions).generalExemptionTwd).toBe(110_000);
     expect(resolveTaxRulesForYear(2029, versions).generalExemptionTwd).toBe(110_000);
+  });
+
+  it("applies 2026 (115年度) uncapped labor/NHI social insurance, per-member $24k commercial cap, and auto-selects itemized over standard", () => {
+    const cfg = createDefaultDeductionConfig(4, true, 1);
+    cfg.insuranceMembers = [
+      { id: "self", label: "本人", commercialTwd: 30_000 }, // capped -> 24,000
+      { id: "spouse", label: "配偶", commercialTwd: 24_000 }, // -> 24,000
+      { id: "child_1", label: "子女", commercialTwd: 18_000 }, // -> 18,000
+      { id: "dep_1", label: "媽媽", commercialTwd: 25_000 }, // capped -> 24,000
+    ];
+
+    const res2026 = calculateTaiwanTax({
+      incomeYear: 2026,
+      grossIncomeMinor: 228_000_000n, // $2,280,000
+      bonusIncomeMinor: 34_200_000n,
+      stockGsuIncomeMinor: 50_000_000n,
+      otherIncomeMinor: 0n,
+      dependentsCount: 4,
+      marriedFilingJointly: true,
+      youngChildrenCount: 1,
+      withheldTaxMinor: 11_000_000n,
+      installmentCount: 1,
+      installmentStartMonth: 5,
+      deductionConfig: cfg,
+      liveMortgageInterestMinor: 26_000_000n, // $260,000
+      liveHealthInsMinor: 10_998_000n, // $109,980 ($9,165 x 12)
+      liveLaborInsMinor: 1_374_000n, // $13,740 ($1,145 x 12)
+    });
+
+    expect(res2026.appliedDeductionMethod).toBe("itemized");
+    expect(res2026.itemizedBreakdown.isSocialInsUncappedRule).toBe(true);
+    expect(res2026.itemizedBreakdown.mortgageInterestEffectiveMinor).toBe(26_000_000n);
+    expect(res2026.itemizedBreakdown.nhiMinor).toBe(10_998_000n);
+    expect(res2026.itemizedBreakdown.laborSocialInsUncappedMinor).toBe(1_374_000n);
+    expect(res2026.itemizedBreakdown.commercialInsuranceEffectiveMinor).toBe(9_000_000n); // $90,000
+    // Total itemized: 260,000 + 109,980 + 13,740 + 90,000 = $473,720
+    expect(res2026.itemizedBreakdown.itemizedTotalMinor).toBe(47_372_000n);
+    expect(res2026.appliedGeneralDeductionMinor).toBe(47_372_000n);
+    // Advantage over married standard ($272,000) = $201,720
+    expect(res2026.itemizedBreakdown.itemizedAdvantageMinor).toBe(20_172_000n);
+    expect(res2026.itemizedBreakdown.taxSavedByItemizedMinor).toBeGreaterThan(0n);
+
+    // Verify 2025 (114年度) legacy rule merges labor insurance into taxpayer's $24,000 cap
+    const res2025 = calculateTaiwanTax({
+      incomeYear: 2025,
+      grossIncomeMinor: 228_000_000n,
+      bonusIncomeMinor: 34_200_000n,
+      stockGsuIncomeMinor: 50_000_000n,
+      otherIncomeMinor: 0n,
+      dependentsCount: 4,
+      marriedFilingJointly: true,
+      youngChildrenCount: 1,
+      withheldTaxMinor: 11_000_000n,
+      installmentCount: 1,
+      installmentStartMonth: 5,
+      deductionConfig: cfg,
+      liveMortgageInterestMinor: 26_000_000n,
+      liveHealthInsMinor: 10_998_000n,
+      liveLaborInsMinor: 1_374_000n,
+    });
+
+    expect(res2025.itemizedBreakdown.isSocialInsUncappedRule).toBe(false);
+    expect(res2025.itemizedBreakdown.laborSocialInsUncappedMinor).toBe(0n);
+    // In 2025: self commercial (30k) + labor (13.74k) -> still capped at $24k, so itemized drops by $13,740
+    expect(res2025.itemizedBreakdown.itemizedTotalMinor).toBe(45_998_000n);
+  });
+
+  it("offsets mortgage interest with savings investment deduction and caps mortgage deduction at $300,000", () => {
+    const cfg = createDefaultDeductionConfig(4, true, 1);
+    cfg.autoSyncMortgageInterest = false;
+    cfg.mortgageInterestTwd = 350_000;
+    cfg.savingsInterestTwd = 20_000; // 350k - 20k = 330k -> capped at 300k
+
+    const resCapped = calculateTaiwanTax({
+      incomeYear: 2026,
+      grossIncomeMinor: 200_000_000n,
+      bonusIncomeMinor: 0n,
+      stockGsuIncomeMinor: 0n,
+      otherIncomeMinor: 0n,
+      dependentsCount: 4,
+      marriedFilingJointly: true,
+      youngChildrenCount: 1,
+      withheldTaxMinor: 0n,
+      installmentCount: 1,
+      installmentStartMonth: 5,
+      deductionConfig: cfg,
+    });
+
+    expect(resCapped.savingsInterestDeductionMinor).toBe(2_000_000n); // $20,000
+    expect(resCapped.itemizedBreakdown.mortgageInterestEffectiveMinor).toBe(30_000_000n); // $300,000 cap
+    expect(resCapped.appliedDeductionMethod).toBe("itemized");
+
+    // Below cap: 280k - 30k = 250k (< standard $272k -> auto mode picks standard!)
+    const cfgBelow = { ...cfg, mortgageInterestTwd: 280_000, savingsInterestTwd: 30_000 };
+    const resStandard = calculateTaiwanTax({
+      incomeYear: 2026,
+      grossIncomeMinor: 200_000_000n,
+      bonusIncomeMinor: 0n,
+      stockGsuIncomeMinor: 0n,
+      otherIncomeMinor: 0n,
+      dependentsCount: 4,
+      marriedFilingJointly: true,
+      youngChildrenCount: 1,
+      withheldTaxMinor: 0n,
+      installmentCount: 1,
+      installmentStartMonth: 5,
+      deductionConfig: cfgBelow,
+    });
+
+    expect(resStandard.itemizedBreakdown.mortgageInterestEffectiveMinor).toBe(25_000_000n);
+    expect(resStandard.appliedDeductionMethod).toBe("standard");
+    expect(resStandard.appliedGeneralDeductionMinor).toBe(27_200_000n);
+  });
+
+  it("applies $180,000 long-term care deduction under 20% bracket and excludes it at >=20% bracket (2025+)", () => {
+    const cfg = createDefaultDeductionConfig(4, true, 1);
+    cfg.longTermCareCount = 1;
+
+    const lowBracket = calculateTaiwanTax({
+      incomeYear: 2026,
+      grossIncomeMinor: 160_000_000n, // $1.6M -> 5%/12% bracket
+      bonusIncomeMinor: 0n,
+      stockGsuIncomeMinor: 0n,
+      otherIncomeMinor: 0n,
+      dependentsCount: 4,
+      marriedFilingJointly: true,
+      youngChildrenCount: 1,
+      withheldTaxMinor: 0n,
+      installmentCount: 1,
+      installmentStartMonth: 5,
+      deductionConfig: cfg,
+    });
+    expect(lowBracket.otherSpecialDeductionsMinor).toBe(18_000_000n); // $180,000
+
+    const highBracket = calculateTaiwanTax({
+      incomeYear: 2026,
+      grossIncomeMinor: 400_000_000n, // $4.0M -> >=20% bracket (wealth-excluded)
+      bonusIncomeMinor: 0n,
+      stockGsuIncomeMinor: 0n,
+      otherIncomeMinor: 0n,
+      dependentsCount: 4,
+      marriedFilingJointly: true,
+      youngChildrenCount: 1,
+      withheldTaxMinor: 0n,
+      installmentCount: 1,
+      installmentStartMonth: 5,
+      deductionConfig: cfg,
+    });
+    expect(highBracket.otherSpecialDeductionsMinor).toBe(0n);
   });
 });

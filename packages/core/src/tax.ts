@@ -237,6 +237,136 @@ export async function checkLatestMofTaxRules(incomeYear: number = 2026): Promise
   };
 }
 
+export type TaxDeductionMode = "auto" | "itemized" | "standard";
+
+export interface TaxInsuranceMember {
+  id: string;
+  label: string;
+  /** Annual commercial personal insurance premium (TWD), capped at $24,000/person */
+  commercialTwd: number;
+}
+
+export interface TaiwanTaxDeductionConfig {
+  mode: TaxDeductionMode;
+  autoSyncMortgageInterest: boolean;
+  /** Manual annual self-use mortgage interest (TWD) when autoSyncMortgageInterest is false */
+  mortgageInterestTwd: number;
+  /** Auto-pull 健保費 & 勞保費 × 12 from active payroll template */
+  autoSyncPayrollSocialInsurance: boolean;
+  /** Extra / manual annual NHI premium (TWD, e.g. spouse/parents/2nd-gen NHI) */
+  nhiExtraTwd: number;
+  /** Extra / manual annual Labor/National Pension/Gov social insurance (TWD) */
+  laborInsExtraTwd: number;
+  /** Per-member commercial life/health/accident insurance (TWD; each capped at $24,000/yr) */
+  insuranceMembers: TaxInsuranceMember[];
+  /** Annual medical & childbirth expenses after insurance reimbursement (TWD, unlimited) */
+  medicalTwd: number;
+  /** General charity/NGO donations (TWD, capped at 20% of total income) */
+  donationGeneralTwd: number;
+  /** Government / defense / designated unlimited donations (TWD, unlimited) */
+  donationUnlimitedTwd: number;
+  /** Uninsured disaster losses approved by tax bureau (TWD, unlimited) */
+  disasterLossTwd: number;
+  /** Savings & investment interest deduction (TWD, capped at $270,000; offsets mortgage interest) */
+  savingsInterestTwd: number;
+  /** Advanced special deductions */
+  disabilityCount: number;
+  longTermCareCount: number;
+  educationTuitionCount: number;
+}
+
+export function createDefaultDeductionConfig(
+  dependentsCount = 4,
+  marriedFilingJointly = true,
+  youngChildrenCount = 1,
+): TaiwanTaxDeductionConfig {
+  const members: TaxInsuranceMember[] = [{ id: "self", label: "本人", commercialTwd: 0 }];
+  if (marriedFilingJointly) {
+    members.push({ id: "spouse", label: "配偶", commercialTwd: 0 });
+  }
+  for (let i = 1; i <= youngChildrenCount; i += 1) {
+    members.push({
+      id: `child_${i}`,
+      label: youngChildrenCount === 1 ? "子女" : `子女 ${i}`,
+      commercialTwd: 0,
+    });
+  }
+  const remaining = Math.max(0, dependentsCount - members.length);
+  for (let i = 1; i <= remaining; i += 1) {
+    members.push({
+      id: `dep_${i}`,
+      label: remaining === 1 ? "直系親屬（父母）" : `直系親屬 ${i}`,
+      commercialTwd: 0,
+    });
+  }
+  return {
+    mode: "auto",
+    autoSyncMortgageInterest: true,
+    mortgageInterestTwd: 0,
+    autoSyncPayrollSocialInsurance: true,
+    nhiExtraTwd: 0,
+    laborInsExtraTwd: 0,
+    insuranceMembers: members,
+    medicalTwd: 0,
+    donationGeneralTwd: 0,
+    donationUnlimitedTwd: 0,
+    disasterLossTwd: 0,
+    savingsInterestTwd: 0,
+    disabilityCount: 0,
+    longTermCareCount: 0,
+    educationTuitionCount: 0,
+  };
+}
+
+export function normalizeDeductionConfig(
+  raw: unknown,
+  dependentsCount = 4,
+  marriedFilingJointly = true,
+  youngChildrenCount = 1,
+): TaiwanTaxDeductionConfig {
+  const def = createDefaultDeductionConfig(dependentsCount, marriedFilingJointly, youngChildrenCount);
+  if (!raw || typeof raw !== "object") return def;
+  const r = raw as Record<string, unknown>;
+  const num = (v: unknown, fallback = 0) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  const mode: TaxDeductionMode =
+    r.mode === "itemized" || r.mode === "standard" || r.mode === "auto" ? r.mode : "auto";
+  const rawMembers = Array.isArray(r.insuranceMembers) ? r.insuranceMembers : null;
+  const insuranceMembers: TaxInsuranceMember[] = rawMembers
+    ? rawMembers
+        .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
+        .map((m, idx) => ({
+          id: typeof m.id === "string" && m.id ? m.id : `m_${idx + 1}`,
+          label: typeof m.label === "string" && m.label.trim() ? m.label.trim() : `成員 ${idx + 1}`,
+          commercialTwd: num(m.commercialTwd, 0),
+        }))
+    : def.insuranceMembers;
+
+  return {
+    mode,
+    autoSyncMortgageInterest:
+      typeof r.autoSyncMortgageInterest === "boolean" ? r.autoSyncMortgageInterest : true,
+    mortgageInterestTwd: num(r.mortgageInterestTwd, 0),
+    autoSyncPayrollSocialInsurance:
+      typeof r.autoSyncPayrollSocialInsurance === "boolean"
+        ? r.autoSyncPayrollSocialInsurance
+        : true,
+    nhiExtraTwd: num(r.nhiExtraTwd, 0),
+    laborInsExtraTwd: num(r.laborInsExtraTwd, 0),
+    insuranceMembers: insuranceMembers.length > 0 ? insuranceMembers : def.insuranceMembers,
+    medicalTwd: num(r.medicalTwd, 0),
+    donationGeneralTwd: num(r.donationGeneralTwd, 0),
+    donationUnlimitedTwd: num(r.donationUnlimitedTwd, 0),
+    disasterLossTwd: num(r.disasterLossTwd, 0),
+    savingsInterestTwd: num(r.savingsInterestTwd, 0),
+    disabilityCount: Math.floor(num(r.disabilityCount, 0)),
+    longTermCareCount: Math.floor(num(r.longTermCareCount, 0)),
+    educationTuitionCount: Math.floor(num(r.educationTuitionCount, 0)),
+  };
+}
+
 export interface TaiwanTaxInputs {
   /** Income year (e.g. 2025 = 114年度, 2026 = 115年度). Defaults to 2026. */
   incomeYear?: number;
@@ -258,10 +388,46 @@ export interface TaiwanTaxInputs {
   withheldTaxMinor: bigint;
   installmentCount: number;
   installmentStartMonth: number;
+  /** Optional itemized & special deduction configuration */
+  deductionConfig?: TaiwanTaxDeductionConfig | null;
+  /** Live synced annual mortgage interest (TWD minor) used when deductionConfig.autoSyncMortgageInterest is true */
+  liveMortgageInterestMinor?: bigint;
+  /** Live synced annual NHI premium from payroll (TWD minor) */
+  liveHealthInsMinor?: bigint;
+  /** Live synced annual Labor Insurance premium from payroll (TWD minor) */
+  liveLaborInsMinor?: bigint;
   /** Optional custom rule override */
   ruleSet?: TaiwanTaxRuleSet;
   /** Optional versioned rule table; resolved automatically by `incomeYear` */
   ruleVersions?: TaiwanTaxRuleSet[];
+}
+
+export interface ItemizedDeductionBreakdown {
+  /** True for 2026+ (115年度起): Labor/social insurance is uncapped just like NHI */
+  isSocialInsUncappedRule: boolean;
+  mortgageInterestRawMinor: bigint;
+  mortgageInterestEffectiveMinor: bigint;
+  nhiMinor: bigint;
+  laborSocialInsRawMinor: bigint;
+  /** Uncapped social insurance deduction (0 in <=2025 when merged into 24k cap; full in 2026+) */
+  laborSocialInsUncappedMinor: bigint;
+  commercialInsuranceRawMinor: bigint;
+  commercialInsuranceEffectiveMinor: bigint;
+  medicalMinor: bigint;
+  donationRawMinor: bigint;
+  donationEffectiveMinor: bigint;
+  disasterLossMinor: bigint;
+  itemizedTotalMinor: bigint;
+  savingsInterestDeductionMinor: bigint;
+  otherSpecialDeductionsMinor: bigint;
+  /** Whether "standard" or "itemized" was applied */
+  appliedMethod: "standard" | "itemized";
+  /** The effective general deduction applied (standard or itemized) */
+  appliedGeneralDeductionMinor: bigint;
+  /** Positive = itemized beats standard by this amount */
+  itemizedAdvantageMinor: bigint;
+  /** Estimated tax saved by using itemized vs standard deduction */
+  taxSavedByItemizedMinor: bigint;
 }
 
 export interface TaiwanTaxResult {
@@ -269,8 +435,13 @@ export interface TaiwanTaxResult {
   totalIncomeMinor: bigint;
   exemptionsMinor: bigint;
   standardDeductionMinor: bigint;
+  appliedGeneralDeductionMinor: bigint;
+  appliedDeductionMethod: "standard" | "itemized";
+  itemizedBreakdown: ItemizedDeductionBreakdown;
   salaryDeductionMinor: bigint;
   childDeductionMinor: bigint;
+  savingsInterestDeductionMinor: bigint;
+  otherSpecialDeductionsMinor: bigint;
   basicLivingTotalMinor: bigint;
   basicLivingDiffMinor: bigint;
   totalDeductionsMinor: bigint;
@@ -312,6 +483,90 @@ export function calculateTaiwanTax(inputs: TaiwanTaxInputs): TaiwanTaxResult {
     ? rules.standardDeductionMarriedTwd
     : rules.standardDeductionSingleTwd;
 
+  // 2b. Itemized Deductions & Additional Special Deductions (if configured)
+  const cfg = inputs.deductionConfig;
+  const isSocialInsUncappedRule = rules.incomeYear >= 2026; // 115年度起：勞保/國保等社會保險比照健保無上限全額列舉
+
+  const liveMortgageTwd = Math.max(0, toDollars(inputs.liveMortgageInterestMinor ?? 0n));
+  const liveNhiTwd = Math.max(0, toDollars(inputs.liveHealthInsMinor ?? 0n));
+  const liveLaborTwd = Math.max(0, toDollars(inputs.liveLaborInsMinor ?? 0n));
+
+  const savingsInterestDeduction = cfg ? Math.min(270_000, Math.max(0, cfg.savingsInterestTwd)) : 0;
+
+  const mortgageInterestRaw = cfg
+    ? cfg.autoSyncMortgageInterest
+      ? liveMortgageTwd
+      : Math.max(0, cfg.mortgageInterestTwd)
+    : 0;
+  // Law: self-use mortgage interest must first subtract savings & investment special deduction, then cap at $300,000
+  const mortgageInterestEffective = Math.min(
+    300_000,
+    Math.max(0, mortgageInterestRaw - savingsInterestDeduction),
+  );
+
+  const nhiTotal = cfg
+    ? (cfg.autoSyncPayrollSocialInsurance ? liveNhiTwd : 0) + Math.max(0, cfg.nhiExtraTwd)
+    : 0;
+  const laborSocialInsRaw = cfg
+    ? (cfg.autoSyncPayrollSocialInsurance ? liveLaborTwd : 0) + Math.max(0, cfg.laborInsExtraTwd)
+    : 0;
+
+  let commercialInsuranceRaw = 0;
+  let commercialInsuranceEffective = 0;
+  let laborSocialInsUncapped = 0;
+
+  if (cfg) {
+    const members = cfg.insuranceMembers ?? [];
+    for (let idx = 0; idx < members.length; idx += 1) {
+      const m = members[idx]!;
+      const comm = Math.max(0, m.commercialTwd || 0);
+      commercialInsuranceRaw += comm;
+      if (isSocialInsUncappedRule) {
+        // 2026+ (115年度起): commercial personal insurance independently enjoys $24,000/person cap
+        commercialInsuranceEffective += Math.min(24_000, comm);
+      } else {
+        // <=2025 (114年度及以前): taxpayer's labor insurance shares the $24,000/person cap with commercial insurance
+        const mergedWithLabor = idx === 0 ? comm + laborSocialInsRaw : comm;
+        commercialInsuranceEffective += Math.min(24_000, mergedWithLabor);
+      }
+    }
+    if (!isSocialInsUncappedRule && members.length === 0 && laborSocialInsRaw > 0) {
+      commercialInsuranceEffective += Math.min(24_000, laborSocialInsRaw);
+    }
+    if (isSocialInsUncappedRule) {
+      laborSocialInsUncapped = laborSocialInsRaw;
+    }
+  }
+
+  const medicalTwd = cfg ? Math.max(0, cfg.medicalTwd) : 0;
+  const donationGen = cfg ? Math.max(0, cfg.donationGeneralTwd) : 0;
+  const donationUnlim = cfg ? Math.max(0, cfg.donationUnlimitedTwd) : 0;
+  const donationRaw = donationGen + donationUnlim;
+  const donationEffective = Math.min(donationGen, Math.floor(totalIncome * 0.2)) + donationUnlim;
+  const disasterLossTwd = cfg ? Math.max(0, cfg.disasterLossTwd) : 0;
+
+  const itemizedTotal = cfg
+    ? mortgageInterestEffective +
+      nhiTotal +
+      laborSocialInsUncapped +
+      commercialInsuranceEffective +
+      medicalTwd +
+      donationEffective +
+      disasterLossTwd
+    : 0;
+
+  const mode: TaxDeductionMode = cfg?.mode ?? "standard";
+  let appliedDeductionMethod: "standard" | "itemized" = "standard";
+  if (cfg) {
+    if (mode === "itemized") {
+      appliedDeductionMethod = "itemized";
+    } else if (mode === "auto" && itemizedTotal > standardDeduction) {
+      appliedDeductionMethod = "itemized";
+    }
+  }
+  const appliedGeneralDeduction =
+    appliedDeductionMethod === "itemized" ? itemizedTotal : standardDeduction;
+
   // 3. Salary Deduction (taxpayer up to cap + spouse up to cap if spouse has salary)
   const taxpayerSalaryDed = Math.min(gross + bonus, rules.salaryDeductionCapTwd);
   const spouseSalaryDed =
@@ -329,32 +584,98 @@ export function calculateTaiwanTax(inputs: TaiwanTaxInputs): TaiwanTaxResult {
       ? 0
       : rules.childDeductionFirstTwd + (kids - 1) * rules.childDeductionAdditionalTwd;
 
-  // 5. Basic Living Expense Difference (納稅者權利保護法: 基本生活費總額 - [免稅額 + 標扣 + 幼兒學前等非薪資扣除額])
+  // 4b. Other Special Deductions (身心障礙 / 大專教育學費 / 長照)
+  const disabilityDeduction = cfg
+    ? Math.max(0, Math.floor(cfg.disabilityCount || 0)) * rules.salaryDeductionCapTwd
+    : 0;
+  const educationDeduction = cfg
+    ? Math.max(0, Math.floor(cfg.educationTuitionCount || 0)) * 25_000
+    : 0;
+  // Helper to compute progressive tax for a given net taxable income
+  const computeBracketTax = (net: number) => {
+    let m = rules.brackets[rules.brackets.length - 1]!;
+    for (const b of rules.brackets) {
+      if (b.maxNetTwd === null || net <= b.maxNetTwd) {
+        m = b;
+        break;
+      }
+    }
+    return {
+      ratePercent: m.ratePercent,
+      progressiveDiff: m.progressiveDiffTwd,
+      tax: Math.max(0, Math.round(net * (m.ratePercent / 100) - m.progressiveDiffTwd)),
+    };
+  };
+
+  // Long-term care special deduction ($180,000/person from 114年度/2025+, $120,000 prior) is subject to wealth exclusion (marginal bracket >= 20%)
+  const ltcPerPerson = rules.incomeYear >= 2025 ? 180_000 : 120_000;
+  const ltcCount = cfg ? Math.max(0, Math.floor(cfg.longTermCareCount || 0)) : 0;
+  const baseOtherSpecial = disabilityDeduction + educationDeduction;
+  const prelimBasicLivingDiff = Math.max(
+    0,
+    totalMembers * rules.basicLivingExpensePerPersonTwd -
+      (exemptions + appliedGeneralDeduction + savingsInterestDeduction + baseOtherSpecial + childDeduction),
+  );
+  const prelimNet = Math.max(
+    0,
+    totalIncome -
+      (exemptions +
+        appliedGeneralDeduction +
+        salaryDeduction +
+        childDeduction +
+        savingsInterestDeduction +
+        baseOtherSpecial +
+        prelimBasicLivingDiff),
+  );
+  const prelimRate = computeBracketTax(prelimNet).ratePercent;
+  const longTermCareDeduction = ltcCount > 0 && prelimRate < 20 ? ltcCount * ltcPerPerson : 0;
+  const otherSpecialDeductions = baseOtherSpecial + longTermCareDeduction;
+
+  // 5. Basic Living Expense Difference (納稅者權利保護法: 基本生活費總額 - [免稅額 + 標準或列舉扣除額 + 非薪資特別扣除額])
   const basicLivingTotal = totalMembers * rules.basicLivingExpensePerPersonTwd;
-  const nonSalaryDeductionsForComparison = exemptions + standardDeduction + childDeduction;
+  const nonSalaryDeductionsForComparison =
+    exemptions +
+    appliedGeneralDeduction +
+    savingsInterestDeduction +
+    otherSpecialDeductions +
+    childDeduction;
   const basicLivingDiff = Math.max(0, basicLivingTotal - nonSalaryDeductionsForComparison);
 
   const totalDeductions =
-    exemptions + standardDeduction + salaryDeduction + childDeduction + basicLivingDiff;
+    exemptions +
+    appliedGeneralDeduction +
+    salaryDeduction +
+    childDeduction +
+    savingsInterestDeduction +
+    otherSpecialDeductions +
+    basicLivingDiff;
 
   // Net Taxable Income
   const netTaxableIncome = Math.max(0, totalIncome - totalDeductions);
+  const bracketRes = computeBracketTax(netTaxableIncome);
+  const bracketRatePercent = bracketRes.ratePercent;
+  const bracketProgressiveDiff = bracketRes.progressiveDiff;
+  const calculatedTax = bracketRes.tax;
 
-  // Progressive tax rate brackets
-  let matched = rules.brackets[rules.brackets.length - 1]!;
-  for (const b of rules.brackets) {
-    if (b.maxNetTwd === null || netTaxableIncome <= b.maxNetTwd) {
-      matched = b;
-      break;
-    }
-  }
-
-  const bracketRatePercent = matched.ratePercent;
-  const bracketProgressiveDiff = matched.progressiveDiffTwd;
-  const calculatedTax = Math.max(
+  // Compare against standard deduction baseline so user sees exact tax savings from itemizing
+  const stdBasicLivingDiff = Math.max(
     0,
-    Math.round(netTaxableIncome * (bracketRatePercent / 100) - bracketProgressiveDiff),
+    basicLivingTotal -
+      (exemptions + standardDeduction + savingsInterestDeduction + otherSpecialDeductions + childDeduction),
   );
+  const stdNet = Math.max(
+    0,
+    totalIncome -
+      (exemptions +
+        standardDeduction +
+        salaryDeduction +
+        childDeduction +
+        savingsInterestDeduction +
+        otherSpecialDeductions +
+        stdBasicLivingDiff),
+  );
+  const stdTax = computeBracketTax(stdNet).tax;
+  const taxSavedByItemized = Math.max(0, stdTax - calculatedTax);
 
   const effectiveTaxRatePct =
     totalIncome > 0 ? Number(((calculatedTax / totalIncome) * 100).toFixed(2)) : 0;
@@ -378,8 +699,33 @@ export function calculateTaiwanTax(inputs: TaiwanTaxInputs): TaiwanTaxResult {
     totalIncomeMinor: toMinor(totalIncome),
     exemptionsMinor: toMinor(exemptions),
     standardDeductionMinor: toMinor(standardDeduction),
+    appliedGeneralDeductionMinor: toMinor(appliedGeneralDeduction),
+    appliedDeductionMethod,
+    itemizedBreakdown: {
+      isSocialInsUncappedRule,
+      mortgageInterestRawMinor: toMinor(mortgageInterestRaw),
+      mortgageInterestEffectiveMinor: toMinor(mortgageInterestEffective),
+      nhiMinor: toMinor(nhiTotal),
+      laborSocialInsRawMinor: toMinor(laborSocialInsRaw),
+      laborSocialInsUncappedMinor: toMinor(laborSocialInsUncapped),
+      commercialInsuranceRawMinor: toMinor(commercialInsuranceRaw),
+      commercialInsuranceEffectiveMinor: toMinor(commercialInsuranceEffective),
+      medicalMinor: toMinor(medicalTwd),
+      donationRawMinor: toMinor(donationRaw),
+      donationEffectiveMinor: toMinor(donationEffective),
+      disasterLossMinor: toMinor(disasterLossTwd),
+      itemizedTotalMinor: toMinor(itemizedTotal),
+      savingsInterestDeductionMinor: toMinor(savingsInterestDeduction),
+      otherSpecialDeductionsMinor: toMinor(otherSpecialDeductions),
+      appliedMethod: appliedDeductionMethod,
+      appliedGeneralDeductionMinor: toMinor(appliedGeneralDeduction),
+      itemizedAdvantageMinor: toMinor(itemizedTotal - standardDeduction),
+      taxSavedByItemizedMinor: toMinor(taxSavedByItemized),
+    },
     salaryDeductionMinor: toMinor(salaryDeduction),
     childDeductionMinor: toMinor(childDeduction),
+    savingsInterestDeductionMinor: toMinor(savingsInterestDeduction),
+    otherSpecialDeductionsMinor: toMinor(otherSpecialDeductions),
     basicLivingTotalMinor: toMinor(basicLivingTotal),
     basicLivingDiffMinor: toMinor(basicLivingDiff),
     totalDeductionsMinor: toMinor(totalDeductions),

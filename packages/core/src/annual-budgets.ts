@@ -18,6 +18,7 @@ import { and, or, like, ilike, eq, asc, desc, gte, lt, inArray, isNotNull } from
 import {
   calculateTaiwanTax,
   DEFAULT_TAIWAN_TAX_RULE_VERSIONS,
+  normalizeDeductionConfig,
   type TaiwanTaxBracket,
   type TaiwanTaxRuleSet,
 } from "./tax";
@@ -1307,6 +1308,159 @@ export async function upsertTaiwanTaxRuleVersion(
 }
 
 /**
+ * Estimates total annual self-use mortgage interest (minor units) for `targetYear`.
+ * Combines actual logged loan interest expense transactions (per schedule/month) with
+ * projected monthly interest from active `loan_payment_schedules` for remaining/future months.
+ */
+export async function estimateAnnualMortgageInterestMinor(
+  db: Database,
+  userId: string,
+  targetYear: number,
+): Promise<bigint> {
+  const startOfYear = new Date(Date.UTC(targetYear - 1, 11, 31, 16, 0, 0));
+  const endOfYear = new Date(Date.UTC(targetYear, 11, 31, 16, 0, 0));
+
+  const [activeSchedules, [forecastSetting], interestTxs] = await Promise.all([
+    db
+      .select()
+      .from(loanPaymentSchedules)
+      .where(and(eq(loanPaymentSchedules.userId, userId), eq(loanPaymentSchedules.active, true)))
+      .orderBy(asc(loanPaymentSchedules.createdAt)),
+    db
+      .select({ loanBaseRate: forecastSettings.loanBaseRate })
+      .from(forecastSettings)
+      .where(eq(forecastSettings.userId, userId))
+      .limit(1),
+    db
+      .select({
+        id: transactions.id,
+        amountMinor: transactions.amountMinor,
+        occurredAt: transactions.occurredAt,
+        accountId: transactions.accountId,
+        loanPaymentScheduleId: transactions.loanPaymentScheduleId,
+        source: transactions.source,
+        note: transactions.note,
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, userId),
+          eq(transactions.type, "expense"),
+          gte(transactions.occurredAt, startOfYear),
+          lt(transactions.occurredAt, endOfYear),
+          or(
+            eq(transactions.source, "loan"),
+            isNotNull(transactions.loanPaymentScheduleId),
+            and(
+              ilike(transactions.note, "%利息%"),
+              or(
+                ilike(transactions.note, "%房貸%"),
+                ilike(transactions.note, "%新青安%"),
+                ilike(transactions.note, "%購屋%"),
+                ilike(transactions.note, "%貸款%"),
+              ),
+            ),
+          ),
+        ),
+      ),
+  ]);
+
+  if (activeSchedules.length === 0) {
+    return interestTxs.reduce((sum, tx) => sum + tx.amountMinor, 0n);
+  }
+
+  const scheduleIds = activeSchedules.map((s) => s.id);
+  const liabIds = Array.from(new Set(activeSchedules.map((s) => s.liabilityAccountId)));
+  const [loanTiers, loanAdjustments, liabAccounts] = await Promise.all([
+    db
+      .select()
+      .from(loanPaymentTiers)
+      .where(inArray(loanPaymentTiers.scheduleId, scheduleIds))
+      .orderBy(asc(loanPaymentTiers.fromPeriod)),
+    db
+      .select()
+      .from(loanRateAdjustments)
+      .where(inArray(loanRateAdjustments.scheduleId, scheduleIds))
+      .orderBy(asc(loanRateAdjustments.fromPeriod)),
+    liabIds.length > 0
+      ? db
+          .select({ id: accounts.id, openingBalanceMinor: accounts.openingBalanceMinor })
+          .from(accounts)
+          .where(inArray(accounts.id, liabIds))
+      : Promise.resolve([]),
+  ]);
+
+  const tiersBySchedule = new Map<string, typeof loanTiers>();
+  for (const t of loanTiers) {
+    const list = tiersBySchedule.get(t.scheduleId);
+    if (list) list.push(t);
+    else tiersBySchedule.set(t.scheduleId, [t]);
+  }
+  const adjBySchedule = new Map<string, typeof loanAdjustments>();
+  for (const a of loanAdjustments) {
+    const list = adjBySchedule.get(a.scheduleId);
+    if (list) list.push(a);
+    else adjBySchedule.set(a.scheduleId, [a]);
+  }
+  const liabMap = new Map(liabAccounts.map((a) => [a.id, a]));
+  const baseRate = forecastSetting?.loanBaseRate ?? "1.85";
+
+  const matchedTxIds = new Set<string>();
+  let totalInterestMinor = 0n;
+
+  for (const s of activeSchedules) {
+    const tiers = tiersBySchedule.get(s.id) ?? [];
+    const adjustments = adjBySchedule.get(s.id) ?? [];
+    const liabAcc = liabMap.get(s.liabilityAccountId);
+    const initialPrincipalMinor = liabAcc?.openingBalanceMinor ?? s.amountMinor;
+
+    const actualByMonth = new Map<number, bigint>();
+    for (const tx of interestTxs) {
+      if (matchedTxIds.has(tx.id)) continue;
+      const matchesSchedule =
+        tx.loanPaymentScheduleId === s.id ||
+        tx.accountId === s.liabilityAccountId ||
+        Boolean(tx.note && s.name && tx.note.includes(s.name));
+      if (!matchesSchedule) continue;
+      matchedTxIds.add(tx.id);
+      const m = getTaipeiDateParts(tx.occurredAt).month;
+      actualByMonth.set(m, (actualByMonth.get(m) ?? 0n) + tx.amountMinor);
+    }
+
+    for (let m = 1; m <= 12; m++) {
+      const actual = actualByMonth.get(m);
+      if (actual !== undefined && actual > 0n) {
+        totalInterestMinor += actual;
+      } else {
+        const res = calculateLoanPeriodPayment({
+          amortizationMethod: s.amortizationMethod,
+          amountMinor: s.amountMinor,
+          rateMargin: s.rateMargin,
+          totalPeriods: s.totalPeriods,
+          completedPeriods: s.completedPeriods,
+          nextRunDate: s.nextRunDate,
+          tiers,
+          adjustments,
+          initialPrincipalMinor,
+          baseRate,
+          targetYear,
+          month: m,
+        });
+        totalInterestMinor += res.interestMinor;
+      }
+    }
+  }
+
+  for (const tx of interestTxs) {
+    if (!matchedTxIds.has(tx.id)) {
+      totalInterestMinor += tx.amountMinor;
+    }
+  }
+
+  return totalInterestMinor;
+}
+
+/**
  * Pure helper to retrieve or synthesize tax estimation data for a given year.
  * Automatically resolves the tax rule version effective for `year` from `taiwan_tax_rule_versions`.
  */
@@ -1317,7 +1471,7 @@ export async function getTaxEstimateData(
   precomputedComp?: Awaited<ReturnType<typeof getAnnualTotalCompensation>>,
   preloadedRuleVersions?: TaiwanTaxRuleSet[],
 ) {
-  const [[existing], [latestProfile], comp, ruleVersions] = await Promise.all([
+  const [[existing], [latestProfile], comp, ruleVersions, liveMortgageInterestMinor] = await Promise.all([
     db
       .select()
       .from(taxEstimates)
@@ -1335,6 +1489,7 @@ export async function getTaxEstimateData(
     preloadedRuleVersions
       ? Promise.resolve(preloadedRuleVersions)
       : listTaiwanTaxRuleVersions(db),
+    estimateAnnualMortgageInterestMinor(db, userId, year),
   ]);
 
   const pref = existing ?? latestProfile;
@@ -1367,6 +1522,15 @@ export async function getTaxEstimateData(
         ? pref.installmentStartMonth
         : 6;
 
+  const deductionConfig = normalizeDeductionConfig(
+    pref?.deductionConfig,
+    dependentsCount,
+    marriedFilingJointly,
+    youngChildrenCount,
+  );
+  const liveHealthInsMinor = comp.annualHealthInsMinor ?? 0n;
+  const liveLaborInsMinor = comp.annualLaborInsMinor ?? 0n;
+
   const calc = calculateTaiwanTax({
     incomeYear: year,
     ruleVersions,
@@ -1383,6 +1547,10 @@ export async function getTaxEstimateData(
     withheldTaxMinor,
     installmentCount,
     installmentStartMonth,
+    deductionConfig,
+    liveMortgageInterestMinor,
+    liveHealthInsMinor,
+    liveLaborInsMinor,
   });
 
   return {
@@ -1403,6 +1571,10 @@ export async function getTaxEstimateData(
     withheldTaxMinor,
     installmentCount,
     installmentStartMonth,
+    deductionConfig,
+    liveMortgageInterestMinor,
+    liveHealthInsMinor,
+    liveLaborInsMinor,
     accountId: pref?.accountId ?? null,
     updatedAt: existing?.updatedAt ?? new Date(),
     ...calc,

@@ -19,9 +19,11 @@ import {
   checkLatestMofTaxRules,
   prorateTransactionByPeriod,
   computeAnnualBudgetList,
+  estimateAnnualMortgageInterestMinor,
   getAnnualTotalCompensation,
   getTaxEstimateData,
   listTaiwanTaxRuleVersions,
+  normalizeDeductionConfig,
   upsertTaiwanTaxRuleVersion,
   computeCashflowProjection,
   computeBudgetBills,
@@ -602,6 +604,33 @@ export const annualBudgetsRouter = router({
         installmentCount: z.number().int().min(1).max(12).default(1),
         installmentStartMonth: z.number().int().min(1).max(12).default(5),
         accountId: z.string().uuid().nullable().optional(),
+        deductionConfig: z
+          .object({
+            mode: z.enum(["auto", "itemized", "standard"]).default("auto"),
+            autoSyncMortgageInterest: z.boolean().default(true),
+            mortgageInterestTwd: z.number().min(0).default(0),
+            autoSyncPayrollSocialInsurance: z.boolean().default(true),
+            nhiExtraTwd: z.number().min(0).default(0),
+            laborInsExtraTwd: z.number().min(0).default(0),
+            insuranceMembers: z
+              .array(
+                z.object({
+                  id: z.string(),
+                  label: z.string(),
+                  commercialTwd: z.number().min(0),
+                }),
+              )
+              .default([]),
+            medicalTwd: z.number().min(0).default(0),
+            donationGeneralTwd: z.number().min(0).default(0),
+            donationUnlimitedTwd: z.number().min(0).default(0),
+            disasterLossTwd: z.number().min(0).default(0),
+            savingsInterestTwd: z.number().min(0).default(0),
+            disabilityCount: z.number().int().min(0).max(20).default(0),
+            longTermCareCount: z.number().int().min(0).max(20).default(0),
+            educationTuitionCount: z.number().int().min(0).max(20).default(0),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -619,8 +648,13 @@ export const annualBudgetsRouter = router({
             ? input.installmentStartMonth
             : 6;
 
+      const [comp, ruleVersions, liveMortgageInterestMinor] = await Promise.all([
+        getAnnualTotalCompensation(ctx.db, ctx.user.id, input.year),
+        listTaiwanTaxRuleVersions(ctx.db),
+        estimateAnnualMortgageInterestMinor(ctx.db, ctx.user.id, input.year),
+      ]);
+
       if (input.autoSyncIncome) {
-        const comp = await getAnnualTotalCompensation(ctx.db, ctx.user.id, input.year);
         const annualTaxExemptMinor = comp.annualTaxExemptPayrollMinor ?? comp.annualPensionSelfMinor;
         grossIncomeMinor =
           comp.annualPayrollGrossMinor > annualTaxExemptMinor
@@ -631,7 +665,15 @@ export const annualBudgetsRouter = router({
         withheldTaxMinor = comp.annualWithheldTaxMinor;
       }
 
-      const ruleVersions = await listTaiwanTaxRuleVersions(ctx.db);
+      const deductionConfig = normalizeDeductionConfig(
+        input.deductionConfig,
+        input.dependentsCount,
+        input.marriedFilingJointly,
+        input.youngChildrenCount,
+      );
+      const liveHealthInsMinor = comp.annualHealthInsMinor ?? 0n;
+      const liveLaborInsMinor = comp.annualLaborInsMinor ?? 0n;
+
       const calc = calculateTaiwanTax({
         incomeYear: input.year,
         ruleVersions,
@@ -648,6 +690,10 @@ export const annualBudgetsRouter = router({
         withheldTaxMinor,
         installmentCount: input.installmentCount,
         installmentStartMonth: effectiveStartMonth,
+        deductionConfig,
+        liveMortgageInterestMinor,
+        liveHealthInsMinor,
+        liveLaborInsMinor,
       });
 
       const [saved] = await ctx.db
@@ -671,6 +717,7 @@ export const annualBudgetsRouter = router({
           taxDueMinor: calc.taxDueMinor,
           installmentCount: input.installmentCount,
           installmentStartMonth: effectiveStartMonth,
+          deductionConfig,
           accountId: input.accountId || null,
           updatedAt: new Date(),
         })
@@ -693,6 +740,7 @@ export const annualBudgetsRouter = router({
             taxDueMinor: calc.taxDueMinor,
             installmentCount: input.installmentCount,
             installmentStartMonth: effectiveStartMonth,
+            deductionConfig,
             accountId: input.accountId || null,
             updatedAt: new Date(),
           },

@@ -638,6 +638,8 @@ export function firstLoanPaymentDate(dayOfMonth: number, anchor?: string): strin
 
 export interface LoanPeriodPaymentResult {
   amountMinor: bigint;
+  /** Estimated interest portion of this period's payment (minor units) */
+  interestMinor: bigint;
   isGrace: boolean;
   period: number;
 }
@@ -688,12 +690,13 @@ export function calculateLoanPeriodPayment(params: {
 
   const totalN = totalPeriods || 480;
   if (period < 1 || period > totalN) {
-    return { amountMinor: 0n, isGrace: false, period };
+    return { amountMinor: 0n, interestMinor: 0n, isGrace: false, period };
   }
 
   if (amortizationMethod === "flat") {
     return {
       amountMinor: amountForPeriod(period, tiers, amountMinor),
+      interestMinor: 0n,
       isGrace: false,
       period,
     };
@@ -701,7 +704,7 @@ export function calculateLoanPeriodPayment(params: {
 
   const initialPrincipal = Math.abs(Number(initialPrincipalMinor) / 100);
   if (initialPrincipal <= 0 || totalN <= 0) {
-    return { amountMinor: 0n, isGrace: false, period };
+    return { amountMinor: 0n, interestMinor: 0n, isGrace: false, period };
   }
 
   const graceTier = tiers.find((t) => t.isGracePeriod);
@@ -715,8 +718,10 @@ export function calculateLoanPeriodPayment(params: {
 
   if (isGrace) {
     const monthlyInterest = Math.round(initialPrincipal * r);
+    const minor = BigInt(monthlyInterest) * 100n;
     return {
-      amountMinor: BigInt(monthlyInterest) * 100n,
+      amountMinor: minor,
+      interestMinor: minor,
       isGrace: true,
       period,
     };
@@ -724,21 +729,37 @@ export function calculateLoanPeriodPayment(params: {
 
   const remainingN = totalN - graceUntilPeriod;
   if (remainingN <= 0) {
-    return { amountMinor: 0n, isGrace: false, period };
+    return { amountMinor: 0n, interestMinor: 0n, isGrace: false, period };
   }
+
+  const amortPeriod = Math.max(1, period - graceUntilPeriod);
 
   if (amortizationMethod === "equal_principal_interest") {
     if (r === 0) {
       const pmt = Math.round(initialPrincipal / remainingN);
-      return { amountMinor: BigInt(pmt) * 100n, isGrace: false, period };
+      return { amountMinor: BigInt(pmt) * 100n, interestMinor: 0n, isGrace: false, period };
     }
     const compound = Math.pow(1 + r, remainingN);
     const pmt = Math.round((initialPrincipal * r * compound) / (compound - 1));
-    return { amountMinor: BigInt(pmt) * 100n, isGrace: false, period };
+    const remPrincipal =
+      (initialPrincipal * (compound - Math.pow(1 + r, amortPeriod - 1))) / (compound - 1);
+    const monthlyInterest = Math.max(0, Math.round(remPrincipal * r));
+    return {
+      amountMinor: BigInt(pmt) * 100n,
+      interestMinor: BigInt(monthlyInterest) * 100n,
+      isGrace: false,
+      period,
+    };
   } else {
     const principalPortion = initialPrincipal / remainingN;
-    const interestPortion = initialPrincipal * r;
+    const remPrincipal = (initialPrincipal * (remainingN - (amortPeriod - 1))) / remainingN;
+    const interestPortion = Math.max(0, remPrincipal * r);
     const pmt = Math.round(principalPortion + interestPortion);
-    return { amountMinor: BigInt(pmt) * 100n, isGrace: false, period };
+    return {
+      amountMinor: BigInt(pmt) * 100n,
+      interestMinor: BigInt(Math.round(interestPortion)) * 100n,
+      isGrace: false,
+      period,
+    };
   }
 }
