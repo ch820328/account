@@ -1538,6 +1538,14 @@ export async function estimateAnnualMortgageInterestMinor(
   return details.totalMinor;
 }
 
+export interface TaxDetectedExpenseEntry {
+  id: string;
+  date: string;
+  label: string;
+  categoryName: string | null;
+  amountMinor: bigint;
+}
+
 /**
  * Loads the complete standalone Tax Estimation Workspace payload:
  * live compensation (salary lines, bonus, GSU), saved tax estimate & deductions,
@@ -1559,6 +1567,8 @@ export async function getTaxWorkspaceData(
     getMultiYearCompensationForecast(db, userId, Math.min(year, getTaipeiDateParts().year)),
     db
       .select({
+        id: transactions.id,
+        occurredAt: transactions.occurredAt,
         amountMinor: transactions.amountMinor,
         note: transactions.note,
         statementSummary: transactions.statementSummary,
@@ -1573,7 +1583,8 @@ export async function getTaxWorkspaceData(
           gte(transactions.occurredAt, startOfYear),
           lt(transactions.occurredAt, endOfYear),
         ),
-      ),
+      )
+      .orderBy(desc(transactions.occurredAt)),
     db
       .select({
         id: annualBudgets.id,
@@ -1599,14 +1610,38 @@ export async function getTaxWorkspaceData(
 
   let medicalMinor = 0n;
   let medicalCount = 0;
+  const medicalItems: TaxDetectedExpenseEntry[] = [];
   let donationMinor = 0n;
   let donationCount = 0;
+  const donationItems: TaxDetectedExpenseEntry[] = [];
   let insuranceMinor = 0n;
   let insuranceCount = 0;
+  const insuranceItems: TaxDetectedExpenseEntry[] = [];
 
   for (const tx of expenseRows) {
     const text = `${tx.categoryName ?? ""} ${tx.note ?? ""} ${tx.statementSummary ?? ""}`.toLowerCase();
+    const entry: TaxDetectedExpenseEntry = {
+      id: tx.id,
+      date: getTaipeiDateIso(tx.occurredAt),
+      label: (tx.note || tx.statementSummary || tx.categoryName || "未命名支出").trim(),
+      categoryName: tx.categoryName ?? null,
+      amountMinor: tx.amountMinor,
+    };
+
     if (
+      text.includes("保險") ||
+      text.includes("保費") ||
+      text.includes("壽險") ||
+      text.includes("醫療險") ||
+      text.includes("意外險")
+    ) {
+      // Exclude vehicle / property insurance from personal life insurance reference
+      if (!text.includes("車險") && !text.includes("火險") && !text.includes("地震險")) {
+        insuranceMinor += tx.amountMinor;
+        insuranceCount += 1;
+        insuranceItems.push(entry);
+      }
+    } else if (
       text.includes("醫療") ||
       text.includes("醫藥") ||
       text.includes("醫院") ||
@@ -1619,6 +1654,7 @@ export async function getTaxWorkspaceData(
     ) {
       medicalMinor += tx.amountMinor;
       medicalCount += 1;
+      medicalItems.push(entry);
     } else if (
       text.includes("捐款") ||
       text.includes("捐贈") ||
@@ -1627,18 +1663,7 @@ export async function getTaxWorkspaceData(
     ) {
       donationMinor += tx.amountMinor;
       donationCount += 1;
-    } else if (
-      text.includes("保險") ||
-      text.includes("保費") ||
-      text.includes("壽險") ||
-      text.includes("醫療險") ||
-      text.includes("意外險")
-    ) {
-      // Exclude vehicle / property insurance from personal life insurance reference
-      if (!text.includes("車險") && !text.includes("火險") && !text.includes("地震險")) {
-        insuranceMinor += tx.amountMinor;
-        insuranceCount += 1;
-      }
+      donationItems.push(entry);
     }
   }
 
@@ -1656,10 +1681,13 @@ export async function getTaxWorkspaceData(
     detectedExpenses: {
       medicalMinor,
       medicalCount,
+      medicalItems,
       donationMinor,
       donationCount,
+      donationItems,
       insuranceMinor,
       insuranceCount,
+      insuranceItems,
     },
   };
 }

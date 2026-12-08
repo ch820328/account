@@ -30,6 +30,148 @@ function twdStrToMinor(s: string): bigint {
   return BigInt(Math.round(n * 100));
 }
 
+interface DetectedTxItem {
+  id: string;
+  date: string;
+  label: string;
+  categoryName: string | null;
+  amountMinor: bigint;
+}
+
+function DetectedExpenseHover({
+  title,
+  items,
+  totalMinor,
+  currency,
+  align = "right",
+  children,
+}: {
+  title: string;
+  items: DetectedTxItem[];
+  totalMinor: bigint;
+  currency: string;
+  align?: "left" | "right";
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <span
+      style={{ position: "relative", display: "inline-flex", alignItems: "center" }}
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      onFocus={() => setOpen(true)}
+      onBlur={() => setOpen(false)}
+    >
+      {children}
+      {open && items.length > 0 && (
+        <div
+          style={{
+            position: "absolute",
+            bottom: "calc(100% + 6px)",
+            ...(align === "right" ? { right: 0 } : { left: 0 }),
+            zIndex: 80,
+            width: 320,
+            maxWidth: "85vw",
+            padding: "10px 12px",
+            borderRadius: 9,
+            background: "rgba(15, 23, 42, 0.98)",
+            border: "1px solid rgba(245, 158, 11, 0.45)",
+            boxShadow: "0 12px 28px rgba(0, 0, 0, 0.55)",
+            color: "#e2e8f0",
+            fontSize: 11.5,
+            lineHeight: 1.4,
+            pointerEvents: "auto",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              paddingBottom: 6,
+              marginBottom: 6,
+              borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
+              fontWeight: 700,
+              color: "#fcd34d",
+            }}
+          >
+            <span>{title}</span>
+            <span style={{ fontFamily: "monospace", fontSize: 11 }}>共 {items.length} 筆</span>
+          </div>
+
+          <div
+            style={{
+              maxHeight: 210,
+              overflowY: "auto",
+              display: "flex",
+              flexDirection: "column",
+              gap: 5,
+            }}
+          >
+            {items.map((it) => (
+              <div
+                key={it.id}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "flex-start",
+                  gap: 8,
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    style={{
+                      color: "#f1f5f9",
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}
+                    title={it.label}
+                  >
+                    {it.label}
+                  </div>
+                  <div style={{ fontSize: 10, color: "var(--muted)", fontFamily: "monospace" }}>
+                    {it.date}
+                    {it.categoryName ? ` · ${it.categoryName}` : ""}
+                  </div>
+                </div>
+                <span
+                  style={{
+                    fontFamily: "monospace",
+                    fontWeight: 700,
+                    color: "#e2e8f0",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {fmt(it.amountMinor, currency)}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              paddingTop: 6,
+              marginTop: 6,
+              borderTop: "1px dashed rgba(255, 255, 255, 0.12)",
+              fontFamily: "monospace",
+              fontWeight: 800,
+              color: "#6ee7b7",
+            }}
+          >
+            <span>合計</span>
+            <span>{fmt(totalMinor, currency)}</span>
+          </div>
+        </div>
+      )}
+    </span>
+  );
+}
+
 export default function TaxCalculatorPage() {
   const { ready } = useAuthGuard();
   const utils = trpc.useUtils();
@@ -1851,9 +1993,26 @@ export default function TaxCalculatorPage() {
                         商業人身保險費（每人上限 $24,000／年）
                       </span>
                       {(detectedExpenses?.insuranceMinor ?? 0n) > 0n && (
-                        <span style={{ marginLeft: 8, fontSize: 11, color: "#fcd34d", fontFamily: "monospace" }}>
-                          今年記帳保費參考：{fmt(detectedExpenses!.insuranceMinor, currency)}（{detectedExpenses!.insuranceCount} 筆）
-                        </span>
+                        <DetectedExpenseHover
+                          title="今年記帳保費來源明細"
+                          items={detectedExpenses?.insuranceItems ?? []}
+                          totalMinor={detectedExpenses!.insuranceMinor}
+                          currency={currency}
+                          align="left"
+                        >
+                          <span
+                            style={{
+                              marginLeft: 8,
+                              fontSize: 11,
+                              color: "#fcd34d",
+                              fontFamily: "monospace",
+                              borderBottom: "1px dashed rgba(252, 211, 77, 0.55)",
+                              cursor: "help",
+                            }}
+                          >
+                            今年記帳保費參考：{fmt(detectedExpenses!.insuranceMinor, currency)}（{detectedExpenses!.insuranceCount} 筆）
+                          </span>
+                        </DetectedExpenseHover>
                       )}
                     </div>
 
@@ -2193,26 +2352,34 @@ export default function TaxCalculatorPage() {
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
                       <span style={{ fontSize: 11.5, color: "var(--muted)" }}>醫藥及生育費（無上限）</span>
                       {(detectedExpenses?.medicalMinor ?? 0n) > 0n && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateDeduction({
-                              medicalTwd: Math.round(Number(detectedExpenses!.medicalMinor) / 100),
-                            })
-                          }
-                          style={{
-                            padding: "1px 6px",
-                            borderRadius: 4,
-                            fontSize: 10.5,
-                            cursor: "pointer",
-                            border: "1px solid rgba(245, 158, 11, 0.4)",
-                            background: "rgba(245, 158, 11, 0.14)",
-                            color: "#fcd34d",
-                            fontFamily: "monospace",
-                          }}
+                        <DetectedExpenseHover
+                          title="醫藥及生育費來源明細"
+                          items={detectedExpenses?.medicalItems ?? []}
+                          totalMinor={detectedExpenses!.medicalMinor}
+                          currency={currency}
+                          align="right"
                         >
-                          帶入 {fmt(detectedExpenses!.medicalMinor, currency)}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateDeduction({
+                                medicalTwd: Math.round(Number(detectedExpenses!.medicalMinor) / 100),
+                              })
+                            }
+                            style={{
+                              padding: "1px 6px",
+                              borderRadius: 4,
+                              fontSize: 10.5,
+                              cursor: "pointer",
+                              border: "1px solid rgba(245, 158, 11, 0.4)",
+                              background: "rgba(245, 158, 11, 0.14)",
+                              color: "#fcd34d",
+                              fontFamily: "monospace",
+                            }}
+                          >
+                            帶入 {fmt(detectedExpenses!.medicalMinor, currency)}
+                          </button>
+                        </DetectedExpenseHover>
                       )}
                     </div>
                     <div style={{ position: "relative" }}>
@@ -2240,28 +2407,36 @@ export default function TaxCalculatorPage() {
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
                       <span style={{ fontSize: 11.5, color: "var(--muted)" }}>一般公益捐贈（上限 20%）</span>
                       {(detectedExpenses?.donationMinor ?? 0n) > 0n && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateDeduction({
-                              donationGeneralTwd: Math.round(
-                                Number(detectedExpenses!.donationMinor) / 100,
-                              ),
-                            })
-                          }
-                          style={{
-                            padding: "1px 6px",
-                            borderRadius: 4,
-                            fontSize: 10.5,
-                            cursor: "pointer",
-                            border: "1px solid rgba(245, 158, 11, 0.4)",
-                            background: "rgba(245, 158, 11, 0.14)",
-                            color: "#fcd34d",
-                            fontFamily: "monospace",
-                          }}
+                        <DetectedExpenseHover
+                          title="一般公益捐贈來源明細"
+                          items={detectedExpenses?.donationItems ?? []}
+                          totalMinor={detectedExpenses!.donationMinor}
+                          currency={currency}
+                          align="right"
                         >
-                          帶入 {fmt(detectedExpenses!.donationMinor, currency)}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateDeduction({
+                                donationGeneralTwd: Math.round(
+                                  Number(detectedExpenses!.donationMinor) / 100,
+                                ),
+                              })
+                            }
+                            style={{
+                              padding: "1px 6px",
+                              borderRadius: 4,
+                              fontSize: 10.5,
+                              cursor: "pointer",
+                              border: "1px solid rgba(245, 158, 11, 0.4)",
+                              background: "rgba(245, 158, 11, 0.14)",
+                              color: "#fcd34d",
+                              fontFamily: "monospace",
+                            }}
+                          >
+                            帶入 {fmt(detectedExpenses!.donationMinor, currency)}
+                          </button>
+                        </DetectedExpenseHover>
                       )}
                     </div>
                     <div style={{ position: "relative" }}>
