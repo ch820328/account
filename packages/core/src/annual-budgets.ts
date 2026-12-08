@@ -1714,11 +1714,15 @@ export async function getTaxScheduledExpenseOptions(
 ): Promise<{
   items: TaxScheduledExpenseOption[];
   amountById: Record<string, bigint>;
+  /** Maps any historical/cross-year annual_budgets.id to the active display year's canonical id (matched by name) */
+  canonicalIdMap: Record<string, string>;
+  sourceYear: number;
 }> {
-  const [rows, rates] = await Promise.all([
+  const [allRows, rates] = await Promise.all([
     db
       .select({
         id: annualBudgets.id,
+        year: annualBudgets.year,
         name: annualBudgets.name,
         currency: annualBudgets.currency,
         annualAmountMinor: annualBudgets.annualAmountMinor,
@@ -1729,17 +1733,39 @@ export async function getTaxScheduledExpenseOptions(
       })
       .from(annualBudgets)
       .leftJoin(categories, eq(annualBudgets.categoryId, categories.id))
-      .where(and(eq(annualBudgets.userId, userId), eq(annualBudgets.year, targetYear)))
+      .where(eq(annualBudgets.userId, userId))
       .orderBy(asc(annualBudgets.sortOrder), asc(annualBudgets.name)),
     latestFxRates(db),
   ]);
 
+  if (allRows.length === 0) {
+    return { items: [], amountById: {}, canonicalIdMap: {}, sourceYear: targetYear };
+  }
+
+  // Pick targetYear if populated; otherwise fall back to the latest year <= targetYear (or latest available year)
+  const years = Array.from(new Set(allRows.map((r) => r.year))).sort((a, b) => a - b);
+  let sourceYear = targetYear;
+  if (!years.includes(targetYear)) {
+    const prior = years.filter((y) => y <= targetYear);
+    sourceYear = prior.length > 0 ? prior[prior.length - 1]! : years[years.length - 1]!;
+  }
+
+  const displayRows = allRows.filter((r) => r.year === sourceYear);
+  const toTwd = (amt: bigint, curRaw: string | null) => {
+    const cur = (curRaw || "TWD").toUpperCase();
+    return cur === "TWD" ? amt : toBaseMinor(amt, cur, "TWD", rates);
+  };
+
+  const displayByName = new Map<string, { id: string; twdAnnualMinor: bigint }>();
   const amountById: Record<string, bigint> = {};
-  const items: TaxScheduledExpenseOption[] = rows.map((r) => {
+  const canonicalIdMap: Record<string, string> = {};
+
+  const items: TaxScheduledExpenseOption[] = displayRows.map((r) => {
     const cur = (r.currency || "TWD").toUpperCase();
-    const twdAnnualMinor =
-      cur === "TWD" ? r.annualAmountMinor : toBaseMinor(r.annualAmountMinor, cur, "TWD", rates);
+    const twdAnnualMinor = toTwd(r.annualAmountMinor, cur);
     amountById[r.id] = twdAnnualMinor;
+    canonicalIdMap[r.id] = r.id;
+    displayByName.set(r.name.trim(), { id: r.id, twdAnnualMinor });
     const text = `${r.name} ${r.categoryName ?? ""} ${r.matchPattern ?? ""} ${r.note ?? ""}`;
     const looksInsurance =
       text.includes("保") ||
@@ -1772,10 +1798,23 @@ export async function getTaxScheduledExpenseOptions(
     };
   });
 
+  // Also resolve cross-year IDs (e.g. saved on 2026, viewing 2027/2029) cleanly by name or fallback amount
+  for (const r of allRows) {
+    if (amountById[r.id] !== undefined) continue;
+    const matchInDisplay = displayByName.get(r.name.trim());
+    if (matchInDisplay) {
+      amountById[r.id] = matchInDisplay.twdAnnualMinor;
+      canonicalIdMap[r.id] = matchInDisplay.id;
+    } else {
+      amountById[r.id] = toTwd(r.annualAmountMinor, r.currency);
+      canonicalIdMap[r.id] = r.id;
+    }
+  }
+
   // Sort personal insurance schedules to the top so they are effortless to pick
   items.sort((a, b) => Number(b.isPersonalInsurance) - Number(a.isPersonalInsurance));
 
-  return { items, amountById };
+  return { items, amountById, canonicalIdMap, sourceYear };
 }
 
 /**
@@ -1841,12 +1880,22 @@ export async function getTaxEstimateData(
         ? pref.installmentStartMonth
         : 6;
 
-  const deductionConfig = normalizeDeductionConfig(
+  const rawDeductionConfig = normalizeDeductionConfig(
     pref?.deductionConfig,
     dependentsCount,
     marriedFilingJointly,
     youngChildrenCount,
   );
+  // Remap cross-year linkedBudgetIds to the target/fallback display year's canonical budget IDs
+  const deductionConfig = {
+    ...rawDeductionConfig,
+    insuranceMembers: rawDeductionConfig.insuranceMembers.map((m) => ({
+      ...m,
+      linkedBudgetIds: Array.from(
+        new Set((m.linkedBudgetIds ?? []).map((id) => scheduled.canonicalIdMap[id] ?? id)),
+      ),
+    })),
+  };
   const liveHealthInsMinor = comp.annualHealthInsMinor ?? 0n;
   const liveLaborInsMinor = comp.annualLaborInsMinor ?? 0n;
 
