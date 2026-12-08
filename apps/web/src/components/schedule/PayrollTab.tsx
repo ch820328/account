@@ -571,9 +571,9 @@ export function PayrollTab() {
                                 fontSize: 10,
                                 padding: "0 4px",
                                 borderRadius: 4,
-                                background: "rgba(16, 185, 129, 0.16)",
-                                border: "1px solid rgba(16, 185, 129, 0.35)",
-                                color: "#6ee7b7",
+                                background: "rgba(148, 163, 184, 0.16)",
+                                border: "1px solid rgba(148, 163, 184, 0.35)",
+                                color: "#cbd5e1",
                               }}
                             >
                               免稅
@@ -1044,36 +1044,82 @@ function PayrollLineRow({
         onChange={(val) => onChange({ ...line, amount: val })}
       />
 
-      {/* Tax-Exempt Toggle Pill */}
+      {/* Tax-Exempt Left/Right Sliding Toggle Switch (Left=應稅 red, Right=免稅 gray) */}
       <button
         type="button"
+        role="switch"
+        aria-checked={line.taxExempt}
         onClick={() => onChange({ ...line, taxExempt: !line.taxExempt })}
         title={
           line.taxExempt
-            ? "已標記為免稅：計算綜合所得稅時將從應稅薪資扣除"
-            : "點擊標記為免稅項目（不計入年度應稅薪資所得）"
+            ? "免稅項目：計算綜合所得稅時將從應稅薪資扣除（點擊切回應稅）"
+            : "應稅項目：計入年度應稅薪資所得（點擊切換為免稅）"
         }
         style={{
+          position: "relative",
           flexShrink: 0,
-          padding: "5px 9px",
-          borderRadius: 6,
-          fontSize: 11.5,
-          fontWeight: 600,
+          width: 62,
+          height: 26,
+          padding: 0,
+          borderRadius: 999,
           cursor: "pointer",
-          whiteSpace: "nowrap",
-          background: line.taxExempt ? "rgba(16, 185, 129, 0.16)" : "rgba(255, 255, 255, 0.04)",
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: line.taxExempt ? "flex-start" : "flex-end",
+          background: line.taxExempt
+            ? "rgba(148, 163, 184, 0.14)"
+            : "rgba(239, 68, 68, 0.2)",
           border: line.taxExempt
-            ? "1px solid rgba(16, 185, 129, 0.45)"
-            : "1px solid rgba(255, 255, 255, 0.12)",
-          color: line.taxExempt ? "#6ee7b7" : "var(--muted)",
-          transition: "all 120ms ease",
+            ? "1px solid rgba(148, 163, 184, 0.32)"
+            : "1px solid rgba(239, 68, 68, 0.48)",
+          transition: "background-color 180ms ease, border-color 180ms ease",
+          userSelect: "none",
         }}
       >
-        {line.taxExempt ? "● 免稅" : "○ 應稅"}
+        <span
+          style={{
+            position: "absolute",
+            top: 3,
+            left: 3,
+            width: 18,
+            height: 18,
+            borderRadius: "50%",
+            background: line.taxExempt ? "#94a3b8" : "#f87171",
+            boxShadow: "0 1px 3px rgba(0,0,0,0.45)",
+            transform: line.taxExempt ? "translateX(36px)" : "translateX(0px)",
+            transition: "transform 180ms cubic-bezier(0.4, 0, 0.2, 1), background-color 180ms ease",
+          }}
+        />
+        <span
+          style={{
+            fontSize: 11,
+            fontWeight: 700,
+            lineHeight: 1,
+            paddingLeft: line.taxExempt ? 9 : 0,
+            paddingRight: line.taxExempt ? 0 : 9,
+            color: line.taxExempt ? "#cbd5e1" : "#fca5a5",
+            transition: "color 180ms ease",
+          }}
+        >
+          {line.taxExempt ? "免稅" : "應稅"}
+        </span>
       </button>
 
-      <button type="button" className="btn ghost" onClick={onRemove} title="刪除此項">
-        ×
+      <button
+        type="button"
+        className="payroll-remove-btn"
+        onClick={onRemove}
+        title="刪除此項"
+        aria-label="刪除此項"
+      >
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <path
+            d="M3 3L9 9M9 3L3 9"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+        </svg>
       </button>
     </div>
   );

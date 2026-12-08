@@ -946,6 +946,29 @@ input[type="file"]::-webkit-file-upload-button:hover {
   flex: 2 1 120px;
 }
 
+.payroll-remove-btn {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.65;
+  transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.payroll-remove-btn:hover {
+  opacity: 1;
+  background: rgba(239, 68, 68, 0.14);
+  color: #f87171;
+}
+
 @media (max-width: 640px) {
   .payroll-line {
     flex-wrap: wrap;
