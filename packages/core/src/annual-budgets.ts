@@ -1552,7 +1552,7 @@ export async function getTaxWorkspaceData(
   const startOfYear = new Date(Date.UTC(year - 1, 11, 31, 16, 0, 0));
   const endOfYear = new Date(Date.UTC(year, 11, 31, 16, 0, 0));
 
-  const [comp, ruleVersions, mortgageDetails, multiYearForecast, expenseRows] = await Promise.all([
+  const [comp, ruleVersions, mortgageDetails, multiYearForecast, expenseRows, yearBudgetRows] = await Promise.all([
     getAnnualTotalCompensation(db, userId, year),
     listTaiwanTaxRuleVersions(db),
     estimateAnnualMortgageInterestDetails(db, userId, year),
@@ -1574,9 +1574,27 @@ export async function getTaxWorkspaceData(
           lt(transactions.occurredAt, endOfYear),
         ),
       ),
+    db
+      .select({
+        id: annualBudgets.id,
+        name: annualBudgets.name,
+        annualAmountMinor: annualBudgets.annualAmountMinor,
+        targetMonths: annualBudgets.targetMonths,
+      })
+      .from(annualBudgets)
+      .where(and(eq(annualBudgets.userId, userId), eq(annualBudgets.year, year))),
   ]);
 
   const taxEstimate = await getTaxEstimateData(db, userId, year, comp, ruleVersions);
+
+  const findBudget = (kw: string) =>
+    yearBudgetRows.find((b) => b.name.includes(kw)) ?? null;
+  const linkedTaxBudgets = {
+    house: findBudget("房屋稅"),
+    land: findBudget("地價稅"),
+    license: findBudget("牌照稅"),
+    fuel: findBudget("燃料費") ?? findBudget("汽燃費"),
+  };
 
   let medicalMinor = 0n;
   let medicalCount = 0;
@@ -1631,6 +1649,7 @@ export async function getTaxWorkspaceData(
     taxRuleVersions: ruleVersions,
     mortgageBreakdown: mortgageDetails,
     multiYearForecast,
+    linkedTaxBudgets,
     detectedExpenses: {
       medicalMinor,
       medicalCount,

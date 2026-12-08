@@ -1,7 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
+  calculateAllOtherTaxes,
+  calculatePropertyTaxItem,
   calculateTaiwanTax,
+  calculateVehicleTaxItem,
   createDefaultDeductionConfig,
+  createDefaultPropertyTaxItem,
+  createDefaultVehicleTaxItem,
   resolveTaxRulesForYear,
   TAIWAN_TAX_RULES_2026,
 } from "./tax";
@@ -274,5 +279,47 @@ describe("calculateTaiwanTax", () => {
       deductionConfig: cfg,
     });
     expect(highBracket.otherSpecialDeductionsMinor).toBe(0n);
+  });
+
+  it("calculates Taiwan house tax 2.0, land value tax, and vehicle license/fuel taxes including EV exemption through 2030", () => {
+    const prop = createDefaultPropertyTaxItem(1);
+    prop.houseAssessedValueTwd = 1_200_000;
+    prop.houseUsage = "single_self";
+    prop.houseRatePct = 1.0; // $12,000
+    prop.landUnitDeclaredTwd = 50_000;
+    prop.landAreaSqm = 25; // $1,250,000 * 0.2% = $2,500
+    prop.landUsage = "self";
+    prop.landRatePct = 0.2;
+
+    const propRes = calculatePropertyTaxItem(prop);
+    expect(propRes.houseTaxTwd).toBe(12_000);
+    expect(propRes.landTaxTwd).toBe(2_500);
+    expect(propRes.totalTwd).toBe(14_500);
+
+    const car1800 = createDefaultVehicleTaxItem(1);
+    car1800.category = "car_gas";
+    car1800.ccTierId = "car_1800";
+    expect(calculateVehicleTaxItem(car1800, 2026)).toEqual({
+      licenseTaxTwd: 7_120,
+      fuelFeeTwd: 4_800,
+      totalTwd: 11_920,
+      isEvExempt: false,
+    });
+
+    const evCar = createDefaultVehicleTaxItem(2);
+    evCar.category = "car_ev";
+    evCar.ccTierId = "ev_262";
+    // Exempt through 2030, taxed from 2031
+    expect(calculateVehicleTaxItem(evCar, 2026).licenseTaxTwd).toBe(0);
+    expect(calculateVehicleTaxItem(evCar, 2026).isEvExempt).toBe(true);
+    expect(calculateVehicleTaxItem(evCar, 2031).licenseTaxTwd).toBe(11_230);
+    expect(calculateVehicleTaxItem(evCar, 2031).isEvExempt).toBe(false);
+
+    const summary = calculateAllOtherTaxes({ properties: [prop], vehicles: [car1800, evCar] }, 2026);
+    expect(summary.totalHouseTaxTwd).toBe(12_000);
+    expect(summary.totalLandTaxTwd).toBe(2_500);
+    expect(summary.totalLicenseTaxTwd).toBe(7_120);
+    expect(summary.totalFuelFeeTwd).toBe(4_800);
+    expect(summary.totalOtherTaxesTwd).toBe(26_420);
   });
 });

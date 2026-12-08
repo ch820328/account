@@ -4,10 +4,13 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { keepPreviousData } from "@tanstack/react-query";
 import {
+  calculateAllOtherTaxes,
   calculateTaiwanTax,
   createDefaultDeductionConfig,
+  createDefaultOtherTaxesConfig,
   normalizeDeductionConfig,
   resolveTaxRulesForYear,
+  type TaiwanOtherTaxesConfig,
   type TaiwanTaxDeductionConfig,
   type TaiwanTaxRuleSet,
   type TaxDeductionMode,
@@ -16,6 +19,7 @@ import { trpc } from "@/lib/trpc";
 import { useAuthGuard } from "@/lib/use-auth-guard";
 import { fmt } from "@/lib/format";
 import { InlineFetchingBadge, SkeletonBudgetsPage } from "@/components/Skeleton";
+import { PropertyAndVehicleTaxPanel } from "@/components/tax/PropertyAndVehicleTaxPanel";
 
 function minorToTwdStr(minor: bigint): string {
   return String(Math.round(Number(minor) / 100));
@@ -33,6 +37,7 @@ export default function TaxCalculatorPage() {
   const currentYear = new Date().getFullYear();
 
   const [targetYear, setTargetYear] = useState<number>(currentYear);
+  const [activeTaxTab, setActiveTaxTab] = useState<"income" | "property" | "vehicle">("income");
   const [showPayrollLines, setShowPayrollLines] = useState(false);
   const [showRsuDetails, setShowRsuDetails] = useState(false);
   const [showLoanBreakdown, setShowLoanBreakdown] = useState(true);
@@ -52,6 +57,7 @@ export default function TaxCalculatorPage() {
   const mortgageBreakdown = data?.mortgageBreakdown;
   const multiYearForecast = data?.multiYearForecast ?? [];
   const detectedExpenses = data?.detectedExpenses;
+  const linkedTaxBudgets = data?.linkedTaxBudgets;
 
   // Editable form state synced from saved taxEstimate
   const [marriedFilingJointly, setMarriedFilingJointly] = useState<boolean>(true);
@@ -358,6 +364,26 @@ export default function TaxCalculatorPage() {
     },
   });
 
+  const otherTaxesConfig: TaiwanOtherTaxesConfig =
+    deductionConfig.otherTaxes ?? createDefaultOtherTaxesConfig();
+
+  const otherTaxesSummary = useMemo(
+    () => calculateAllOtherTaxes(otherTaxesConfig, targetYear),
+    [otherTaxesConfig, targetYear],
+  );
+
+  const syncOtherTaxMutation = trpc.annualBudgets.syncOtherTaxesToBudget.useMutation({
+    onSuccess: async (res) => {
+      await Promise.all([
+        utils.annualBudgets.getTaxWorkspace.invalidate(),
+        utils.annualBudgets.list.invalidate(),
+        utils.budgets.list.invalidate(),
+      ]);
+      setActionMsg(`已同步「${res.synced.join("、")}」至 ${targetYear} 年預算`);
+      setTimeout(() => setActionMsg(null), 4000);
+    },
+  });
+
   const saveRuleVersionMutation = trpc.annualBudgets.saveTaxRuleVersion.useMutation({
     onSuccess: async () => {
       await Promise.all([
@@ -427,7 +453,7 @@ export default function TaxCalculatorPage() {
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: "#f8fafc" }}>
-              綜合所得稅試算工作台
+              稅金試算中心
             </h1>
             <span
               style={{
@@ -445,8 +471,7 @@ export default function TaxCalculatorPage() {
             {workspaceQuery.isFetching && <InlineFetchingBadge />}
           </div>
           <p style={{ margin: "6px 0 0", fontSize: 12.5, color: "var(--muted)", lineHeight: 1.5 }}>
-            自動載入 <strong style={{ color: "#e2e8f0" }}>{targetYear} 年度</strong> 薪資單（含免稅自提）、獎金、GSU、房貸年利息與今年記帳紀錄；設定完成後一鍵同步至{" "}
-            <strong style={{ color: "#7dd3fc" }}>{rules.filingYear} 年 5 月預算</strong>。
+            一站試算 <strong style={{ color: "#e2e8f0" }}>綜合所得稅（含列舉扣除）、房屋稅、地價稅、汽機車牌照稅與燃料費</strong>，即時載入薪資、GSU、房貸利息與記帳資料，並一鍵同步至年度預算。
           </p>
         </div>
 
@@ -532,6 +557,197 @@ export default function TaxCalculatorPage() {
         </div>
       </div>
 
+      {/* Annual All-Taxes Calendar Overview */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+          gap: 10,
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTaxTab("vehicle")}
+          className="ff3-card"
+          style={{
+            padding: "11px 14px",
+            margin: 0,
+            textAlign: "left",
+            cursor: "pointer",
+            borderLeft: "3px solid #38bdf8",
+            background: activeTaxTab === "vehicle" ? "rgba(56, 189, 248, 0.08)" : undefined,
+          }}
+        >
+          <div style={{ fontSize: 11, color: "#7dd3fc", fontWeight: 700 }}>4 月 · 牌照稅 ＋ 7 月 · 燃料費</div>
+          <div style={{ fontSize: 16, fontWeight: 800, fontFamily: "monospace", marginTop: 4, color: "#f8fafc" }}>
+            ${(otherTaxesSummary.totalLicenseTaxTwd + otherTaxesSummary.totalFuelFeeTwd).toLocaleString()}
+          </div>
+          <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2 }}>
+            牌照 ${otherTaxesSummary.totalLicenseTaxTwd.toLocaleString()} · 燃料 ${otherTaxesSummary.totalFuelFeeTwd.toLocaleString()}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTaxTab("income")}
+          className="ff3-card"
+          style={{
+            padding: "11px 14px",
+            margin: 0,
+            textAlign: "left",
+            cursor: "pointer",
+            borderLeft: "3px solid #fbbf24",
+            background: activeTaxTab === "income" ? "rgba(245, 158, 11, 0.08)" : undefined,
+          }}
+        >
+          <div style={{ fontSize: 11, color: "#fcd34d", fontWeight: 700 }}>
+            {rules.filingYear}/05 · 綜合所得稅（{targetYear}所得）
+          </div>
+          <div
+            style={{
+              fontSize: 16,
+              fontWeight: 800,
+              fontFamily: "monospace",
+              marginTop: 4,
+              color: liveCalc.refundMinor > 0n ? "#34d399" : "#fbbf24",
+            }}
+          >
+            {liveCalc.refundMinor > 0n
+              ? `退 +${fmt(liveCalc.refundMinor, currency)}`
+              : fmt(liveCalc.taxDueMinor, currency)}
+          </div>
+          <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2 }}>
+            應納 {fmt(liveCalc.calculatedTaxMinor, currency)} · {liveCalc.appliedDeductionMethod === "itemized" ? "採列舉" : "採標準"}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTaxTab("property")}
+          className="ff3-card"
+          style={{
+            padding: "11px 14px",
+            margin: 0,
+            textAlign: "left",
+            cursor: "pointer",
+            borderLeft: "3px solid #34d399",
+            background: activeTaxTab === "property" ? "rgba(16, 185, 129, 0.08)" : undefined,
+          }}
+        >
+          <div style={{ fontSize: 11, color: "#6ee7b7", fontWeight: 700 }}>5 月 · 房屋稅 ＋ 11 月 · 地價稅</div>
+          <div style={{ fontSize: 16, fontWeight: 800, fontFamily: "monospace", marginTop: 4, color: "#f8fafc" }}>
+            ${(otherTaxesSummary.totalHouseTaxTwd + otherTaxesSummary.totalLandTaxTwd).toLocaleString()}
+          </div>
+          <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2 }}>
+            房屋 ${otherTaxesSummary.totalHouseTaxTwd.toLocaleString()} · 地價 ${otherTaxesSummary.totalLandTaxTwd.toLocaleString()}
+          </div>
+        </button>
+
+        <div
+          className="ff3-card"
+          style={{
+            padding: "11px 14px",
+            margin: 0,
+            borderLeft: "3px solid #a78bfa",
+          }}
+        >
+          <div style={{ fontSize: 11, color: "#c4b5fd", fontWeight: 700 }}>
+            ● {targetYear} 年度總稅負（所得應納＋財產車稅）
+          </div>
+          <div style={{ fontSize: 16, fontWeight: 900, fontFamily: "monospace", marginTop: 4, color: "#e2e8f0" }}>
+            $
+            {(
+              Math.round(Number(liveCalc.calculatedTaxMinor) / 100) +
+              otherTaxesSummary.totalOtherTaxesTwd
+            ).toLocaleString()}
+          </div>
+          <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2 }}>
+            平均每月稅金負擔 $
+            {Math.round(
+              (Math.round(Number(liveCalc.calculatedTaxMinor) / 100) +
+                otherTaxesSummary.totalOtherTaxesTwd) /
+                12,
+            ).toLocaleString()}
+          </div>
+        </div>
+      </div>
+
+      {/* Primary Tax Category Tabs */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+          gap: 10,
+        }}
+      >
+        {(
+          [
+            { id: "income", label: "綜合所得稅（含列舉扣除）" },
+            { id: "property", label: "房屋稅 & 地價稅" },
+            { id: "vehicle", label: "汽機車牌照稅 & 燃料費" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={`chip${activeTaxTab === t.id ? " chip-on" : ""}`}
+            onClick={() => setActiveTaxTab(t.id)}
+            style={{
+              width: "100%",
+              padding: "11px 14px",
+              fontSize: 13.5,
+              fontWeight: 700,
+              borderRadius: 10,
+              justifyContent: "center",
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTaxTab === "property" && (
+        <PropertyAndVehicleTaxPanel
+          mode="property"
+          targetYear={targetYear}
+          currency={currency}
+          config={otherTaxesConfig}
+          onChange={(next) => updateDeduction({ otherTaxes: next })}
+          linkedTaxBudgets={linkedTaxBudgets}
+          onSyncBudget={(items) => {
+            if (items.length > 0) {
+              syncOtherTaxMutation.mutate({ year: targetYear, items });
+            }
+          }}
+          onSaveConfig={() => void handleSaveOnly()}
+          isSyncing={syncOtherTaxMutation.isPending}
+          isSaving={saveMutation.isPending}
+          actionMsg={actionMsg}
+        />
+      )}
+
+      {activeTaxTab === "vehicle" && (
+        <PropertyAndVehicleTaxPanel
+          mode="vehicle"
+          targetYear={targetYear}
+          currency={currency}
+          config={otherTaxesConfig}
+          onChange={(next) => updateDeduction({ otherTaxes: next })}
+          linkedTaxBudgets={linkedTaxBudgets}
+          onSyncBudget={(items) => {
+            if (items.length > 0) {
+              syncOtherTaxMutation.mutate({ year: targetYear, items });
+            }
+          }}
+          onSaveConfig={() => void handleSaveOnly()}
+          isSyncing={syncOtherTaxMutation.isPending}
+          isSaving={saveMutation.isPending}
+          actionMsg={actionMsg}
+        />
+      )}
+
+      {activeTaxTab === "income" && (
+      <>
       {/* Live Synced Data Sources Strip */}
       <div
         style={{
@@ -2638,6 +2854,8 @@ export default function TaxCalculatorPage() {
           </div>
         </aside>
       </div>
+      </>
+      )}
     </div>
   );
 }

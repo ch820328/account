@@ -273,6 +273,298 @@ export interface TaiwanTaxDeductionConfig {
   disabilityCount: number;
   longTermCareCount: number;
   educationTuitionCount: number;
+  /** Property (房屋稅 / 地價稅) & Vehicle (牌照稅 / 燃料費) configuration */
+  otherTaxes?: TaiwanOtherTaxesConfig;
+}
+
+export type HouseTaxUsage = "single_self" | "self" | "non_self" | "commercial" | "other";
+export type LandTaxUsage = "self" | "general" | "industrial" | "public";
+export type VehicleTaxCategory = "car_gas" | "car_diesel" | "car_ev" | "moto_gas" | "moto_ev";
+
+export interface PropertyTaxItem {
+  id: string;
+  name: string;
+  houseMode: "formula" | "direct";
+  houseAssessedValueTwd: number;
+  houseUsage: HouseTaxUsage;
+  houseRatePct: number;
+  houseDirectTwd: number;
+  landMode: "formula" | "direct";
+  landUnitDeclaredTwd: number;
+  landAreaSqm: number;
+  landTaxableTotalTwd: number;
+  landUsage: LandTaxUsage;
+  landRatePct: number;
+  landDirectTwd: number;
+}
+
+export interface VehicleTaxItem {
+  id: string;
+  name: string;
+  category: VehicleTaxCategory;
+  ccTierId: string;
+  licenseTaxOverrideTwd: number | null;
+  fuelFeeOverrideTwd: number | null;
+}
+
+export interface TaiwanOtherTaxesConfig {
+  properties: PropertyTaxItem[];
+  vehicles: VehicleTaxItem[];
+}
+
+export const HOUSE_TAX_RATE_PRESETS: Record<HouseTaxUsage, { label: string; ratePct: number; note: string }> = {
+  single_self: { label: "全國單一自住（房屋稅 2.0）", ratePct: 1.0, note: "全國僅 1 戶自住且現值在門檻內" },
+  self: { label: "自住住家用（3 戶以內）", ratePct: 1.2, note: "本人、配偶及未成年子女全國 3 戶內" },
+  non_self: { label: "非自住住家用（囤房 2.0）", ratePct: 2.6, note: "依縣市與戶數累進 2.0%～4.8%" },
+  commercial: { label: "營業用", ratePct: 3.0, note: "商業／店面／公司登記使用" },
+  other: { label: "非住家非營業用", ratePct: 2.0, note: "私人醫院、診所、自由職業事務所等" },
+};
+
+export const LAND_TAX_RATE_PRESETS: Record<LandTaxUsage, { label: string; ratePct: number; note: string }> = {
+  self: { label: "自用住宅用地（千分之 2）", ratePct: 0.2, note: "都市 300㎡／非都市 700㎡ 內享優惠" },
+  general: { label: "一般用地（千分之 10 起累進）", ratePct: 1.0, note: "基本 1.0%，超累進起點最高 5.5%" },
+  industrial: { label: "工業／特定事業用地（千分之 10）", ratePct: 1.0, note: "不累進單一稅率 1.0%" },
+  public: { label: "公共設施保留地（千分之 6）", ratePct: 0.6, note: "統稅率 0.6%" },
+};
+
+export interface VehicleTaxTier {
+  id: string;
+  label: string;
+  licenseTaxTwd: number;
+  fuelFeeGasTwd: number;
+  fuelFeeDieselTwd: number;
+}
+
+export const CAR_TAX_TIERS: VehicleTaxTier[] = [
+  { id: "car_500", label: "500 c.c. 以下", licenseTaxTwd: 1_620, fuelFeeGasTwd: 900, fuelFeeDieselTwd: 540 },
+  { id: "car_600", label: "501 ～ 600 c.c.", licenseTaxTwd: 2_160, fuelFeeGasTwd: 1_080, fuelFeeDieselTwd: 648 },
+  { id: "car_1200", label: "601 ～ 1,200 c.c.", licenseTaxTwd: 4_320, fuelFeeGasTwd: 1_800, fuelFeeDieselTwd: 1_080 },
+  { id: "car_1800", label: "1,201 ～ 1,800 c.c.", licenseTaxTwd: 7_120, fuelFeeGasTwd: 4_800, fuelFeeDieselTwd: 2_880 },
+  { id: "car_2400", label: "1,801 ～ 2,400 c.c.", licenseTaxTwd: 11_230, fuelFeeGasTwd: 6_180, fuelFeeDieselTwd: 3_708 },
+  { id: "car_3000", label: "2,401 ～ 3,000 c.c.", licenseTaxTwd: 15_210, fuelFeeGasTwd: 7_200, fuelFeeDieselTwd: 4_320 },
+  { id: "car_3600", label: "3,001 ～ 3,600 c.c.", licenseTaxTwd: 28_220, fuelFeeGasTwd: 8_640, fuelFeeDieselTwd: 5_184 },
+  { id: "car_4200", label: "3,601 ～ 4,200 c.c.", licenseTaxTwd: 28_220, fuelFeeGasTwd: 9_810, fuelFeeDieselTwd: 5_886 },
+  { id: "car_4800", label: "4,201 ～ 4,800 c.c.", licenseTaxTwd: 46_170, fuelFeeGasTwd: 11_220, fuelFeeDieselTwd: 6_732 },
+  { id: "car_5400", label: "4,801 ～ 5,400 c.c.", licenseTaxTwd: 46_170, fuelFeeGasTwd: 12_180, fuelFeeDieselTwd: 7_308 },
+  { id: "car_6000", label: "5,401 ～ 6,000 c.c.", licenseTaxTwd: 69_690, fuelFeeGasTwd: 13_080, fuelFeeDieselTwd: 7_848 },
+];
+
+export const EV_CAR_HP_TIERS: { id: string; label: string; postExemptionLicenseTaxTwd: number }[] = [
+  { id: "ev_38", label: "38 馬力以下（約 ≤28 kW）", postExemptionLicenseTaxTwd: 1_620 },
+  { id: "ev_56", label: "38.1 ～ 56 馬力", postExemptionLicenseTaxTwd: 2_160 },
+  { id: "ev_83", label: "56.1 ～ 83 馬力", postExemptionLicenseTaxTwd: 4_320 },
+  { id: "ev_182", label: "83.1 ～ 182 馬力", postExemptionLicenseTaxTwd: 7_120 },
+  { id: "ev_262", label: "182.1 ～ 262 馬力", postExemptionLicenseTaxTwd: 11_230 },
+  { id: "ev_322", label: "262.1 ～ 322 馬力", postExemptionLicenseTaxTwd: 15_210 },
+  { id: "ev_414", label: "322.1 ～ 414 馬力", postExemptionLicenseTaxTwd: 28_220 },
+  { id: "ev_469", label: "414.1 ～ 469 馬力", postExemptionLicenseTaxTwd: 46_170 },
+  { id: "ev_509", label: "469.1 ～ 509 馬力", postExemptionLicenseTaxTwd: 69_690 },
+  { id: "ev_510", label: "509.1 馬力以上", postExemptionLicenseTaxTwd: 117_000 },
+];
+
+export const MOTO_TAX_TIERS: { id: string; label: string; licenseTaxTwd: number; fuelFeeTwd: number }[] = [
+  { id: "moto_50", label: "50 c.c. 以下（輕型）", licenseTaxTwd: 0, fuelFeeTwd: 300 },
+  { id: "moto_125", label: "51 ～ 125 c.c.（普通重型）", licenseTaxTwd: 0, fuelFeeTwd: 450 },
+  { id: "moto_150", label: "126 ～ 150 c.c.（白牌）", licenseTaxTwd: 0, fuelFeeTwd: 600 },
+  { id: "moto_250", label: "151 ～ 250 c.c.（黃牌）", licenseTaxTwd: 800, fuelFeeTwd: 600 },
+  { id: "moto_500", label: "251 ～ 500 c.c.（紅牌）", licenseTaxTwd: 1_620, fuelFeeTwd: 900 },
+  { id: "moto_600", label: "501 ～ 600 c.c.（紅牌）", licenseTaxTwd: 2_160, fuelFeeTwd: 1_200 },
+  { id: "moto_1200", label: "601 ～ 1,200 c.c.（紅牌）", licenseTaxTwd: 4_320, fuelFeeTwd: 1_800 },
+  { id: "moto_1800", label: "1,201 ～ 1,800 c.c.（重機）", licenseTaxTwd: 7_120, fuelFeeTwd: 1_900 },
+  { id: "moto_over", label: "1,801 c.c. 以上（重機）", licenseTaxTwd: 11_230, fuelFeeTwd: 1_900 },
+];
+
+export function createDefaultPropertyTaxItem(idx = 1): PropertyTaxItem {
+  return {
+    id: `prop_${idx}`,
+    name: idx === 1 ? "自住住宅" : `不動產 ${idx}`,
+    houseMode: "formula",
+    houseAssessedValueTwd: 0,
+    houseUsage: "single_self",
+    houseRatePct: 1.0,
+    houseDirectTwd: 0,
+    landMode: "formula",
+    landUnitDeclaredTwd: 0,
+    landAreaSqm: 0,
+    landTaxableTotalTwd: 0,
+    landUsage: "self",
+    landRatePct: 0.2,
+    landDirectTwd: 0,
+  };
+}
+
+export function createDefaultVehicleTaxItem(idx = 1): VehicleTaxItem {
+  return {
+    id: `veh_${idx}`,
+    name: idx === 1 ? "家用小客車" : `車輛 ${idx}`,
+    category: "car_gas",
+    ccTierId: "car_1800",
+    licenseTaxOverrideTwd: null,
+    fuelFeeOverrideTwd: null,
+  };
+}
+
+export function createDefaultOtherTaxesConfig(): TaiwanOtherTaxesConfig {
+  return {
+    properties: [createDefaultPropertyTaxItem(1)],
+    vehicles: [],
+  };
+}
+
+export function normalizeOtherTaxesConfig(raw: unknown): TaiwanOtherTaxesConfig {
+  if (!raw || typeof raw !== "object") return createDefaultOtherTaxesConfig();
+  const r = raw as Record<string, unknown>;
+  const num = (v: unknown, fallback = 0) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  const optNum = (v: unknown): number | null => {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+
+  const validHouseUsage = (v: unknown): HouseTaxUsage =>
+    v === "single_self" || v === "self" || v === "non_self" || v === "commercial" || v === "other"
+      ? v
+      : "single_self";
+  const validLandUsage = (v: unknown): LandTaxUsage =>
+    v === "self" || v === "general" || v === "industrial" || v === "public" ? v : "self";
+  const validVehCat = (v: unknown): VehicleTaxCategory =>
+    v === "car_gas" || v === "car_diesel" || v === "car_ev" || v === "moto_gas" || v === "moto_ev"
+      ? v
+      : "car_gas";
+
+  const properties: PropertyTaxItem[] = Array.isArray(r.properties)
+    ? r.properties
+        .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === "object"))
+        .map((p, idx) => {
+          const hUsage = validHouseUsage(p.houseUsage);
+          const lUsage = validLandUsage(p.landUsage);
+          return {
+            id: typeof p.id === "string" && p.id ? p.id : `prop_${idx + 1}`,
+            name: typeof p.name === "string" && p.name.trim() ? p.name.trim() : `不動產 ${idx + 1}`,
+            houseMode: p.houseMode === "direct" ? "direct" : "formula",
+            houseAssessedValueTwd: num(p.houseAssessedValueTwd, 0),
+            houseUsage: hUsage,
+            houseRatePct: num(p.houseRatePct, HOUSE_TAX_RATE_PRESETS[hUsage].ratePct),
+            houseDirectTwd: num(p.houseDirectTwd, 0),
+            landMode: p.landMode === "direct" ? "direct" : "formula",
+            landUnitDeclaredTwd: num(p.landUnitDeclaredTwd, 0),
+            landAreaSqm: num(p.landAreaSqm, 0),
+            landTaxableTotalTwd: num(p.landTaxableTotalTwd, 0),
+            landUsage: lUsage,
+            landRatePct: num(p.landRatePct, LAND_TAX_RATE_PRESETS[lUsage].ratePct),
+            landDirectTwd: num(p.landDirectTwd, 0),
+          };
+        })
+    : createDefaultOtherTaxesConfig().properties;
+
+  const vehicles: VehicleTaxItem[] = Array.isArray(r.vehicles)
+    ? r.vehicles
+        .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === "object"))
+        .map((v, idx) => ({
+          id: typeof v.id === "string" && v.id ? v.id : `veh_${idx + 1}`,
+          name: typeof v.name === "string" && v.name.trim() ? v.name.trim() : `車輛 ${idx + 1}`,
+          category: validVehCat(v.category),
+          ccTierId: typeof v.ccTierId === "string" && v.ccTierId ? v.ccTierId : "car_1800",
+          licenseTaxOverrideTwd: optNum(v.licenseTaxOverrideTwd),
+          fuelFeeOverrideTwd: optNum(v.fuelFeeOverrideTwd),
+        }))
+    : [];
+
+  return { properties, vehicles };
+}
+
+export function calculatePropertyTaxItem(item: PropertyTaxItem) {
+  const houseTaxTwd =
+    item.houseMode === "direct"
+      ? Math.round(Math.max(0, item.houseDirectTwd))
+      : Math.round(Math.max(0, item.houseAssessedValueTwd) * (Math.max(0, item.houseRatePct) / 100));
+
+  const landBaseTwd =
+    item.landUnitDeclaredTwd > 0 && item.landAreaSqm > 0
+      ? item.landUnitDeclaredTwd * item.landAreaSqm
+      : Math.max(0, item.landTaxableTotalTwd);
+
+  const landTaxTwd =
+    item.landMode === "direct"
+      ? Math.round(Math.max(0, item.landDirectTwd))
+      : Math.round(landBaseTwd * (Math.max(0, item.landRatePct) / 100));
+
+  return {
+    houseTaxTwd,
+    landBaseTwd: Math.round(landBaseTwd),
+    landTaxTwd,
+    totalTwd: houseTaxTwd + landTaxTwd,
+  };
+}
+
+export function calculateVehicleTaxItem(item: VehicleTaxItem, taxYear = 2026) {
+  const isEvExemptYear = taxYear <= 2030;
+  let stdLicense = 0;
+  let stdFuel = 0;
+  let isEvExempt = false;
+
+  if (item.category === "car_gas" || item.category === "car_diesel") {
+    const tier = CAR_TAX_TIERS.find((t) => t.id === item.ccTierId) ?? CAR_TAX_TIERS[3]!;
+    stdLicense = tier.licenseTaxTwd;
+    stdFuel = item.category === "car_diesel" ? tier.fuelFeeDieselTwd : tier.fuelFeeGasTwd;
+  } else if (item.category === "car_ev") {
+    const tier = EV_CAR_HP_TIERS.find((t) => t.id === item.ccTierId) ?? EV_CAR_HP_TIERS[4]!;
+    isEvExempt = isEvExemptYear;
+    stdLicense = isEvExemptYear ? 0 : tier.postExemptionLicenseTaxTwd;
+    stdFuel = 0;
+  } else if (item.category === "moto_gas") {
+    const tier = MOTO_TAX_TIERS.find((t) => t.id === item.ccTierId) ?? MOTO_TAX_TIERS[1]!;
+    stdLicense = tier.licenseTaxTwd;
+    stdFuel = tier.fuelFeeTwd;
+  } else if (item.category === "moto_ev") {
+    isEvExempt = isEvExemptYear;
+    stdLicense = 0;
+    stdFuel = 0;
+  }
+
+  const licenseTaxTwd =
+    item.licenseTaxOverrideTwd !== null ? Math.round(item.licenseTaxOverrideTwd) : stdLicense;
+  const fuelFeeTwd =
+    item.fuelFeeOverrideTwd !== null ? Math.round(item.fuelFeeOverrideTwd) : stdFuel;
+
+  return {
+    licenseTaxTwd,
+    fuelFeeTwd,
+    totalTwd: licenseTaxTwd + fuelFeeTwd,
+    isEvExempt,
+  };
+}
+
+export function calculateAllOtherTaxes(cfg: TaiwanOtherTaxesConfig | undefined, taxYear = 2026) {
+  const safe = cfg ?? createDefaultOtherTaxesConfig();
+  const properties = safe.properties.map((p) => ({
+    item: p,
+    ...calculatePropertyTaxItem(p),
+  }));
+  const vehicles = safe.vehicles.map((v) => ({
+    item: v,
+    ...calculateVehicleTaxItem(v, taxYear),
+  }));
+
+  const totalHouseTaxTwd = properties.reduce((s, p) => s + p.houseTaxTwd, 0);
+  const totalLandTaxTwd = properties.reduce((s, p) => s + p.landTaxTwd, 0);
+  const totalLicenseTaxTwd = vehicles.reduce((s, v) => s + v.licenseTaxTwd, 0);
+  const totalFuelFeeTwd = vehicles.reduce((s, v) => s + v.fuelFeeTwd, 0);
+  const totalOtherTaxesTwd =
+    totalHouseTaxTwd + totalLandTaxTwd + totalLicenseTaxTwd + totalFuelFeeTwd;
+
+  return {
+    properties,
+    vehicles,
+    totalHouseTaxTwd,
+    totalLandTaxTwd,
+    totalLicenseTaxTwd,
+    totalFuelFeeTwd,
+    totalOtherTaxesTwd,
+  };
 }
 
 export function createDefaultDeductionConfig(
@@ -315,6 +607,7 @@ export function createDefaultDeductionConfig(
     disabilityCount: 0,
     longTermCareCount: 0,
     educationTuitionCount: 0,
+    otherTaxes: createDefaultOtherTaxesConfig(),
   };
 }
 
@@ -364,6 +657,7 @@ export function normalizeDeductionConfig(
     disabilityCount: Math.floor(num(r.disabilityCount, 0)),
     longTermCareCount: Math.floor(num(r.longTermCareCount, 0)),
     educationTuitionCount: Math.floor(num(r.educationTuitionCount, 0)),
+    otherTaxes: normalizeOtherTaxesConfig(r.otherTaxes),
   };
 }
 

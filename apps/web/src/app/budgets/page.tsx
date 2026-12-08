@@ -35,7 +35,7 @@ const StressTestFirePanel = dynamic(
   { loading: () => <SkeletonTabPanel rows={4} chartHeight={220} /> },
 );
 
-const VALID_BUDGET_TABS = ["allocation", "categories", "tax", "matrix", "funds", "stress"] as const;
+const VALID_BUDGET_TABS = ["allocation", "categories", "matrix", "funds", "stress"] as const;
 type BudgetTab = (typeof VALID_BUDGET_TABS)[number];
 
 export default function BudgetsPage() {
@@ -422,7 +422,6 @@ export default function BudgetsPage() {
             [
               { id: "allocation", label: "年度預算分配" },
               { id: "categories", label: "年度大類預算設定" },
-              { id: "tax", label: "年度所得稅試算" },
               { id: "matrix", label: `年度固定開銷總表 (${budgetItems.length})` },
               { id: "funds", label: "儲蓄罐 / 專款目標" },
               { id: "stress", label: "10年壓力測試 / FIRE" },
@@ -469,16 +468,7 @@ export default function BudgetsPage() {
           />
         )}
 
-        {/* Tab 3: Standalone Annual Taiwan Income Tax Estimator */}
-        {activeTab === "tax" && (
-          <MajorCategoryBudgetsManager
-            targetYear={targetYear}
-            onSelectYear={setTargetYear}
-            section="tax"
-          />
-        )}
-
-        {/* Tab 4: Annual Fixed Expense Master Matrix */}
+        {/* Tab 3: Annual Fixed Expense Master Matrix */}
         {activeTab === "matrix" && (
           <MasterBudgetMatrix
             targetYear={targetYear}

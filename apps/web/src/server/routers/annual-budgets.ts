@@ -636,6 +636,46 @@ export const annualBudgetsRouter = router({
             disabilityCount: z.number().int().min(0).max(20).default(0),
             longTermCareCount: z.number().int().min(0).max(20).default(0),
             educationTuitionCount: z.number().int().min(0).max(20).default(0),
+            otherTaxes: z
+              .object({
+                properties: z
+                  .array(
+                    z.object({
+                      id: z.string(),
+                      name: z.string(),
+                      houseMode: z.enum(["formula", "direct"]).default("formula"),
+                      houseAssessedValueTwd: z.number().min(0).default(0),
+                      houseUsage: z
+                        .enum(["single_self", "self", "non_self", "commercial", "other"])
+                        .default("single_self"),
+                      houseRatePct: z.number().min(0).max(20).default(1.0),
+                      houseDirectTwd: z.number().min(0).default(0),
+                      landMode: z.enum(["formula", "direct"]).default("formula"),
+                      landUnitDeclaredTwd: z.number().min(0).default(0),
+                      landAreaSqm: z.number().min(0).default(0),
+                      landTaxableTotalTwd: z.number().min(0).default(0),
+                      landUsage: z.enum(["self", "general", "industrial", "public"]).default("self"),
+                      landRatePct: z.number().min(0).max(20).default(0.2),
+                      landDirectTwd: z.number().min(0).default(0),
+                    }),
+                  )
+                  .default([]),
+                vehicles: z
+                  .array(
+                    z.object({
+                      id: z.string(),
+                      name: z.string(),
+                      category: z
+                        .enum(["car_gas", "car_diesel", "car_ev", "moto_gas", "moto_ev"])
+                        .default("car_gas"),
+                      ccTierId: z.string().default("car_1800"),
+                      licenseTaxOverrideTwd: z.number().min(0).nullable().default(null),
+                      fuelFeeOverrideTwd: z.number().min(0).nullable().default(null),
+                    }),
+                  )
+                  .default([]),
+              })
+              .optional(),
           })
           .optional(),
       })
@@ -782,6 +822,104 @@ export const annualBudgetsRouter = router({
         ...saved,
         ...calc,
       };
+    }),
+
+  syncOtherTaxesToBudget: protectedProcedure
+    .input(
+      z.object({
+        year: z.number().int().min(2020).max(2050),
+        items: z
+          .array(
+            z.object({
+              kind: z.enum(["house", "land", "license", "fuel"]),
+              amountTwd: z.number().min(0),
+            }),
+          )
+          .min(1),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const META: Record<
+        "house" | "land" | "license" | "fuel",
+        { name: string; month: string; matchPattern: string; icon: string; keyword: string }
+      > = {
+        house: { name: "房屋稅", month: "5", matchPattern: "房屋稅", icon: "🏠", keyword: "房屋稅" },
+        land: { name: "地價稅", month: "11", matchPattern: "地價稅", icon: "🏞️", keyword: "地價稅" },
+        license: {
+          name: "牌照稅",
+          month: "4",
+          matchPattern: "牌照稅, 使用牌照稅",
+          icon: "🚗",
+          keyword: "牌照稅",
+        },
+        fuel: {
+          name: "燃料費",
+          month: "7",
+          matchPattern: "燃料費, 汽燃費, 燃料使用費",
+          icon: "⛽",
+          keyword: "燃料費",
+        },
+      };
+
+      const userCats = await ctx.db
+        .select({ id: categories.id, name: categories.name, parentId: categories.parentId })
+        .from(categories)
+        .where(and(eq(categories.userId, ctx.user.id), eq(categories.kind, "expense")));
+
+      const taxParent = userCats.find((c) => !c.parentId && c.name.includes("稅"));
+
+      const existingRows = await ctx.db
+        .select()
+        .from(annualBudgets)
+        .where(and(eq(annualBudgets.userId, ctx.user.id), eq(annualBudgets.year, input.year)));
+
+      const synced: string[] = [];
+
+      for (const item of input.items) {
+        const amtMinor = BigInt(Math.round(item.amountTwd * 100));
+        if (amtMinor <= 0n) continue;
+        const meta = META[item.kind];
+        const existing = existingRows.find(
+          (r) =>
+            r.name.includes(meta.keyword) ||
+            (item.kind === "fuel" && r.name.includes("汽燃費")),
+        );
+
+        const specificCat =
+          userCats.find((c) => c.name.includes(meta.keyword)) ??
+          (taxParent
+            ? userCats.find((c) => c.parentId === taxParent.id) ?? taxParent
+            : null);
+
+        if (existing) {
+          await ctx.db
+            .update(annualBudgets)
+            .set({
+              annualAmountMinor: amtMinor,
+              targetMonths: existing.targetMonths || meta.month,
+              note: `由稅金試算同步（${input.year}年${meta.month}月開徵）`,
+              updatedAt: new Date(),
+            })
+            .where(eq(annualBudgets.id, existing.id));
+        } else {
+          await ctx.db.insert(annualBudgets).values({
+            userId: ctx.user.id,
+            year: input.year,
+            name: meta.name,
+            icon: meta.icon,
+            annualAmountMinor: amtMinor,
+            allocationType: "fixed_months",
+            fundingSource: "salary",
+            targetMonths: meta.month,
+            categoryId: specificCat?.id ?? null,
+            matchPattern: meta.matchPattern,
+            note: `由稅金試算同步（${input.year}年${meta.month}月開徵）`,
+          });
+        }
+        synced.push(meta.name);
+      }
+
+      return { synced };
     }),
 
   applyTaxToCashflow: protectedProcedure

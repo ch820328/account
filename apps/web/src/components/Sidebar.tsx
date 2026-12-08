@@ -102,7 +102,7 @@ export function Sidebar() {
     { label: "交易紀錄", href: "/transactions", icon: "💸" },
     { label: "預算管理", href: "/budgets", icon: "📅" },
     { label: "薪資管理", href: "/payroll", icon: "💼" },
-    { label: "所得稅試算", href: "/tax", icon: "🧾" },
+    { label: "稅金試算", href: "/tax", icon: "🧾" },
     { label: "帳戶管理", href: "/accounts", icon: "🏦" },
     { label: "資產組合", href: "/net-worth", icon: "📈" },
     { label: "借貸管理", href: "/lending", icon: "🤝" },
