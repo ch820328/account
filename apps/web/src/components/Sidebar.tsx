@@ -41,6 +41,9 @@ export function Sidebar() {
           void utils.budgets.getCompensationAssumptions.prefetch();
           void utils.payroll.list.prefetch();
           break;
+        case "/tax":
+          void utils.annualBudgets.getTaxWorkspace.prefetch({ year });
+          break;
         case "/accounts":
           void utils.accounts.listWithBalances.prefetch();
           break;
@@ -99,8 +102,9 @@ export function Sidebar() {
     { label: "交易紀錄", href: "/transactions", icon: "💸" },
     { label: "預算管理", href: "/budgets", icon: "📅" },
     { label: "薪資管理", href: "/payroll", icon: "💼" },
+    { label: "所得稅試算", href: "/tax", icon: "🧾" },
     { label: "帳戶管理", href: "/accounts", icon: "🏦" },
-    { label: "淨資產", href: "/net-worth", icon: "📈" },
+    { label: "資產組合", href: "/net-worth", icon: "📈" },
     { label: "借貸管理", href: "/lending", icon: "🤝" },
     { label: "年度報告", href: "/reports", icon: "📋" },
     { label: "查帳稽核", href: "/audit", icon: "🔎" },

@@ -22,6 +22,7 @@ import {
   estimateAnnualMortgageInterestMinor,
   getAnnualTotalCompensation,
   getTaxEstimateData,
+  getTaxWorkspaceData,
   listTaiwanTaxRuleVersions,
   normalizeDeductionConfig,
   upsertTaiwanTaxRuleVersion,
@@ -528,6 +529,12 @@ export const annualBudgetsRouter = router({
     .input(z.object({ year: z.number().int().default(2026) }))
     .query(async ({ ctx, input }) => {
       return getTaxEstimateData(ctx.db, ctx.user.id, input.year);
+    }),
+
+  getTaxWorkspace: protectedProcedure
+    .input(z.object({ year: z.number().int().min(2020).max(2050).default(2026) }))
+    .query(async ({ ctx, input }) => {
+      return getTaxWorkspaceData(ctx.db, ctx.user.id, input.year);
     }),
 
   listTaxRuleVersions: protectedProcedure.query(async ({ ctx }) => {

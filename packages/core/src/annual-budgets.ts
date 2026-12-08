@@ -23,7 +23,7 @@ import {
   type TaiwanTaxRuleSet,
 } from "./tax";
 import { calculateLoanPeriodPayment } from "./loan-payments";
-import { getAnnualTotalCompensation, sumPayrollLines } from "./payroll";
+import { getAnnualTotalCompensation, getMultiYearCompensationForecast, sumPayrollLines } from "./payroll";
 import { getAccountBalances } from "./balances";
 import { getTaipeiDateIso, getTaipeiDateParts } from "./dates";
 import { latestFxRates, fxRateToBase, toBaseMinor } from "./net-worth";
@@ -1307,16 +1307,31 @@ export async function upsertTaiwanTaxRuleVersion(
   return listTaiwanTaxRuleVersions(db);
 }
 
+export interface MortgageInterestLoanDetail {
+  scheduleId: string | null;
+  name: string;
+  actualMonths: number;
+  projectedMonths: number;
+  actualMinor: bigint;
+  projectedMinor: bigint;
+  totalMinor: bigint;
+}
+
+export interface MortgageInterestDetailsResult {
+  totalMinor: bigint;
+  loans: MortgageInterestLoanDetail[];
+}
+
 /**
- * Estimates total annual self-use mortgage interest (minor units) for `targetYear`.
+ * Estimates total annual self-use mortgage interest (minor units) and per-loan breakdown for `targetYear`.
  * Combines actual logged loan interest expense transactions (per schedule/month) with
  * projected monthly interest from active `loan_payment_schedules` for remaining/future months.
  */
-export async function estimateAnnualMortgageInterestMinor(
+export async function estimateAnnualMortgageInterestDetails(
   db: Database,
   userId: string,
   targetYear: number,
-): Promise<bigint> {
+): Promise<MortgageInterestDetailsResult> {
   const startOfYear = new Date(Date.UTC(targetYear - 1, 11, 31, 16, 0, 0));
   const endOfYear = new Date(Date.UTC(targetYear, 11, 31, 16, 0, 0));
 
@@ -1366,7 +1381,24 @@ export async function estimateAnnualMortgageInterestMinor(
   ]);
 
   if (activeSchedules.length === 0) {
-    return interestTxs.reduce((sum, tx) => sum + tx.amountMinor, 0n);
+    const manualTotal = interestTxs.reduce((sum, tx) => sum + tx.amountMinor, 0n);
+    return {
+      totalMinor: manualTotal,
+      loans:
+        manualTotal > 0n
+          ? [
+              {
+                scheduleId: null,
+                name: "已記帳房貸利息",
+                actualMonths: interestTxs.length,
+                projectedMonths: 0,
+                actualMinor: manualTotal,
+                projectedMinor: 0n,
+                totalMinor: manualTotal,
+              },
+            ]
+          : [],
+    };
   }
 
   const scheduleIds = activeSchedules.map((s) => s.id);
@@ -1406,6 +1438,7 @@ export async function estimateAnnualMortgageInterestMinor(
   const baseRate = forecastSetting?.loanBaseRate ?? "1.85";
 
   const matchedTxIds = new Set<string>();
+  const loans: MortgageInterestLoanDetail[] = [];
   let totalInterestMinor = 0n;
 
   for (const s of activeSchedules) {
@@ -1427,10 +1460,16 @@ export async function estimateAnnualMortgageInterestMinor(
       actualByMonth.set(m, (actualByMonth.get(m) ?? 0n) + tx.amountMinor);
     }
 
+    let actualMonths = 0;
+    let projectedMonths = 0;
+    let actualMinor = 0n;
+    let projectedMinor = 0n;
+
     for (let m = 1; m <= 12; m++) {
       const actual = actualByMonth.get(m);
       if (actual !== undefined && actual > 0n) {
-        totalInterestMinor += actual;
+        actualMonths += 1;
+        actualMinor += actual;
       } else {
         const res = calculateLoanPeriodPayment({
           amortizationMethod: s.amortizationMethod,
@@ -1446,18 +1485,161 @@ export async function estimateAnnualMortgageInterestMinor(
           targetYear,
           month: m,
         });
-        totalInterestMinor += res.interestMinor;
+        if (res.interestMinor > 0n) {
+          projectedMonths += 1;
+          projectedMinor += res.interestMinor;
+        }
+      }
+    }
+
+    const loanTotal = actualMinor + projectedMinor;
+    totalInterestMinor += loanTotal;
+    loans.push({
+      scheduleId: s.id,
+      name: s.name,
+      actualMonths,
+      projectedMonths,
+      actualMinor,
+      projectedMinor,
+      totalMinor: loanTotal,
+    });
+  }
+
+  let unmatchedMinor = 0n;
+  let unmatchedCount = 0;
+  for (const tx of interestTxs) {
+    if (!matchedTxIds.has(tx.id)) {
+      unmatchedMinor += tx.amountMinor;
+      unmatchedCount += 1;
+    }
+  }
+  if (unmatchedMinor > 0n) {
+    totalInterestMinor += unmatchedMinor;
+    loans.push({
+      scheduleId: null,
+      name: "其他已記帳貸款利息",
+      actualMonths: unmatchedCount,
+      projectedMonths: 0,
+      actualMinor: unmatchedMinor,
+      projectedMinor: 0n,
+      totalMinor: unmatchedMinor,
+    });
+  }
+
+  return { totalMinor: totalInterestMinor, loans };
+}
+
+export async function estimateAnnualMortgageInterestMinor(
+  db: Database,
+  userId: string,
+  targetYear: number,
+): Promise<bigint> {
+  const details = await estimateAnnualMortgageInterestDetails(db, userId, targetYear);
+  return details.totalMinor;
+}
+
+/**
+ * Loads the complete standalone Tax Estimation Workspace payload:
+ * live compensation (salary lines, bonus, GSU), saved tax estimate & deductions,
+ * per-loan mortgage interest breakdown, multi-year forecast, tax rule versions,
+ * and auto-detected logged medical / donation / insurance transactions for one-click import.
+ */
+export async function getTaxWorkspaceData(
+  db: Database,
+  userId: string,
+  year: number,
+) {
+  const startOfYear = new Date(Date.UTC(year - 1, 11, 31, 16, 0, 0));
+  const endOfYear = new Date(Date.UTC(year, 11, 31, 16, 0, 0));
+
+  const [comp, ruleVersions, mortgageDetails, multiYearForecast, expenseRows] = await Promise.all([
+    getAnnualTotalCompensation(db, userId, year),
+    listTaiwanTaxRuleVersions(db),
+    estimateAnnualMortgageInterestDetails(db, userId, year),
+    getMultiYearCompensationForecast(db, userId, Math.min(year, getTaipeiDateParts().year)),
+    db
+      .select({
+        amountMinor: transactions.amountMinor,
+        note: transactions.note,
+        statementSummary: transactions.statementSummary,
+        categoryName: categories.name,
+      })
+      .from(transactions)
+      .leftJoin(categories, eq(transactions.categoryId, categories.id))
+      .where(
+        and(
+          eq(transactions.userId, userId),
+          eq(transactions.type, "expense"),
+          gte(transactions.occurredAt, startOfYear),
+          lt(transactions.occurredAt, endOfYear),
+        ),
+      ),
+  ]);
+
+  const taxEstimate = await getTaxEstimateData(db, userId, year, comp, ruleVersions);
+
+  let medicalMinor = 0n;
+  let medicalCount = 0;
+  let donationMinor = 0n;
+  let donationCount = 0;
+  let insuranceMinor = 0n;
+  let insuranceCount = 0;
+
+  for (const tx of expenseRows) {
+    const text = `${tx.categoryName ?? ""} ${tx.note ?? ""} ${tx.statementSummary ?? ""}`.toLowerCase();
+    if (
+      text.includes("醫療") ||
+      text.includes("醫藥") ||
+      text.includes("醫院") ||
+      text.includes("診所") ||
+      text.includes("掛號") ||
+      text.includes("牙醫") ||
+      text.includes("產檢") ||
+      text.includes("生育") ||
+      text.includes("看病")
+    ) {
+      medicalMinor += tx.amountMinor;
+      medicalCount += 1;
+    } else if (
+      text.includes("捐款") ||
+      text.includes("捐贈") ||
+      text.includes("公益") ||
+      text.includes("慈善")
+    ) {
+      donationMinor += tx.amountMinor;
+      donationCount += 1;
+    } else if (
+      text.includes("保險") ||
+      text.includes("保費") ||
+      text.includes("壽險") ||
+      text.includes("醫療險") ||
+      text.includes("意外險")
+    ) {
+      // Exclude vehicle / property insurance from personal life insurance reference
+      if (!text.includes("車險") && !text.includes("火險") && !text.includes("地震險")) {
+        insuranceMinor += tx.amountMinor;
+        insuranceCount += 1;
       }
     }
   }
 
-  for (const tx of interestTxs) {
-    if (!matchedTxIds.has(tx.id)) {
-      totalInterestMinor += tx.amountMinor;
-    }
-  }
-
-  return totalInterestMinor;
+  return {
+    year,
+    currency: comp.currency || "TWD",
+    taxEstimate,
+    compensation: comp,
+    taxRuleVersions: ruleVersions,
+    mortgageBreakdown: mortgageDetails,
+    multiYearForecast,
+    detectedExpenses: {
+      medicalMinor,
+      medicalCount,
+      donationMinor,
+      donationCount,
+      insuranceMinor,
+      insuranceCount,
+    },
+  };
 }
 
 /**

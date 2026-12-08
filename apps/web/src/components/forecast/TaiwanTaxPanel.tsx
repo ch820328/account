@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   calculateTaiwanTax,
   createDefaultDeductionConfig,
@@ -522,6 +523,21 @@ export function TaiwanTaxPanel({
           >
             稅制版本 ({(taxRuleVersions?.length ?? 3)}版)
           </button>
+
+          <Link
+            href="/tax"
+            className="btn ghost"
+            style={{
+              fontSize: 11.5,
+              padding: "5px 10px",
+              borderRadius: 7,
+              border: "1px solid rgba(56, 189, 248, 0.45)",
+              color: "#7dd3fc",
+              textDecoration: "none",
+            }}
+          >
+            開啟完整試算頁面 ↗
+          </Link>
 
           <a
             href="https://www.etax.nat.gov.tw/etwmain/etw158w/15"

@@ -18,6 +18,38 @@
   box-sizing: border-box;
 }
 
+/* Hide browser-default bright white spin arrows on numeric inputs across the app */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.tax-workbench-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.tax-sticky-summary {
+  position: sticky;
+  top: 16px;
+}
+
+@media (max-width: 1080px) {
+  .tax-workbench-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tax-sticky-summary {
+    position: static;
+  }
+}
+
 .hover-row:hover {
   background: rgba(255, 255, 255, 0.05) !important;
 }
