@@ -242,8 +242,10 @@ export type TaxDeductionMode = "auto" | "itemized" | "standard";
 export interface TaxInsuranceMember {
   id: string;
   label: string;
-  /** Annual commercial personal insurance premium (TWD), capped at $24,000/person */
+  /** Manual / additional annual commercial personal insurance premium (TWD), capped at $24,000/person */
   commercialTwd: number;
+  /** Optional linked annual_budgets IDs whose TWD annual amounts are live-summed for this member */
+  linkedBudgetIds?: string[];
 }
 
 export interface TaiwanTaxDeductionConfig {
@@ -634,6 +636,13 @@ export function normalizeDeductionConfig(
           id: typeof m.id === "string" && m.id ? m.id : `m_${idx + 1}`,
           label: typeof m.label === "string" && m.label.trim() ? m.label.trim() : `成員 ${idx + 1}`,
           commercialTwd: num(m.commercialTwd, 0),
+          linkedBudgetIds: Array.isArray(m.linkedBudgetIds)
+            ? Array.from(
+                new Set(
+                  m.linkedBudgetIds.filter((id): id is string => typeof id === "string" && id.length > 0),
+                ),
+              )
+            : [],
         }))
     : def.insuranceMembers;
 
@@ -690,6 +699,8 @@ export interface TaiwanTaxInputs {
   liveHealthInsMinor?: bigint;
   /** Live synced annual Labor Insurance premium from payroll (TWD minor) */
   liveLaborInsMinor?: bigint;
+  /** Live TWD minor amounts for annual_budgets rows referenced by insuranceMembers[].linkedBudgetIds */
+  linkedBudgetAmountById?: Record<string, bigint>;
   /** Optional custom rule override */
   ruleSet?: TaiwanTaxRuleSet;
   /** Optional versioned rule table; resolved automatically by `incomeYear` */
@@ -813,7 +824,11 @@ export function calculateTaiwanTax(inputs: TaiwanTaxInputs): TaiwanTaxResult {
     const members = cfg.insuranceMembers ?? [];
     for (let idx = 0; idx < members.length; idx += 1) {
       const m = members[idx]!;
-      const comm = Math.max(0, m.commercialTwd || 0);
+      const linkedTwd = (m.linkedBudgetIds ?? []).reduce((sum, id) => {
+        const amtMinor = inputs.linkedBudgetAmountById?.[id];
+        return sum + (amtMinor ? Math.max(0, toDollars(amtMinor)) : 0);
+      }, 0);
+      const comm = Math.max(0, m.commercialTwd || 0) + linkedTwd;
       commercialInsuranceRaw += comm;
       if (isSocialInsUncappedRule) {
         // 2026+ (115年度起): commercial personal insurance independently enjoys $24,000/person cap

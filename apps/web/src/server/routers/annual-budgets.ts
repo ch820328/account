@@ -22,6 +22,7 @@ import {
   estimateAnnualMortgageInterestMinor,
   getAnnualTotalCompensation,
   getTaxEstimateData,
+  getTaxScheduledExpenseOptions,
   getTaxWorkspaceData,
   listTaiwanTaxRuleVersions,
   normalizeDeductionConfig,
@@ -625,6 +626,7 @@ export const annualBudgetsRouter = router({
                   id: z.string(),
                   label: z.string(),
                   commercialTwd: z.number().min(0),
+                  linkedBudgetIds: z.array(z.string()).optional().default([]),
                 }),
               )
               .default([]),
@@ -695,10 +697,11 @@ export const annualBudgetsRouter = router({
             ? input.installmentStartMonth
             : 6;
 
-      const [comp, ruleVersions, liveMortgageInterestMinor] = await Promise.all([
+      const [comp, ruleVersions, liveMortgageInterestMinor, scheduled] = await Promise.all([
         getAnnualTotalCompensation(ctx.db, ctx.user.id, input.year),
         listTaiwanTaxRuleVersions(ctx.db),
         estimateAnnualMortgageInterestMinor(ctx.db, ctx.user.id, input.year),
+        getTaxScheduledExpenseOptions(ctx.db, ctx.user.id, input.year),
       ]);
 
       if (input.autoSyncIncome) {
@@ -741,6 +744,7 @@ export const annualBudgetsRouter = router({
         liveMortgageInterestMinor,
         liveHealthInsMinor,
         liveLaborInsMinor,
+        linkedBudgetAmountById: scheduled.amountById,
       });
 
       const [saved] = await ctx.db

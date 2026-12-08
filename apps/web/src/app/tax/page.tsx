@@ -57,6 +57,20 @@ export default function TaxCalculatorPage() {
   const multiYearForecast = data?.multiYearForecast ?? [];
   const detectedExpenses = data?.detectedExpenses;
   const linkedTaxBudgets = data?.linkedTaxBudgets;
+  const scheduledExpenses = data?.scheduledExpenses ?? [];
+  const scheduledExpenseAmountById = data?.scheduledExpenseAmountById ?? {};
+  const scheduledExpenseById = useMemo(
+    () => new Map(scheduledExpenses.map((s) => [s.id, s])),
+    [scheduledExpenses],
+  );
+  const insuranceScheduleOpts = useMemo(
+    () => scheduledExpenses.filter((s) => s.isPersonalInsurance),
+    [scheduledExpenses],
+  );
+  const otherScheduleOpts = useMemo(
+    () => scheduledExpenses.filter((s) => !s.isPersonalInsurance),
+    [scheduledExpenses],
+  );
 
   // Editable form state synced from saved taxEstimate
   const [marriedFilingJointly, setMarriedFilingJointly] = useState<boolean>(true);
@@ -111,10 +125,41 @@ export default function TaxCalculatorPage() {
     markDirty();
   };
 
-  const updateInsMember = (idx: number, patch: Partial<{ label: string; commercialTwd: number }>) => {
+  const updateInsMember = (
+    idx: number,
+    patch: Partial<{ label: string; commercialTwd: number; linkedBudgetIds: string[] }>,
+  ) => {
     setDeductionConfig((prev) => ({
       ...prev,
       insuranceMembers: prev.insuranceMembers.map((m, i) => (i === idx ? { ...m, ...patch } : m)),
+    }));
+    markDirty();
+  };
+
+  const linkScheduleToMember = (idx: number, budgetId: string) => {
+    if (!budgetId) return;
+    setDeductionConfig((prev) => ({
+      ...prev,
+      insuranceMembers: prev.insuranceMembers.map((m, i) => {
+        if (i !== idx) return m;
+        const cur = m.linkedBudgetIds ?? [];
+        if (cur.includes(budgetId)) return m;
+        return { ...m, linkedBudgetIds: [...cur, budgetId] };
+      }),
+    }));
+    markDirty();
+  };
+
+  const unlinkScheduleFromMember = (idx: number, budgetId: string) => {
+    setDeductionConfig((prev) => ({
+      ...prev,
+      insuranceMembers: prev.insuranceMembers.map((m, i) => {
+        if (i !== idx) return m;
+        return {
+          ...m,
+          linkedBudgetIds: (m.linkedBudgetIds ?? []).filter((id) => id !== budgetId),
+        };
+      }),
     }));
     markDirty();
   };
@@ -128,6 +173,7 @@ export default function TaxCalculatorPage() {
           id: `member_${Date.now()}_${prev.insuranceMembers.length + 1}`,
           label: `直系親屬 ${prev.insuranceMembers.length + 1}`,
           commercialTwd: 0,
+          linkedBudgetIds: [],
         },
       ],
     }));
@@ -145,7 +191,13 @@ export default function TaxCalculatorPage() {
   const fillAllInsuranceMax = () => {
     setDeductionConfig((prev) => ({
       ...prev,
-      insuranceMembers: prev.insuranceMembers.map((m) => ({ ...m, commercialTwd: 24_000 })),
+      insuranceMembers: prev.insuranceMembers.map((m) => {
+        const linkedTwd = (m.linkedBudgetIds ?? []).reduce((sum, id) => {
+          const amt = scheduledExpenseAmountById[id];
+          return sum + (amt ? Math.round(Number(amt) / 100) : 0);
+        }, 0);
+        return { ...m, commercialTwd: Math.max(0, 24_000 - linkedTwd) };
+      }),
     }));
     markDirty();
   };
@@ -162,6 +214,7 @@ export default function TaxCalculatorPage() {
         ...m,
         label: prev.insuranceMembers[idx]?.label || m.label,
         commercialTwd: prev.insuranceMembers[idx]?.commercialTwd ?? 0,
+        linkedBudgetIds: prev.insuranceMembers[idx]?.linkedBudgetIds ?? [],
       })),
     }));
     markDirty();
@@ -241,6 +294,7 @@ export default function TaxCalculatorPage() {
       liveMortgageInterestMinor,
       liveHealthInsMinor,
       liveLaborInsMinor,
+      linkedBudgetAmountById: scheduledExpenseAmountById,
     });
   }, [
     targetYear,
@@ -262,6 +316,7 @@ export default function TaxCalculatorPage() {
     liveMortgageInterestMinor,
     liveHealthInsMinor,
     liveLaborInsMinor,
+    scheduledExpenseAmountById,
   ]);
 
   const multiYearTaxRows = useMemo(() => {
@@ -290,6 +345,7 @@ export default function TaxCalculatorPage() {
         liveMortgageInterestMinor,
         liveHealthInsMinor,
         liveLaborInsMinor,
+        linkedBudgetAmountById: scheduledExpenseAmountById,
       });
       return { row, calc };
     });
@@ -310,6 +366,7 @@ export default function TaxCalculatorPage() {
     liveMortgageInterestMinor,
     liveHealthInsMinor,
     liveLaborInsMinor,
+    scheduledExpenseAmountById,
   ]);
 
   // Bracket distance helper for right-hand actionable insights
@@ -1857,18 +1914,24 @@ export default function TaxCalculatorPage() {
                   <div
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-                      gap: 8,
+                      gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+                      gap: 10,
                     }}
                   >
                     {deductionConfig.insuranceMembers.map((member, idx) => {
+                      const linkedIds = member.linkedBudgetIds ?? [];
+                      const linkedTwd = linkedIds.reduce((sum, id) => {
+                        const amt = scheduledExpenseAmountById[id];
+                        return sum + (amt ? Math.round(Number(amt) / 100) : 0);
+                      }, 0);
+                      const totalRawTwd = linkedTwd + Math.max(0, member.commercialTwd || 0);
                       const isLegacyMergedRow =
                         !liveCalc.itemizedBreakdown.isSocialInsUncappedRule && idx === 0;
                       const laborTwd =
                         Number(liveCalc.itemizedBreakdown.laborSocialInsRawMinor) / 100;
                       const effTwd = isLegacyMergedRow
-                        ? Math.min(24_000, Math.max(0, member.commercialTwd) + laborTwd)
-                        : Math.min(24_000, Math.max(0, member.commercialTwd));
+                        ? Math.min(24_000, totalRawTwd + laborTwd)
+                        : Math.min(24_000, totalRawTwd);
                       const hitCap = effTwd >= 24_000;
 
                       return (
@@ -1876,96 +1939,229 @@ export default function TaxCalculatorPage() {
                           key={member.id}
                           style={{
                             display: "flex",
-                            alignItems: "center",
-                            gap: 6,
-                            padding: "7px 9px",
-                            borderRadius: 7,
+                            flexDirection: "column",
+                            gap: 7,
+                            padding: "9px 10px",
+                            borderRadius: 8,
                             background: "rgba(15, 23, 42, 0.6)",
-                            border: "1px solid rgba(255, 255, 255, 0.08)",
+                            border:
+                              linkedIds.length > 0
+                                ? "1px solid rgba(56, 189, 248, 0.28)"
+                                : "1px solid rgba(255, 255, 255, 0.08)",
                           }}
                         >
-                          <input
-                            type="text"
-                            value={member.label}
-                            onChange={(e) => updateInsMember(idx, { label: e.target.value })}
-                            placeholder="稱謂"
-                            style={{
-                              width: 86,
-                              minWidth: 72,
-                              padding: "4px 7px",
-                              fontSize: 12,
-                              fontWeight: 600,
-                              borderRadius: 5,
-                              background: "rgba(255,255,255,0.04)",
-                              border: "1px solid rgba(255,255,255,0.1)",
-                              color: "#e2e8f0",
-                            }}
-                          />
-                          <div style={{ position: "relative", flex: 1, minWidth: 85 }}>
-                            <span style={{ position: "absolute", left: 7, top: "50%", transform: "translateY(-50%)", fontSize: 11, color: "var(--muted)" }}>$</span>
+                          {/* Row 1: Member Name + Manual/Extra Amount + Recognized Readout + Remove */}
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                             <input
-                              type="number"
-                              min={0}
-                              value={member.commercialTwd || ""}
-                              placeholder="0"
-                              onChange={(e) =>
-                                updateInsMember(idx, {
-                                  commercialTwd: Math.max(0, Number(e.target.value) || 0),
-                                })
-                              }
+                              type="text"
+                              value={member.label}
+                              onChange={(e) => updateInsMember(idx, { label: e.target.value })}
+                              placeholder="成員稱謂"
                               style={{
-                                width: "100%",
-                                padding: "4px 7px 4px 18px",
+                                width: 118,
+                                minWidth: 96,
+                                padding: "4px 8px",
                                 fontSize: 12,
-                                fontFamily: "monospace",
-                                fontWeight: 700,
-                                textAlign: "right",
+                                fontWeight: 600,
                                 borderRadius: 5,
-                                background: "rgba(0,0,0,0.35)",
-                                border: "1px solid rgba(255,255,255,0.14)",
-                                color: "var(--fg)",
+                                background: "rgba(255,255,255,0.04)",
+                                border: "1px solid rgba(255,255,255,0.1)",
+                                color: "#e2e8f0",
                               }}
                             />
-                          </div>
-                          <span
-                            style={{
-                              fontFamily: "monospace",
-                              fontSize: 11,
-                              color: hitCap ? "#34d399" : "var(--muted)",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            →${effTwd.toLocaleString()}
-                          </span>
-                          {deductionConfig.insuranceMembers.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => removeInsMember(idx)}
-                              title="移除此成員"
+                            <div style={{ position: "relative", flex: 1, minWidth: 88 }}>
+                              <span
+                                style={{
+                                  position: "absolute",
+                                  left: 7,
+                                  top: "50%",
+                                  transform: "translateY(-50%)",
+                                  fontSize: 11,
+                                  color: "var(--muted)",
+                                }}
+                              >
+                                $
+                              </span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={member.commercialTwd || ""}
+                                placeholder={linkedIds.length > 0 ? "手動加計" : "手動金額"}
+                                onChange={(e) =>
+                                  updateInsMember(idx, {
+                                    commercialTwd: Math.max(0, Number(e.target.value) || 0),
+                                  })
+                                }
+                                style={{
+                                  width: "100%",
+                                  padding: "4px 7px 4px 18px",
+                                  fontSize: 12,
+                                  fontFamily: "monospace",
+                                  fontWeight: 700,
+                                  textAlign: "right",
+                                  borderRadius: 5,
+                                  background: "rgba(0,0,0,0.35)",
+                                  border: "1px solid rgba(255,255,255,0.14)",
+                                  color: "var(--fg)",
+                                }}
+                              />
+                            </div>
+                            <span
                               style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                width: 20,
-                                height: 20,
-                                borderRadius: 4,
-                                border: "none",
-                                background: "transparent",
-                                color: "var(--muted)",
-                                cursor: "pointer",
-                                padding: 0,
+                                fontFamily: "monospace",
+                                fontSize: 11,
+                                fontWeight: 700,
+                                color: hitCap ? "#34d399" : "var(--muted)",
+                                whiteSpace: "nowrap",
                               }}
+                              title={`原合計 $${totalRawTwd.toLocaleString()}，認列上限 $24,000`}
                             >
-                              <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-                                <path
-                                  d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5"
-                                  stroke="currentColor"
-                                  strokeWidth="1.5"
-                                  strokeLinecap="round"
-                                />
-                              </svg>
-                            </button>
-                          )}
+                              →${effTwd.toLocaleString()}
+                            </span>
+                            {deductionConfig.insuranceMembers.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => removeInsMember(idx)}
+                                title="移除此成員"
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  width: 20,
+                                  height: 20,
+                                  borderRadius: 4,
+                                  border: "none",
+                                  background: "transparent",
+                                  color: "var(--muted)",
+                                  cursor: "pointer",
+                                  padding: 0,
+                                }}
+                              >
+                                <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+                                  <path
+                                    d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5"
+                                    stroke="currentColor"
+                                    strokeWidth="1.5"
+                                    strokeLinecap="round"
+                                  />
+                                </svg>
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Row 2: Linked Scheduled Expenses (from annual_budgets) */}
+                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5 }}>
+                            {linkedIds.map((bid) => {
+                              const opt = scheduledExpenseById.get(bid);
+                              const twdVal = opt
+                                ? Math.round(Number(opt.twdAnnualMinor) / 100)
+                                : 0;
+                              return (
+                                <span
+                                  key={bid}
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 5,
+                                    padding: "2px 7px",
+                                    borderRadius: 999,
+                                    fontSize: 10.5,
+                                    fontFamily: "monospace",
+                                    background: "rgba(56, 189, 248, 0.14)",
+                                    border: "1px solid rgba(56, 189, 248, 0.35)",
+                                    color: "#bae6fd",
+                                  }}
+                                >
+                                  <span>
+                                    ● {opt ? opt.name : "已移除排程"} ${twdVal.toLocaleString()}
+                                    {opt && opt.currency !== "TWD"
+                                      ? ` (${opt.currency} ${(Number(opt.nativeAnnualMinor) / 100).toLocaleString()})`
+                                      : ""}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => unlinkScheduleFromMember(idx, bid)}
+                                    title="取消連動此排程"
+                                    style={{
+                                      border: "none",
+                                      background: "transparent",
+                                      color: "#7dd3fc",
+                                      cursor: "pointer",
+                                      padding: 0,
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                    }}
+                                  >
+                                    <svg width="9" height="9" viewBox="0 0 12 12" fill="none">
+                                      <path
+                                        d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5"
+                                        stroke="currentColor"
+                                        strokeWidth="1.8"
+                                        strokeLinecap="round"
+                                      />
+                                    </svg>
+                                  </button>
+                                </span>
+                              );
+                            })}
+
+                            {scheduledExpenses.length > 0 && (
+                              <select
+                                value=""
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    linkScheduleToMember(idx, e.target.value);
+                                  }
+                                }}
+                                style={{
+                                  flex: linkedIds.length === 0 ? 1 : "0 1 auto",
+                                  minWidth: 145,
+                                  padding: "3px 7px",
+                                  fontSize: 11,
+                                  borderRadius: 5,
+                                  background: "rgba(0, 0, 0, 0.3)",
+                                  border: "1px dashed rgba(255, 255, 255, 0.16)",
+                                  color: "var(--muted)",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <option value="">＋ 連動預訂排程支出…</option>
+                                {insuranceScheduleOpts.length > 0 && (
+                                  <optgroup label="保險相關排程">
+                                    {insuranceScheduleOpts
+                                      .filter((s) => !linkedIds.includes(s.id))
+                                      .map((s) => {
+                                        const twd = Math.round(Number(s.twdAnnualMinor) / 100);
+                                        const fxNote =
+                                          s.currency !== "TWD"
+                                            ? ` · ${s.currency} ${(Number(s.nativeAnnualMinor) / 100).toLocaleString()}`
+                                            : "";
+                                        return (
+                                          <option key={s.id} value={s.id}>
+                                            {s.name}（${twd.toLocaleString()}
+                                            {fxNote}）
+                                          </option>
+                                        );
+                                      })}
+                                  </optgroup>
+                                )}
+                                {otherScheduleOpts.length > 0 && (
+                                  <optgroup label="其他年度固定排程">
+                                    {otherScheduleOpts
+                                      .filter((s) => !linkedIds.includes(s.id))
+                                      .map((s) => {
+                                        const twd = Math.round(Number(s.twdAnnualMinor) / 100);
+                                        return (
+                                          <option key={s.id} value={s.id}>
+                                            {s.name}（${twd.toLocaleString()}）
+                                          </option>
+                                        );
+                                      })}
+                                  </optgroup>
+                                )}
+                              </select>
+                            )}
+                          </div>
                         </div>
                       );
                     })}

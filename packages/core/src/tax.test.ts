@@ -322,4 +322,34 @@ describe("calculateTaiwanTax", () => {
     expect(summary.totalFuelFeeTwd).toBe(4_800);
     expect(summary.totalOtherTaxesTwd).toBe(26_420);
   });
+
+  it("sums live-linked scheduled insurance budgets with manual amounts and enforces per-member $24,000 cap", () => {
+    const cfg = createDefaultDeductionConfig(2, true, 0);
+    cfg.insuranceMembers = [
+      { id: "self", label: "本人", commercialTwd: 0, linkedBudgetIds: ["b_usd_life"] }, // $36,000 linked -> capped at $24,000
+      { id: "spouse", label: "配偶", commercialTwd: 5_000, linkedBudgetIds: ["b_med"] }, // $15,000 linked + $5,000 manual = $20,000
+    ];
+
+    const res = calculateTaiwanTax({
+      incomeYear: 2026,
+      grossIncomeMinor: 200_000_000n,
+      bonusIncomeMinor: 0n,
+      stockGsuIncomeMinor: 0n,
+      otherIncomeMinor: 0n,
+      dependentsCount: 2,
+      marriedFilingJointly: true,
+      youngChildrenCount: 0,
+      withheldTaxMinor: 0n,
+      installmentCount: 1,
+      installmentStartMonth: 5,
+      deductionConfig: cfg,
+      linkedBudgetAmountById: {
+        b_usd_life: 3_600_000n, // $36,000 TWD
+        b_med: 1_500_000n, // $15,000 TWD
+      },
+    });
+
+    expect(res.itemizedBreakdown.commercialInsuranceRawMinor).toBe(5_600_000n); // $36k + $15k + $5k = $56,000
+    expect(res.itemizedBreakdown.commercialInsuranceEffectiveMinor).toBe(4_400_000n); // $24k + $20k = $44,000
+  });
 });

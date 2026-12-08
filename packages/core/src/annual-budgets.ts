@@ -1552,7 +1552,7 @@ export async function getTaxWorkspaceData(
   const startOfYear = new Date(Date.UTC(year - 1, 11, 31, 16, 0, 0));
   const endOfYear = new Date(Date.UTC(year, 11, 31, 16, 0, 0));
 
-  const [comp, ruleVersions, mortgageDetails, multiYearForecast, expenseRows, yearBudgetRows] = await Promise.all([
+  const [comp, ruleVersions, mortgageDetails, multiYearForecast, expenseRows, yearBudgetRows, scheduledExpensesData] = await Promise.all([
     getAnnualTotalCompensation(db, userId, year),
     listTaiwanTaxRuleVersions(db),
     estimateAnnualMortgageInterestDetails(db, userId, year),
@@ -1583,6 +1583,7 @@ export async function getTaxWorkspaceData(
       })
       .from(annualBudgets)
       .where(and(eq(annualBudgets.userId, userId), eq(annualBudgets.year, year))),
+    getTaxScheduledExpenseOptions(db, userId, year),
   ]);
 
   const taxEstimate = await getTaxEstimateData(db, userId, year, comp, ruleVersions);
@@ -1650,6 +1651,8 @@ export async function getTaxWorkspaceData(
     mortgageBreakdown: mortgageDetails,
     multiYearForecast,
     linkedTaxBudgets,
+    scheduledExpenses: scheduledExpensesData.items,
+    scheduledExpenseAmountById: scheduledExpensesData.amountById,
     detectedExpenses: {
       medicalMinor,
       medicalCount,
@@ -1659,6 +1662,92 @@ export async function getTaxWorkspaceData(
       insuranceCount,
     },
   };
+}
+
+export interface TaxScheduledExpenseOption {
+  id: string;
+  name: string;
+  categoryName: string | null;
+  currency: string;
+  nativeAnnualMinor: bigint;
+  twdAnnualMinor: bigint;
+  targetMonths: string | null;
+  isPersonalInsurance: boolean;
+}
+
+/**
+ * Loads user's scheduled annual expenses (`annual_budgets`) for `targetYear` converted to TWD,
+ * flagging personal commercial insurance items first for one-click linking on `/tax`.
+ */
+export async function getTaxScheduledExpenseOptions(
+  db: Database,
+  userId: string,
+  targetYear: number,
+): Promise<{
+  items: TaxScheduledExpenseOption[];
+  amountById: Record<string, bigint>;
+}> {
+  const [rows, rates] = await Promise.all([
+    db
+      .select({
+        id: annualBudgets.id,
+        name: annualBudgets.name,
+        currency: annualBudgets.currency,
+        annualAmountMinor: annualBudgets.annualAmountMinor,
+        targetMonths: annualBudgets.targetMonths,
+        matchPattern: annualBudgets.matchPattern,
+        note: annualBudgets.note,
+        categoryName: categories.name,
+      })
+      .from(annualBudgets)
+      .leftJoin(categories, eq(annualBudgets.categoryId, categories.id))
+      .where(and(eq(annualBudgets.userId, userId), eq(annualBudgets.year, targetYear)))
+      .orderBy(asc(annualBudgets.sortOrder), asc(annualBudgets.name)),
+    latestFxRates(db),
+  ]);
+
+  const amountById: Record<string, bigint> = {};
+  const items: TaxScheduledExpenseOption[] = rows.map((r) => {
+    const cur = (r.currency || "TWD").toUpperCase();
+    const twdAnnualMinor =
+      cur === "TWD" ? r.annualAmountMinor : toBaseMinor(r.annualAmountMinor, cur, "TWD", rates);
+    amountById[r.id] = twdAnnualMinor;
+    const text = `${r.name} ${r.categoryName ?? ""} ${r.matchPattern ?? ""} ${r.note ?? ""}`;
+    const looksInsurance =
+      text.includes("保") ||
+      text.includes("壽險") ||
+      text.includes("醫療險") ||
+      text.includes("意外險") ||
+      text.includes("防癌") ||
+      text.includes("人壽") ||
+      text.includes("保單");
+    const excludedNonPersonal =
+      text.includes("健保") ||
+      text.includes("勞保") ||
+      text.includes("車險") ||
+      text.includes("汽車險") ||
+      text.includes("強制險") ||
+      text.includes("火險") ||
+      text.includes("地震險") ||
+      text.includes("產險") ||
+      text.includes("旅平") ||
+      text.includes("保養");
+    return {
+      id: r.id,
+      name: r.name,
+      categoryName: r.categoryName ?? null,
+      currency: cur,
+      nativeAnnualMinor: r.annualAmountMinor,
+      twdAnnualMinor,
+      targetMonths: r.targetMonths ?? null,
+      isPersonalInsurance: looksInsurance && !excludedNonPersonal,
+    };
+  });
+
+  // Sort personal insurance schedules to the top so they are effortless to pick
+  items.sort((a, b) => Number(b.isPersonalInsurance) - Number(a.isPersonalInsurance));
+
+  return { items, amountById };
 }
 
 /**
@@ -1672,7 +1761,7 @@ export async function getTaxEstimateData(
   precomputedComp?: Awaited<ReturnType<typeof getAnnualTotalCompensation>>,
   preloadedRuleVersions?: TaiwanTaxRuleSet[],
 ) {
-  const [[existing], [latestProfile], comp, ruleVersions, liveMortgageInterestMinor] = await Promise.all([
+  const [[existing], [latestProfile], comp, ruleVersions, liveMortgageInterestMinor, scheduled] = await Promise.all([
     db
       .select()
       .from(taxEstimates)
@@ -1691,6 +1780,7 @@ export async function getTaxEstimateData(
       ? Promise.resolve(preloadedRuleVersions)
       : listTaiwanTaxRuleVersions(db),
     estimateAnnualMortgageInterestMinor(db, userId, year),
+    getTaxScheduledExpenseOptions(db, userId, year),
   ]);
 
   const pref = existing ?? latestProfile;
@@ -1752,6 +1842,7 @@ export async function getTaxEstimateData(
     liveMortgageInterestMinor,
     liveHealthInsMinor,
     liveLaborInsMinor,
+    linkedBudgetAmountById: scheduled.amountById,
   });
 
   return {
@@ -1776,6 +1867,7 @@ export async function getTaxEstimateData(
     liveMortgageInterestMinor,
     liveHealthInsMinor,
     liveLaborInsMinor,
+    linkedBudgetAmountById: scheduled.amountById,
     accountId: pref?.accountId ?? null,
     updatedAt: existing?.updatedAt ?? new Date(),
     ...calc,
