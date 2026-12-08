@@ -10,12 +10,23 @@ import { trpc } from "@/lib/trpc";
 import { useSearchParams } from "next/navigation";
 import { fmt } from "@/lib/format";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { ImportCsvModal } from "@/components/ImportCsvModal";
+import dynamic from "next/dynamic";
 import { CreditTransactionGroupedList } from "@/components/CreditTransactionGroupedList";
 import { CreditCardSelector } from "@/components/CreditCardSelector";
-import { CreditTransactionModal } from "@/components/CreditTransactionModal";
 import { BulkActionBar, ExportDataButtons } from "@/components/transactions/BulkActionBar";
-import { SplitAndTagModal } from "@/components/transactions/SplitAndTagModal";
+
+const ImportCsvModal = dynamic(
+  () => import("@/components/ImportCsvModal").then((m) => m.ImportCsvModal),
+  { ssr: false },
+);
+const CreditTransactionModal = dynamic(
+  () => import("@/components/CreditTransactionModal").then((m) => m.CreditTransactionModal),
+  { ssr: false },
+);
+const SplitAndTagModal = dynamic(
+  () => import("@/components/transactions/SplitAndTagModal").then((m) => m.SplitAndTagModal),
+  { ssr: false },
+);
 
 const PAGE = 50;
 type Cursor = { occurredAt: string; id: string } | null;

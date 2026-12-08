@@ -13,7 +13,7 @@ export const authClient = createAuthClient({
   baseURL: authBaseURL(),
   plugins: [usernameClient()],
   session: {
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
   },
 });
 

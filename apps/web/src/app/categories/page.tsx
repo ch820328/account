@@ -1,5 +1,6 @@
 "use client";
-import { Skeleton, SkeletonList } from "@/components/Skeleton";
+import dynamic from "next/dynamic";
+import { SkeletonCategoriesPage, SkeletonTabPanel } from "@/components/Skeleton";
 import { useSession } from "@/lib/auth-client";
 import { trpc } from "@/lib/trpc";
 import { useRouter } from "next/navigation";
@@ -7,8 +8,15 @@ import React, { useEffect, useRef, useState } from "react";
 import { niceConfirm, niceToast } from "@/lib/confirm";
 
 import { FIXED_EXPENSE_PILLARS, isFixedPillar, getPillarSortIndex } from "@/lib/categories";
-import { RulesManagerPanel } from "@/components/categories/RulesManagerPanel";
-import { TagsManagerPanel } from "@/components/categories/TagsManagerPanel";
+
+const RulesManagerPanel = dynamic(
+  () => import("@/components/categories/RulesManagerPanel").then((m) => m.RulesManagerPanel),
+  { loading: () => <SkeletonTabPanel rows={5} chartHeight={0} /> },
+);
+const TagsManagerPanel = dynamic(
+  () => import("@/components/categories/TagsManagerPanel").then((m) => m.TagsManagerPanel),
+  { loading: () => <SkeletonTabPanel rows={4} chartHeight={0} /> },
+);
 
 export default function CategoriesPage() {
   const { data: session, isPending } = useSession();
@@ -27,18 +35,8 @@ export default function CategoriesPage() {
     if (!isPending && !session?.user) router.replace("/login");
   }, [isPending, session, router]);
 
-  if (isPending || !session?.user) {
-    return (
-      <>
-        <div className="container">
-          <Skeleton width={120} height={28} style={{ marginBottom: 20 }} />
-          <div className="grid cols-2">
-            <SkeletonList rows={3} />
-            <SkeletonList rows={3} />
-          </div>
-        </div>
-      </>
-    );
+  if (isPending || !session?.user || (categories.isLoading && !categories.data)) {
+    return <SkeletonCategoriesPage />;
   }
 
   const income = (categories.data ?? []).filter((c) => c.kind === "income");

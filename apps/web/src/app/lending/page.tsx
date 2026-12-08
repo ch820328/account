@@ -1,7 +1,8 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Amount } from "@/components/Amount";
-import { Skeleton, SkeletonList } from "@/components/Skeleton";
+import { SkeletonLendingPage, SkeletonList, SkeletonTabPanel } from "@/components/Skeleton";
 import { AccountOptions } from "@/components/AccountOptions";
 import { AmountInput } from "@/components/AmountInput";
 import { useAuthGuard } from "@/lib/use-auth-guard";
@@ -17,8 +18,12 @@ import { trpc } from "@/lib/trpc";
 import { useState } from "react";
 import { niceConfirm } from "@/lib/confirm";
 
-import { LoanTab } from "@/components/schedule/LoanTab";
 import { usePersistentTab } from "@/lib/use-persistent-tab";
+
+const LoanTab = dynamic(
+  () => import("@/components/schedule/LoanTab").then((m) => m.LoanTab),
+  { loading: () => <SkeletonTabPanel rows={4} chartHeight={160} /> },
+);
 
 const VALID_LENDING_TABS = ["personal", "mortgage"] as const;
 
@@ -70,15 +75,8 @@ export default function LendingPage() {
     onError: (e) => setError(e.message),
   });
 
-  if (!ready) {
-    return (
-      <>
-        <div className="container">
-          <Skeleton width={120} height={28} style={{ marginBottom: 20 }} />
-          <SkeletonList rows={4} />
-        </div>
-      </>
-    );
+  if (!ready || (summary.isLoading && !summary.data && activeTab === "personal")) {
+    return <SkeletonLendingPage />;
   }
 
   const base = nwSummary.data?.baseCurrency ?? "TWD";

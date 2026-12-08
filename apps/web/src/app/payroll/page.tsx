@@ -1,10 +1,18 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { DatePicker } from "@/components/DatePicker";
-import { PayrollTab } from "@/components/schedule/PayrollTab";
-import { RsuTab } from "@/components/schedule/RsuTab";
-import { SkeletonPayrollPage } from "@/components/Skeleton";
+import { SkeletonPayrollPage, SkeletonTabPanel } from "@/components/Skeleton";
 import { useSession } from "@/lib/auth-client";
+
+const PayrollTab = dynamic(
+  () => import("@/components/schedule/PayrollTab").then((m) => m.PayrollTab),
+  { loading: () => <SkeletonTabPanel rows={5} chartHeight={0} /> },
+);
+const RsuTab = dynamic(
+  () => import("@/components/schedule/RsuTab").then((m) => m.RsuTab),
+  { loading: () => <SkeletonTabPanel rows={5} chartHeight={140} /> },
+);
 import { trpc } from "@/lib/trpc";
 import { computeHireDateProration, parsePerfCutoffMmdd } from "@acc/core/rsu-math";
 import { useRouter } from "next/navigation";

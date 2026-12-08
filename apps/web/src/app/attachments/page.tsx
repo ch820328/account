@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
-import { SkeletonList } from "@/components/Skeleton";
+import { SkeletonAttachmentsPage, SkeletonList } from "@/components/Skeleton";
 import { Amount } from "@/components/Amount";
 import { useAuthGuard } from "@/lib/use-auth-guard";
 import { trpc } from "@/lib/trpc";
@@ -113,9 +113,13 @@ export default function AttachmentsPage() {
     );
   });
 
+  if (!ready || (attachmentsQuery.isLoading && !attachmentsQuery.data)) {
+    return <SkeletonAttachmentsPage />;
+  }
+
   return (
     <>
-      <div style={{ maxWidth: 1200, margin: "0 auto", padding: "24px 20px" }}>
+      <div className="page-fade-in" style={{ maxWidth: 1200, margin: "0 auto", padding: "24px 20px" }}>
         {/* Header */}
         <div style={{ marginBottom: 24 }}>
           <h1 style={{ fontSize: 24, fontWeight: 700, margin: "0 0 8px 0" }}>

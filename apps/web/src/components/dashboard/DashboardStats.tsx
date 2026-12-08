@@ -1,8 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
+import dynamic from "next/dynamic";
 import { Amount } from "@/components/Amount";
-import { DashboardStatDetailModal, StatModalType } from "./DashboardStatDetailModal";
+import type { StatModalType } from "./DashboardStatDetailModal";
+
+const DashboardStatDetailModal = dynamic(
+  () => import("./DashboardStatDetailModal").then((m) => m.DashboardStatDetailModal),
+  { ssr: false },
+);
 
 export type DashboardStatsProps = {
   // Expenses
@@ -563,25 +569,27 @@ export function DashboardStats({
         </div>
       </div>
 
-      {/* Interactive Detail Modal for All 6 Stat Indicators */}
-      <DashboardStatDetailModal
-        isOpen={activeModal !== null}
-        onClose={() => setActiveModal(null)}
-        initialType={activeModal ?? "actual_expense"}
-        selectedMonth={selectedMonth}
-        baseCurrency={baseCurrency}
-        actualExpenseMinor={actualExpenseMinor}
-        expectedExpenseMinor={expectedExpenseMinor}
-        totalProjectedExpenseMinor={totalProjectedExpenseMinor}
-        unscheduledExpenseMinor={unscheduledExpenseMinor}
-        actualIncomeMinor={actualIncomeMinor}
-        expectedIncomeMinor={expectedIncomeMinor}
-        totalProjectedIncomeMinor={totalProjectedIncomeMinor}
-        actualNetChange={actualNetChange}
-        projectedNetChange={projectedNetChange}
-        netWorthTotal={netWorthTotal}
-        creditExpenseTotal={creditExpenseTotal}
-      />
+      {/* Interactive Detail Modal for All 6 Stat Indicators (lazy-loaded on click) */}
+      {activeModal !== null && (
+        <DashboardStatDetailModal
+          isOpen={true}
+          onClose={() => setActiveModal(null)}
+          initialType={activeModal}
+          selectedMonth={selectedMonth}
+          baseCurrency={baseCurrency}
+          actualExpenseMinor={actualExpenseMinor}
+          expectedExpenseMinor={expectedExpenseMinor}
+          totalProjectedExpenseMinor={totalProjectedExpenseMinor}
+          unscheduledExpenseMinor={unscheduledExpenseMinor}
+          actualIncomeMinor={actualIncomeMinor}
+          expectedIncomeMinor={expectedIncomeMinor}
+          totalProjectedIncomeMinor={totalProjectedIncomeMinor}
+          actualNetChange={actualNetChange}
+          projectedNetChange={projectedNetChange}
+          netWorthTotal={netWorthTotal}
+          creditExpenseTotal={creditExpenseTotal}
+        />
+      )}
     </div>
   );
 }

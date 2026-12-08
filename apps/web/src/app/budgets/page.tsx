@@ -1,18 +1,39 @@
 "use client";
 
 import { useState } from "react";
-import { SkeletonBudgetsPage } from "@/components/Skeleton";
+import dynamic from "next/dynamic";
+import { keepPreviousData } from "@tanstack/react-query";
+import { InlineFetchingBadge, SkeletonBudgetsPage, SkeletonTabPanel } from "@/components/Skeleton";
 import { useAuthGuard } from "@/lib/use-auth-guard";
 import { usePersistentTab } from "@/lib/use-persistent-tab";
 import { trpc } from "@/lib/trpc";
 import { Amount } from "@/components/Amount";
-import { BudgetModal } from "@/components/forecast/BudgetModal";
-import { MasterBudgetMatrix } from "@/components/forecast/MasterBudgetMatrix";
-import { DailyAmortizedExpenseModal } from "@/components/forecast/DailyAmortizedExpenseModal";
-import { MajorCategoryBudgetsManager } from "@/components/forecast/MajorCategoryBudgetsManager";
-import { SinkingFundsPanel } from "@/components/forecast/SinkingFundsPanel";
-import { StressTestFirePanel } from "@/components/forecast/StressTestFirePanel";
 import type { BudgetItem, ForecastAccount } from "@/components/forecast/types";
+
+const BudgetModal = dynamic(
+  () => import("@/components/forecast/BudgetModal").then((m) => m.BudgetModal),
+  { ssr: false },
+);
+const DailyAmortizedExpenseModal = dynamic(
+  () => import("@/components/forecast/DailyAmortizedExpenseModal").then((m) => m.DailyAmortizedExpenseModal),
+  { ssr: false },
+);
+const MasterBudgetMatrix = dynamic(
+  () => import("@/components/forecast/MasterBudgetMatrix").then((m) => m.MasterBudgetMatrix),
+  { loading: () => <SkeletonTabPanel rows={6} chartHeight={0} /> },
+);
+const MajorCategoryBudgetsManager = dynamic(
+  () => import("@/components/forecast/MajorCategoryBudgetsManager").then((m) => m.MajorCategoryBudgetsManager),
+  { loading: () => <SkeletonTabPanel rows={5} chartHeight={260} /> },
+);
+const SinkingFundsPanel = dynamic(
+  () => import("@/components/forecast/SinkingFundsPanel").then((m) => m.SinkingFundsPanel),
+  { loading: () => <SkeletonTabPanel rows={4} chartHeight={0} /> },
+);
+const StressTestFirePanel = dynamic(
+  () => import("@/components/forecast/StressTestFirePanel").then((m) => m.StressTestFirePanel),
+  { loading: () => <SkeletonTabPanel rows={4} chartHeight={220} /> },
+);
 
 const VALID_BUDGET_TABS = ["allocation", "categories", "tax", "matrix", "funds", "stress"] as const;
 type BudgetTab = (typeof VALID_BUDGET_TABS)[number];
@@ -36,7 +57,7 @@ export default function BudgetsPage() {
   // Queries
   const budgetsQuery = trpc.annualBudgets.list.useQuery(
     { year: targetYear },
-    { enabled: ready }
+    { enabled: ready, placeholderData: keepPreviousData }
   );
 
   const accountsQuery = trpc.accounts.list.useQuery(undefined, { enabled: ready });
@@ -185,6 +206,9 @@ export default function BudgetsPage() {
               <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, whiteSpace: "nowrap", flexShrink: 0 }}>
                 年度預算與固定開銷管理
               </h1>
+              {budgetsQuery.isFetching && !budgetsQuery.isLoading && (
+                <InlineFetchingBadge label="切換年度中…" />
+              )}
               {/* Year Switcher (pill style matching previous month switcher) */}
               <div
                 style={{
@@ -478,37 +502,41 @@ export default function BudgetsPage() {
         {activeTab === "stress" && <StressTestFirePanel targetYear={targetYear} />}
       </div>
 
-      {/* Budget Modal Editor */}
-      <BudgetModal
-        isOpen={modalOpen}
-        targetYear={targetYear}
-        editingItem={editingItem}
-        accounts={accounts}
-        categories={categories}
-        isSubmitting={createMutation.isPending || updateMutation.isPending}
-        onClose={() => {
-          setModalOpen(false);
-          setEditingItem(null);
-        }}
-        onSubmit={handleSubmitBudget}
-        onDelete={async (id) => {
-          await deleteMutation.mutateAsync({ id });
-        }}
-      />
+      {/* Budget Modal Editor (only mount when open so bundle stays lazy) */}
+      {modalOpen && (
+        <BudgetModal
+          isOpen={modalOpen}
+          targetYear={targetYear}
+          editingItem={editingItem}
+          accounts={accounts}
+          categories={categories}
+          isSubmitting={createMutation.isPending || updateMutation.isPending}
+          onClose={() => {
+            setModalOpen(false);
+            setEditingItem(null);
+          }}
+          onSubmit={handleSubmitBudget}
+          onDelete={async (id) => {
+            await deleteMutation.mutateAsync({ id });
+          }}
+        />
+      )}
       {/* Daily Amortized Expense Breakdown Modal */}
-      <DailyAmortizedExpenseModal
-        isOpen={dailyModalOpen}
-        onClose={() => setDailyModalOpen(false)}
-        targetYear={targetYear}
-        totalAnnualBudgetMinor={totalAnnualBudgetMinor}
-        dailyAmortized={dailyAmortized}
-        budgetItems={budgetItems}
-        majorCategoryEnvelopes={majorCategoryEnvelopes}
-        onStartEdit={(item) => {
-          setDailyModalOpen(false);
-          handleStartEdit(item);
-        }}
-      />
+      {dailyModalOpen && (
+        <DailyAmortizedExpenseModal
+          isOpen={dailyModalOpen}
+          onClose={() => setDailyModalOpen(false)}
+          targetYear={targetYear}
+          totalAnnualBudgetMinor={totalAnnualBudgetMinor}
+          dailyAmortized={dailyAmortized}
+          budgetItems={budgetItems}
+          majorCategoryEnvelopes={majorCategoryEnvelopes}
+          onStartEdit={(item) => {
+            setDailyModalOpen(false);
+            handleStartEdit(item);
+          }}
+        />
+      )}
     </>
   );
 }

@@ -4,7 +4,7 @@ import { authClient, useSession } from "@/lib/auth-client";
 import { niceConfirm } from "@/lib/confirm";
 import { fmt } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
-import { Skeleton, SkeletonList } from "@/components/Skeleton";
+import { SkeletonList, SkeletonSettingsPage } from "@/components/Skeleton";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -72,14 +72,7 @@ export default function SettingsPage() {
   }, [isPending, session, router]);
 
   if (isPending || !session?.user) {
-    return (
-      <>
-        <div className="container">
-          <Skeleton width={120} height={28} style={{ marginBottom: 20 }} />
-          <SkeletonList rows={3} />
-        </div>
-      </>
-    );
+    return <SkeletonSettingsPage />;
   }
 
   async function submit(e: React.FormEvent) {

@@ -5,8 +5,13 @@ import { niceToast } from "@/lib/confirm";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { AccountOptions } from "@/components/AccountOptions";
 import { AmountInput } from "@/components/AmountInput";
+import dynamic from "next/dynamic";
 import { todayIso } from "@/lib/labels";
-import { BillCycleModal } from "@/components/forecast/BillCycleModal";
+
+const BillCycleModal = dynamic(
+  () => import("@/components/forecast/BillCycleModal").then((m) => m.BillCycleModal),
+  { ssr: false },
+);
 
 interface DashboardPendingExpensesProps {
   currentMonth: string; // e.g. "2026-09"

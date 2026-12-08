@@ -15,10 +15,9 @@ export function TRPCProvider({ children }: { children: React.ReactNode }) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            // Serve cached data instantly on navigation, refetch in the
-            // background so pages feel snappy without going stale.
-            staleTime: 30_000,
-            gcTime: 5 * 60_000,
+            // Serve cached data instantly on navigation, revalidate in background.
+            staleTime: 60_000,
+            gcTime: 15 * 60_000,
             refetchOnWindowFocus: false,
             retry: 1,
           },

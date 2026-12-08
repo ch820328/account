@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { keepPreviousData } from "@tanstack/react-query";
 import { trpc } from "@/lib/trpc";
 import { useSession } from "@/lib/auth-client";
 import { todayYearMonth } from "@/lib/labels";
@@ -10,7 +11,7 @@ import dynamic from "next/dynamic";
 import { TransactionList } from "@/components/TransactionList";
 import { CreditTransactionGroupedList } from "@/components/CreditTransactionGroupedList";
 import { CreditCardSelector } from "@/components/CreditCardSelector";
-import { SkeletonDashboard } from "@/components/Skeleton";
+import { InlineFetchingBadge, SkeletonDashboard } from "@/components/Skeleton";
 import { DashboardStats } from "@/components/dashboard/DashboardStats";
 import { DashboardAccountOverview } from "@/components/dashboard/DashboardAccountOverview";
 import { DashboardPendingExpenses } from "@/components/dashboard/DashboardPendingExpenses";
@@ -60,27 +61,29 @@ export default function HomePage() {
 
   const [selectedCreditCardId, setSelectedCreditCardId] = useState<string>("");
 
-  // Queries
+  // Queries (keepPreviousData prevents flicker when switching months)
   const balances = trpc.accounts.listWithBalances.useQuery(
     { month: selectedMonth },
     {
       enabled: !!session?.user,
-      staleTime: 30_000,
+      staleTime: 60_000,
+      placeholderData: keepPreviousData,
     }
   );
   const breakdown = trpc.transactions.monthlyBreakdown.useQuery(
     { month: selectedMonth, baseCurrency },
-    { enabled: !!session?.user, staleTime: 30_000 }
+    { enabled: !!session?.user, staleTime: 60_000, placeholderData: keepPreviousData }
   );
   const monthCats = trpc.transactions.monthCategories.useQuery(
     { month: selectedMonth, baseCurrency },
-    { enabled: !!session?.user, staleTime: 30_000 }
+    { enabled: !!session?.user, staleTime: 60_000, placeholderData: keepPreviousData }
   );
   const netWorth = trpc.netWorth.summary.useQuery(
     { baseCurrency },
     {
       enabled: !!session?.user,
-      staleTime: 30_000,
+      staleTime: 60_000,
+      placeholderData: keepPreviousData,
     }
   );
   const [yearStr, monthStr] = selectedMonth.split("-");
@@ -90,24 +93,18 @@ export default function HomePage() {
   // Pending fixed budget items for the month (待確認固定支出)
   const pendingQuery = trpc.annualBudgets.pendingMonthlyItems.useQuery(
     { year: targetYear, month: targetMonth },
-    { enabled: !!session?.user, staleTime: 10_000 }
-  );
-
-  // Cashflow projection for the month (全年月度收支現金流預算)
-  const cashflow = trpc.annualBudgets.cashflowProjection.useQuery(
-    { year: targetYear },
-    { enabled: !!session?.user, staleTime: 30_000 }
+    { enabled: !!session?.user, staleTime: 30_000, placeholderData: keepPreviousData }
   );
 
   // Monthly budget & unscheduled (non-planned) expense summary
   const budgetsSummary = trpc.budgets.list.useQuery(
     { month: selectedMonth, baseCurrency },
-    { enabled: !!session?.user, staleTime: 30_000 }
+    { enabled: !!session?.user, staleTime: 60_000, placeholderData: keepPreviousData }
   );
 
   const categories = trpc.categories.list.useQuery(undefined, {
     enabled: !!session?.user,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 
   const accountsList = balances.data || [];
@@ -124,7 +121,7 @@ export default function HomePage() {
       month: selectedMonth,
       excludeAccountTypes: ["credit"],
     },
-    { enabled: !!session?.user, staleTime: 10_000 }
+    { enabled: !!session?.user, staleTime: 30_000, placeholderData: keepPreviousData }
   );
 
   // Default to first credit card if none selected
@@ -134,20 +131,7 @@ export default function HomePage() {
     }
   }, [creditAccounts, selectedCreditCardId]);
 
-  // Right: 信用卡支出 (指定信用卡)
-  const recentCredit = trpc.transactions.list.useQuery(
-    {
-      limit: 200,
-      type: "expense",
-      month: selectedMonth,
-      ...(selectedCreditCardId
-        ? { accountIds: [selectedCreditCardId] }
-        : { accountTypes: ["credit"] }),
-    },
-    { enabled: !!session?.user, staleTime: 10_000 }
-  );
-
-  // All credit expenses across all cards for the month (for grand total 加總 and per-card totals)
+  // All credit expenses across all cards for the month (single query reused for selected card & grand total)
   const allCreditExpenses = trpc.transactions.list.useQuery(
     {
       limit: 1000,
@@ -155,8 +139,15 @@ export default function HomePage() {
       accountTypes: ["credit"],
       month: selectedMonth,
     },
-    { enabled: !!session?.user, staleTime: 10_000 }
+    { enabled: !!session?.user, staleTime: 30_000, placeholderData: keepPreviousData }
   );
+
+  // Right: 信用卡支出 (derived in-memory from allCreditExpenses for instant 0ms card switching)
+  const selectedCardItems = useMemo(() => {
+    const items = allCreditExpenses.data?.items ?? [];
+    if (!selectedCreditCardId) return items;
+    return items.filter((t) => t.accountId === selectedCreditCardId);
+  }, [allCreditExpenses.data?.items, selectedCreditCardId]);
 
   // Credit upcoming bills (for exposure calculation)
   const upcomingBills = trpc.transactions.upcoming.useQuery(undefined, {
@@ -187,14 +178,13 @@ export default function HomePage() {
   }, [upcomingBills.data, creditAccounts, selectedMonth]);
 
   const actualCreditExpenseMinor = useMemo(() => {
-    if (!recentCredit.data?.items) return 0n;
-    return recentCredit.data.items.reduce((acc, t) => {
+    return selectedCardItems.reduce((acc, t) => {
       if (t.type === "expense") {
         return acc + BigInt(t.amountMinor);
       }
       return acc;
     }, 0n);
-  }, [recentCredit.data?.items]);
+  }, [selectedCardItems]);
 
   const upcomingCreditExpenseMinor = useMemo(() => {
     return creditUpcoming.reduce((acc, u) => {
@@ -246,8 +236,8 @@ export default function HomePage() {
       const card = creditAccounts.find((c) => c.id === selectedCreditCardId);
       if (card?.currency) return card.currency;
     }
-    return recentCredit.data?.items?.[0]?.currency || "TWD";
-  }, [selectedCreditCardId, creditAccounts, recentCredit.data?.items]);
+    return selectedCardItems[0]?.currency || "TWD";
+  }, [selectedCreditCardId, creditAccounts, selectedCardItems]);
 
   const pieChartGroups = useMemo(() => {
     if (!monthCats.data?.totals) return [];
@@ -346,17 +336,22 @@ export default function HomePage() {
   const projectedNetChange = totalProjectedIncomeMinor - totalProjectedExpenseMinor;
   const netWorthTotal = netWorth.data ? BigInt(netWorth.data.totalMinor) : 0n;
 
-  if (isPending || !session?.user) {
-    return (
-      <>
-        <SkeletonDashboard />
-      </>
-    );
+  const isInitialLoading =
+    isPending ||
+    !session?.user ||
+    (balances.isLoading && !balances.data) ||
+    (breakdown.isLoading && !breakdown.data);
+
+  const isMonthRefreshing =
+    !isInitialLoading && (breakdown.isFetching || balances.isFetching || monthCats.isFetching);
+
+  if (isInitialLoading) {
+    return <SkeletonDashboard />;
   }
 
   return (
     <>
-      <div style={{ width: "100%", margin: "0 auto", padding: "20px 4px 90px" }}>
+      <div className="page-fade-in" style={{ width: "100%", margin: "0 auto", padding: "20px 4px 90px" }}>
         
         {/* Month Selector & Page Title Header */}
         <div
@@ -370,9 +365,12 @@ export default function HomePage() {
           }}
         >
           <div>
-            <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>
-              財務儀表板 (Dashboard)
-            </h2>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>
+                財務儀表板 (Dashboard)
+              </h2>
+              {isMonthRefreshing && <InlineFetchingBadge label="更新資料中…" />}
+            </div>
             <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>
               Firefly III 簡潔對帳模式 • 月度即時概況
             </div>
@@ -736,8 +734,8 @@ export default function HomePage() {
             />
 
             <CreditTransactionGroupedList
-              data={recentCredit.data?.items}
-              loading={recentCredit.isLoading}
+              data={selectedCardItems}
+              loading={allCreditExpenses.isLoading && !allCreditExpenses.data}
               categories={categories.data}
               onManualAdd={() => setCreditModalOpen(true)}
               onImportCsv={() => router.push("/transactions")}

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Sidebar } from "@/components/Sidebar";
 import { BottomNav } from "@/components/BottomNav";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
+import { TopProgressBar } from "@/components/TopProgressBar";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -29,6 +30,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="zh-TW">
       <body>
         <Providers>
+          <TopProgressBar />
           <div className="app-layout">
             <Sidebar />
             <main className="app-content">

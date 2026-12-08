@@ -1,13 +1,18 @@
 "use client";
 
 import { useState, useEffect, useMemo, useRef } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Amount } from "@/components/Amount";
 import { LineChart, DonutChart, type DonutSegment } from "@/components/Charts";
-import { SkeletonList, SkeletonReportsPage } from "@/components/Skeleton";
-import { MonthlyReconciliationTab } from "@/components/reports/MonthlyReconciliationTab";
+import { SkeletonList, SkeletonReportsPage, SkeletonTabPanel } from "@/components/Skeleton";
 import { useSession } from "@/lib/auth-client";
+
+const MonthlyReconciliationTab = dynamic(
+  () => import("@/components/reports/MonthlyReconciliationTab").then((m) => m.MonthlyReconciliationTab),
+  { loading: () => <SkeletonTabPanel rows={6} chartHeight={180} /> },
+);
 import { usePersistentTab } from "@/lib/use-persistent-tab";
 import { fmt, toMajor } from "@/lib/format";
 import { trpc } from "@/lib/trpc";

@@ -1,11 +1,19 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Amount } from "@/components/Amount";
 import { LineChart } from "@/components/Charts";
-import { DcaSchedulePanel } from "@/components/net-worth/DcaSchedulePanel";
-import { HoldingsRebalancePanel } from "@/components/net-worth/HoldingsRebalancePanel";
-import { Skeleton, SkeletonCard, SkeletonList } from "@/components/Skeleton";
+import { Skeleton, SkeletonCard, SkeletonList, SkeletonNetWorthPage, SkeletonTabPanel } from "@/components/Skeleton";
 import { useSession } from "@/lib/auth-client";
+
+const DcaSchedulePanel = dynamic(
+  () => import("@/components/net-worth/DcaSchedulePanel").then((m) => m.DcaSchedulePanel),
+  { loading: () => <SkeletonTabPanel rows={4} chartHeight={0} /> },
+);
+const HoldingsRebalancePanel = dynamic(
+  () => import("@/components/net-worth/HoldingsRebalancePanel").then((m) => m.HoldingsRebalancePanel),
+  { loading: () => <SkeletonTabPanel rows={5} chartHeight={140} /> },
+);
 import { fmt, toMajor } from "@/lib/format";
 import { accountSideLabel } from "@/lib/labels";
 import { trpc } from "@/lib/trpc";
@@ -61,21 +69,8 @@ export default function NetWorthPage() {
     if (!isPending && !session?.user) router.replace("/login");
   }, [isPending, session, router]);
 
-  if (isPending || !session?.user) {
-    return (
-      <>
-        <div className="container">
-          <Skeleton width={120} height={28} style={{ marginBottom: 20 }} />
-          <div className="grid cols-2" style={{ gap: 20 }}>
-            <SkeletonCard />
-            <SkeletonCard />
-          </div>
-          <div style={{ marginTop: 24 }}>
-            <SkeletonList rows={4} />
-          </div>
-        </div>
-      </>
-    );
+  if (isPending || !session?.user || (summary.isLoading && !summary.data)) {
+    return <SkeletonNetWorthPage />;
   }
 
   const data = summary.data;

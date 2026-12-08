@@ -1,9 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import { Amount } from "@/components/Amount";
-import { MonthlySettlementModal } from "./MonthlySettlementModal";
 import { niceConfirm } from "@/lib/confirm";
+
+const MonthlySettlementModal = dynamic(
+  () => import("./MonthlySettlementModal").then((m) => m.MonthlySettlementModal),
+  { ssr: false },
+);
 import { trpc } from "@/lib/trpc";
 import { toDecimalString } from "@acc/money";
 import Link from "next/link";
@@ -743,13 +748,15 @@ export function DashboardAccountOverview({
         </div>
       </div>
 
-      {/* Month-End Settlement Report Modal */}
-      <MonthlySettlementModal
-        isOpen={settlementOpen}
-        month={selectedMonth}
-        onClose={() => setSettlementOpen(false)}
-        onConfirmed={invalidateAll}
-      />
+      {/* Month-End Settlement Report Modal (lazy-loaded on open) */}
+      {settlementOpen && (
+        <MonthlySettlementModal
+          isOpen={settlementOpen}
+          month={selectedMonth}
+          onClose={() => setSettlementOpen(false)}
+          onConfirmed={invalidateAll}
+        />
+      )}
     </>
   );
 }

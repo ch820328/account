@@ -1,21 +1,73 @@
 "use client";
 
 import { signOut, useSession } from "@/lib/auth-client";
+import { todayYearMonth } from "@/lib/labels";
 import { trpc } from "@/lib/trpc";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const { data: session } = useSession();
+  const utils = trpc.useUtils();
   const [isCollapsed, setIsCollapsed] = useState(false);
 
   const fxQuery = trpc.accounts.activeFxRates.useQuery(undefined, {
     enabled: !!session?.user,
     staleTime: 60 * 60 * 1000,
   });
+
+  // Warm React Query cache on hover so clicking a sidebar link renders instantaneously
+  const prefetchRouteData = useCallback(
+    (href: string) => {
+      if (!session?.user) return;
+      const month = todayYearMonth();
+      const year = new Date().getFullYear();
+      switch (href) {
+        case "/":
+          void utils.accounts.listWithBalances.prefetch({ month });
+          void utils.transactions.monthlyBreakdown.prefetch({ month, baseCurrency: "TWD" });
+          break;
+        case "/transactions":
+          void utils.accounts.list.prefetch();
+          void utils.categories.list.prefetch();
+          break;
+        case "/budgets":
+          void utils.annualBudgets.list.prefetch({ year });
+          break;
+        case "/payroll":
+          void utils.budgets.getCompensationAssumptions.prefetch();
+          void utils.payroll.list.prefetch();
+          break;
+        case "/accounts":
+          void utils.accounts.listWithBalances.prefetch();
+          break;
+        case "/net-worth":
+          void utils.netWorth.summary.prefetch();
+          void utils.netWorth.deltas.prefetch();
+          break;
+        case "/lending":
+          void utils.personalLoans.summary.prefetch();
+          break;
+        case "/reports":
+          void utils.transactions.annualBreakdown.prefetch({ year });
+          break;
+        case "/attachments":
+          void utils.attachments.list.prefetch();
+          break;
+        case "/categories":
+          void utils.categories.list.prefetch();
+          break;
+        case "/settings":
+          void utils.security.radarPreview.prefetch();
+          void utils.security.listTokens.prefetch();
+          break;
+      }
+    },
+    [session?.user, utils],
+  );
 
   useEffect(() => {
     try {
@@ -94,6 +146,8 @@ export function Sidebar() {
             <Link
               key={item.href}
               href={item.href}
+              prefetch
+              onMouseEnter={() => prefetchRouteData(item.href)}
               className={`sidebar-link ${isActive ? "active" : ""}`}
               title={isCollapsed ? item.label : undefined}
             >

@@ -1,7 +1,7 @@
 "use client";
 
 import { QuickEntry } from "@/components/QuickEntry";
-import { Skeleton, SkeletonList } from "@/components/Skeleton";
+import { SkeletonEntryPage, SkeletonList } from "@/components/Skeleton";
 import { useSession } from "@/lib/auth-client";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect } from "react";
@@ -18,14 +18,7 @@ function EntryInner() {
   }, [isPending, session, router]);
 
   if (isPending || !session?.user) {
-    return (
-      <>
-        <div className="container">
-          <Skeleton width={120} height={28} style={{ marginBottom: 20 }} />
-          <SkeletonList rows={3} />
-        </div>
-      </>
-    );
+    return <SkeletonEntryPage />;
   }
 
   return (

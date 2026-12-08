@@ -23,6 +23,11 @@ export const auth = betterAuth({
     updateAge: SESSION_UPDATE_SECONDS,
     // Keep false (default): DB-backed sliding refresh on each getSession after updateAge.
     disableSessionRefresh: false,
+    // Cache signed session payload in HttpOnly cookie for 5 min so tRPC calls avoid a DB hit on every request.
+    cookieCache: {
+      enabled: true,
+      maxAge: 5 * 60,
+    },
   },
   emailAndPassword: {
     enabled: true,
