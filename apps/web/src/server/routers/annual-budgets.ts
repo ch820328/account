@@ -621,9 +621,10 @@ export const annualBudgetsRouter = router({
 
       if (input.autoSyncIncome) {
         const comp = await getAnnualTotalCompensation(ctx.db, ctx.user.id, input.year);
+        const annualTaxExemptMinor = comp.annualTaxExemptPayrollMinor ?? comp.annualPensionSelfMinor;
         grossIncomeMinor =
-          comp.annualPayrollGrossMinor > comp.annualPensionSelfMinor
-            ? comp.annualPayrollGrossMinor - comp.annualPensionSelfMinor
+          comp.annualPayrollGrossMinor > annualTaxExemptMinor
+            ? comp.annualPayrollGrossMinor - annualTaxExemptMinor
             : comp.annualPayrollGrossMinor;
         bonusIncomeMinor = comp.annualBonusMinor;
         stockGsuIncomeMinor = comp.annualRsuTaxableMinor;

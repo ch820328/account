@@ -918,19 +918,38 @@ input[type="file"]::-webkit-file-upload-button:hover {
 
 .payroll-line {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
   margin-bottom: 8px;
   align-items: center;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+
+.payroll-line.dragging {
+  opacity: 0.45;
+}
+
+.payroll-line.drag-over {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.08);
 }
 
 .payroll-line input {
-  flex: 1 1 100px;
+  flex: 1 1 88px;
   min-width: 0;
 }
 
 .payroll-line input:first-of-type {
-  flex: 2 1 140px;
+  flex: 2 1 120px;
+}
+
+@media (max-width: 640px) {
+  .payroll-line {
+    flex-wrap: wrap;
+  }
 }
 
 .build-time {

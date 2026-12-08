@@ -49,6 +49,7 @@ export interface PayrollLineBreakdown {
   kind: "earning" | "deduction";
   monthlyMinor: bigint;
   annualMinor: bigint;
+  taxExempt: boolean;
 }
 
 export interface ExpectedPayrollSummary {
@@ -59,6 +60,8 @@ export interface ExpectedPayrollSummary {
   monthlyNetMinor: bigint;
   monthlyWithheldTaxMinor: bigint;
   monthlyPensionSelfMinor: bigint;
+  /** Monthly total of all tax-exempt payroll lines (exempt earnings + exempt deductions like 勞退自提) */
+  monthlyTaxExemptMinor: bigint;
   annualNetMinor: bigint;
   dayOfMonth: number;
   currency: string;
@@ -86,6 +89,7 @@ export async function getExpectedPayrollTotals(
       monthlyNetMinor: 0n,
       monthlyWithheldTaxMinor: 0n,
       monthlyPensionSelfMinor: 0n,
+      monthlyTaxExemptMinor: 0n,
       annualNetMinor: 0n,
       dayOfMonth: 25,
       currency: "TWD",
@@ -112,6 +116,7 @@ export async function getExpectedPayrollTotals(
   let monthlyNetMinor = 0n;
   let monthlyWithheldTaxMinor = 0n;
   let monthlyPensionSelfMinor = 0n;
+  let monthlyTaxExemptMinor = 0n;
   const lineBreakdown: PayrollLineBreakdown[] = [];
 
   for (const p of profiles) {
@@ -121,12 +126,15 @@ export async function getExpectedPayrollTotals(
     monthlyDeductionsMinor += totals.deductionsMinor;
     monthlyNetMinor += totals.netMinor > 0n ? totals.netMinor : totals.earningsMinor;
     let profileBaseSalary = 0n;
+    const hasExplicitTaxExempt = pLines.some((l) => Boolean(l.taxExempt));
     for (const l of pLines) {
+      const isTaxExempt = Boolean(l.taxExempt);
       lineBreakdown.push({
         name: l.name,
         kind: l.kind === "earning" ? "earning" : "deduction",
         monthlyMinor: l.amountMinor,
         annualMinor: l.amountMinor * 12n,
+        taxExempt: isTaxExempt,
       });
       if (
         l.kind === "earning" &&
@@ -137,8 +145,12 @@ export async function getExpectedPayrollTotals(
       if (l.kind === "deduction" && (l.name.includes("所得稅") || l.name.includes("預扣"))) {
         monthlyWithheldTaxMinor += l.amountMinor;
       }
-      if (l.kind === "deduction" && (l.name.includes("自提") || l.name.includes("退休金"))) {
+      const isLegacyPension = l.kind === "deduction" && (l.name.includes("自提") || l.name.includes("退休金"));
+      if (isLegacyPension) {
         monthlyPensionSelfMinor += l.amountMinor;
+      }
+      if (hasExplicitTaxExempt ? isTaxExempt : isLegacyPension) {
+        monthlyTaxExemptMinor += l.amountMinor;
       }
     }
     monthlyBaseSalaryMinor += profileBaseSalary > 0n ? profileBaseSalary : totals.earningsMinor;
@@ -151,6 +163,7 @@ export async function getExpectedPayrollTotals(
     monthlyNetMinor,
     monthlyWithheldTaxMinor,
     monthlyPensionSelfMinor,
+    monthlyTaxExemptMinor,
     annualNetMinor: monthlyNetMinor * 12n,
     dayOfMonth: profiles[0]?.dayOfMonth || 25,
     currency: profiles[0]?.currency || "TWD",
@@ -367,6 +380,8 @@ export interface AnnualTotalCompensationSummary {
   payrollLinesBreakdown: PayrollLineBreakdown[];
   /** Annual labor pension self-contribution (勞退自提, tax-exempt under Labor Pension Act Art. 14) */
   annualPensionSelfMinor: bigint;
+  /** Annual total of all tax-exempt payroll lines (marked taxExempt, or legacy 勞退自提 fallback) */
+  annualTaxExemptPayrollMinor: bigint;
   /** Estimated annual withheld tax: monthly payroll tax withheld × 12 + 5% statutory bonus withholding */
   annualWithheldTaxMinor: bigint;
   // 2. Annual Bonus (bonusRatePct% of annual gross monthly income total, prorated on first cycle by hireDate + perfCutoffMmdd)
@@ -454,6 +469,7 @@ export async function getAnnualTotalCompensation(
   const baseMonthlyDeductionsMinor = toBaseMinor(payroll.monthlyDeductionsMinor, payroll.currency, base, rates);
   const baseMonthlyWithheldTaxMinor = toBaseMinor(payroll.monthlyWithheldTaxMinor, payroll.currency, base, rates);
   const monthlyPensionSelfMinor = toBaseMinor(payroll.monthlyPensionSelfMinor, payroll.currency, base, rates);
+  const monthlyTaxExemptMinor = toBaseMinor(payroll.monthlyTaxExemptMinor, payroll.currency, base, rates);
 
   const raised = computeRaiseAdjustedAnnualPayroll({
     monthlyGrossMinor: baseMonthlyGrossMinor,
@@ -484,9 +500,11 @@ export async function getAnnualTotalCompensation(
       kind: l.kind,
       monthlyMinor: monthlyBase,
       annualMinor: monthlyBase * 12n,
+      taxExempt: l.taxExempt,
     };
   });
   const annualPensionSelfMinor = monthlyPensionSelfMinor * 12n;
+  const annualTaxExemptPayrollMinor = monthlyTaxExemptMinor * 12n;
   const bonusProration = computeHireDateProration(hireDate, targetYear, perfCutoffMmdd);
   const fullBonusMinor = computeAnnualBonusMinor(annualPayrollGrossMinor, effectiveBonusRatePct);
   const annualBonusMinor = BigInt(Math.round(Number(fullBonusMinor) * bonusProration.factor));
@@ -744,6 +762,7 @@ export async function getAnnualTotalCompensation(
     annualPayrollDeductionsMinor,
     payrollLinesBreakdown,
     annualPensionSelfMinor,
+    annualTaxExemptPayrollMinor,
     annualWithheldTaxMinor,
     bonusRatePct: effectiveBonusRatePct,
     bonusMonth,

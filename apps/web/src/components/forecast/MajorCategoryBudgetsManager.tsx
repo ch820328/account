@@ -120,7 +120,7 @@ export function MajorCategoryBudgetsManager({
   const annualPayrollGrossMinor = compensation?.annualPayrollGrossMinor ?? 0n;
   const annualPayrollDeductionsMinor = compensation?.annualPayrollDeductionsMinor ?? 0n;
   const payrollLinesBreakdown = compensation?.payrollLinesBreakdown ?? [];
-  const annualPensionSelfMinor = compensation?.annualPensionSelfMinor ?? 0n;
+  const annualPensionSelfMinor = compensation?.annualTaxExemptPayrollMinor ?? compensation?.annualPensionSelfMinor ?? 0n;
   const annualWithheldTaxMinor = compensation?.annualWithheldTaxMinor ?? 0n;
   const bonusRatePct = compensation?.bonusRatePct ?? 15;
   const bonusMonth = compensation?.bonusMonth ?? 3;

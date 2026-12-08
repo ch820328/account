@@ -191,6 +191,7 @@ export const payrollLines = pgTable(
     name: text("name").notNull(),
     kind: text("kind").notNull().$type<(typeof PAYROLL_LINE_KINDS)[number]>(),
     amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
+    taxExempt: boolean("tax_exempt").notNull().default(false),
     sortOrder: integer("sort_order").notNull().default(0),
     categoryId: uuid("category_id").references(() => categories.id, { onDelete: "set null" }),
   },

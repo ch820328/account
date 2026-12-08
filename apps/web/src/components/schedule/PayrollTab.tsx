@@ -9,15 +9,28 @@ import { useEffect, useMemo, useState } from "react";
 import { niceConfirm } from "@/lib/confirm";
 import { computeHireDateProration } from "@acc/core/rsu-math";
 
-type LineDraft = { name: string; kind: "earning" | "deduction"; amount: string };
+type LineDraft = {
+  /** Stable client-side key so reordering preserves focus and animations */
+  uid: string;
+  name: string;
+  kind: "earning" | "deduction";
+  amount: string;
+  taxExempt: boolean;
+};
+
+let uidCounter = 1;
+function nextUid(): string {
+  uidCounter += 1;
+  return `pl_${uidCounter}`;
+}
 
 const DEFAULT_LINES: LineDraft[] = [
-  { name: "基本薪資", kind: "earning", amount: "" },
-  { name: "伙食津貼(免稅)", kind: "earning", amount: "" },
-  { name: "福利金", kind: "deduction", amount: "" },
-  { name: "勞保費", kind: "deduction", amount: "" },
-  { name: "健保費", kind: "deduction", amount: "" },
-  { name: "所得稅預扣", kind: "deduction", amount: "" },
+  { uid: "def_1", name: "基本薪資", kind: "earning", amount: "", taxExempt: false },
+  { uid: "def_2", name: "伙食津貼", kind: "earning", amount: "", taxExempt: true },
+  { uid: "def_3", name: "勞保費", kind: "deduction", amount: "", taxExempt: false },
+  { uid: "def_4", name: "健保費", kind: "deduction", amount: "", taxExempt: false },
+  { uid: "def_5", name: "代扣所得稅", kind: "deduction", amount: "", taxExempt: false },
+  { uid: "def_6", name: "自提退休金", kind: "deduction", amount: "", taxExempt: true },
 ];
 
 function parseAmount(s: string): number {
@@ -28,11 +41,15 @@ function parseAmount(s: string): number {
 function previewTotals(lines: LineDraft[]) {
   let earn = 0;
   let ded = 0;
+  let taxExempt = 0;
   for (const l of lines) {
-    if (l.kind === "earning") earn += parseAmount(l.amount);
-    else ded += parseAmount(l.amount);
+    const val = parseAmount(l.amount);
+    if (l.kind === "earning") earn += val;
+    else ded += val;
+    if (l.taxExempt) taxExempt += val;
   }
-  return { earn, ded, net: earn - ded };
+  const taxable = Math.max(0, earn - taxExempt);
+  return { earn, ded, net: earn - ded, taxExempt, taxable };
 }
 
 interface PayrollFormValues {
@@ -56,13 +73,20 @@ function PayrollForm({
   submitLabel: string;
   pending: boolean;
   error: string | null;
-  onSubmit: (values: { name: string; depositAccountId: string; dayOfMonth: number; lines: LineDraft[] }) => void;
+  onSubmit: (values: {
+    name: string;
+    depositAccountId: string;
+    dayOfMonth: number;
+    lines: { name: string; kind: "earning" | "deduction"; amount: string; taxExempt: boolean }[];
+  }) => void;
   onCancel?: () => void;
 }) {
   const [name, setName] = useState(initial.name);
   const [depositAccountId, setDepositAccountId] = useState(initial.depositAccountId);
   const [dayOfMonth, setDayOfMonth] = useState(initial.dayOfMonth);
   const [lines, setLines] = useState<LineDraft[]>(initial.lines);
+  const [draggedUid, setDraggedUid] = useState<string | null>(null);
+  const [dragOverUid, setDragOverUid] = useState<string | null>(null);
 
   const totals = useMemo(() => previewTotals(lines), [lines]);
 
@@ -70,14 +94,52 @@ function PayrollForm({
     if (!depositAccountId && accounts.length) setDepositAccountId(accounts[0]!.id);
   }, [accounts, depositAccountId]);
 
+  const moveLineInKind = (kind: "earning" | "deduction", uid: string, delta: -1 | 1) => {
+    setLines((prev) => {
+      const sameKind = prev.filter((l) => l.kind === kind);
+      const otherKind = prev.filter((l) => l.kind !== kind);
+      const pos = sameKind.findIndex((l) => l.uid === uid);
+      const target = pos + delta;
+      if (pos < 0 || target < 0 || target >= sameKind.length) return prev;
+      const reordered = [...sameKind];
+      const [moved] = reordered.splice(pos, 1);
+      reordered.splice(target, 0, moved!);
+      return kind === "earning" ? [...reordered, ...otherKind] : [...otherKind, ...reordered];
+    });
+  };
+
+  const dropLineOnTarget = (kind: "earning" | "deduction", sourceUid: string, targetUid: string) => {
+    if (!sourceUid || sourceUid === targetUid) return;
+    setLines((prev) => {
+      const sameKind = prev.filter((l) => l.kind === kind);
+      const otherKind = prev.filter((l) => l.kind !== kind);
+      const fromIdx = sameKind.findIndex((l) => l.uid === sourceUid);
+      const toIdx = sameKind.findIndex((l) => l.uid === targetUid);
+      if (fromIdx < 0 || toIdx < 0) return prev;
+      const reordered = [...sameKind];
+      const [moved] = reordered.splice(fromIdx, 1);
+      reordered.splice(toIdx, 0, moved!);
+      return kind === "earning" ? [...reordered, ...otherKind] : [...otherKind, ...reordered];
+    });
+  };
+
+  const earningLines = lines.filter((l) => l.kind === "earning");
+  const deductionLines = lines.filter((l) => l.kind === "deduction");
+
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
         if (!depositAccountId) return;
-        const validLines = lines
+        const ordered = [...earningLines, ...deductionLines];
+        const validLines = ordered
           .filter((l) => l.name.trim() && l.amount.trim() !== "")
-          .map((l) => ({ ...l, amount: l.amount.trim() }));
+          .map((l) => ({
+            name: l.name.trim(),
+            kind: l.kind,
+            amount: l.amount.trim(),
+            taxExempt: l.taxExempt,
+          }));
         onSubmit({
           name,
           depositAccountId,
@@ -85,7 +147,14 @@ function PayrollForm({
           lines:
             validLines.length > 0
               ? validLines
-              : lines.filter((l) => l.name.trim()).map((l) => ({ ...l, amount: l.amount.trim() || "0" })),
+              : ordered
+                  .filter((l) => l.name.trim())
+                  .map((l) => ({
+                    name: l.name.trim(),
+                    kind: l.kind,
+                    amount: l.amount.trim() || "0",
+                    taxExempt: l.taxExempt,
+                  })),
         });
       }}
     >
@@ -118,60 +187,130 @@ function PayrollForm({
 
       <div className="payroll-grid">
         <div>
-          <div className="section-title" style={{ marginTop: 8 }}>
-            收入項目
+          <div
+            className="section-title"
+            style={{ marginTop: 8, display: "flex", justifyContent: "space-between", alignItems: "center" }}
+          >
+            <span>收入項目</span>
+            <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}>
+              可拖曳或點 ↑↓ 排序 · 點「免稅」不計入應稅薪資
+            </span>
           </div>
-          {lines
-            .map((line, idx) => ({ line, idx }))
-            .filter(({ line }) => line.kind === "earning")
-            .map(({ line, idx }) => (
-              <PayrollLineRow
-                key={idx}
-                line={line}
-                onChange={(l) => setLines((prev) => prev.map((x, i) => (i === idx ? l : x)))}
-                onRemove={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
-              />
-            ))}
+          {earningLines.map((line, pos) => (
+            <PayrollLineRow
+              key={line.uid}
+              line={line}
+              canMoveUp={pos > 0}
+              canMoveDown={pos < earningLines.length - 1}
+              isDragging={draggedUid === line.uid}
+              isDragOver={dragOverUid === line.uid && draggedUid !== line.uid}
+              onMoveUp={() => moveLineInKind("earning", line.uid, -1)}
+              onMoveDown={() => moveLineInKind("earning", line.uid, 1)}
+              onDragStart={() => setDraggedUid(line.uid)}
+              onDragOver={() => {
+                if (draggedUid && earningLines.some((x) => x.uid === draggedUid)) {
+                  setDragOverUid(line.uid);
+                }
+              }}
+              onDragEnd={() => {
+                setDraggedUid(null);
+                setDragOverUid(null);
+              }}
+              onDrop={() => {
+                if (draggedUid) dropLineOnTarget("earning", draggedUid, line.uid);
+                setDraggedUid(null);
+                setDragOverUid(null);
+              }}
+              onChange={(l) => setLines((prev) => prev.map((x) => (x.uid === line.uid ? l : x)))}
+              onRemove={() => setLines((prev) => prev.filter((x) => x.uid !== line.uid))}
+            />
+          ))}
           <button
             type="button"
             className="btn ghost"
-            onClick={() => setLines((prev) => [...prev, { name: "", kind: "earning", amount: "" }])}
+            onClick={() =>
+              setLines((prev) => [
+                ...prev,
+                { uid: nextUid(), name: "", kind: "earning", amount: "", taxExempt: false },
+              ])
+            }
           >
             + 收入
           </button>
         </div>
         <div>
-          <div className="section-title" style={{ marginTop: 8 }}>
-            扣款項目
+          <div
+            className="section-title"
+            style={{ marginTop: 8, display: "flex", justifyContent: "space-between", alignItems: "center" }}
+          >
+            <span>扣款項目</span>
+            <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}>
+              如勞退自提 6% 可標記「免稅」
+            </span>
           </div>
-          {lines
-            .map((line, idx) => ({ line, idx }))
-            .filter(({ line }) => line.kind === "deduction")
-            .map(({ line, idx }) => (
-              <PayrollLineRow
-                key={idx}
-                line={line}
-                onChange={(l) => setLines((prev) => prev.map((x, i) => (i === idx ? l : x)))}
-                onRemove={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
-              />
-            ))}
+          {deductionLines.map((line, pos) => (
+            <PayrollLineRow
+              key={line.uid}
+              line={line}
+              canMoveUp={pos > 0}
+              canMoveDown={pos < deductionLines.length - 1}
+              isDragging={draggedUid === line.uid}
+              isDragOver={dragOverUid === line.uid && draggedUid !== line.uid}
+              onMoveUp={() => moveLineInKind("deduction", line.uid, -1)}
+              onMoveDown={() => moveLineInKind("deduction", line.uid, 1)}
+              onDragStart={() => setDraggedUid(line.uid)}
+              onDragOver={() => {
+                if (draggedUid && deductionLines.some((x) => x.uid === draggedUid)) {
+                  setDragOverUid(line.uid);
+                }
+              }}
+              onDragEnd={() => {
+                setDraggedUid(null);
+                setDragOverUid(null);
+              }}
+              onDrop={() => {
+                if (draggedUid) dropLineOnTarget("deduction", draggedUid, line.uid);
+                setDraggedUid(null);
+                setDragOverUid(null);
+              }}
+              onChange={(l) => setLines((prev) => prev.map((x) => (x.uid === line.uid ? l : x)))}
+              onRemove={() => setLines((prev) => prev.filter((x) => x.uid !== line.uid))}
+            />
+          ))}
           <button
             type="button"
             className="btn ghost"
-            onClick={() => setLines((prev) => [...prev, { name: "", kind: "deduction", amount: "" }])}
+            onClick={() =>
+              setLines((prev) => [
+                ...prev,
+                { uid: nextUid(), name: "", kind: "deduction", amount: "", taxExempt: false },
+              ])
+            }
           >
             + 扣款
           </button>
         </div>
       </div>
 
-      <div className="card" style={{ background: "var(--surface-2)", marginTop: 8 }}>
-        <div className="row-inline" style={{ justifyContent: "space-between" }}>
+      <div className="card" style={{ background: "var(--surface-2)", marginTop: 10 }}>
+        <div
+          className="row-inline"
+          style={{ justifyContent: "space-between", flexWrap: "wrap", gap: "8px 16px" }}
+        >
           <span className="income">收入 ${totals.earn.toLocaleString()}</span>
           <span className="expense">扣款 ${totals.ded.toLocaleString()}</span>
           <span className="primary" style={{ fontWeight: 700 }}>
             實領 ${totals.net.toLocaleString()}
           </span>
+          <span style={{ color: "#6ee7b7", fontSize: 13 }}>
+            免稅排除 ${totals.taxExempt.toLocaleString()}
+          </span>
+          <span style={{ color: "#cbd5e1", fontSize: 13 }}>
+            月應稅薪資 <strong>${totals.taxable.toLocaleString()}</strong>
+          </span>
+        </div>
+        <div className="muted" style={{ fontSize: 11.5, marginTop: 6, lineHeight: 1.5 }}>
+          台灣常見免稅項目：伙食費（每月 ≤ $3,000）、勞退自提 6%（月薪級距上限 $150,000 → 月上限 $9,000）、合規加班費（平日 ≤ 46 小時與國定假日）；固定上下班交通津貼、現金福利金與自付勞健保不屬於月薪免稅扣除（健保費改於報稅列舉全額扣除）。
         </div>
       </div>
 
@@ -199,7 +338,7 @@ type ProfileRow = {
   currency: string;
   active: boolean;
   totals: { earningsMinor: bigint; deductionsMinor: bigint; netMinor: bigint };
-  lines: { id: string; name: string; kind: string; amountMinor: bigint }[];
+  lines: { id: string; name: string; kind: string; amountMinor: bigint; taxExempt?: boolean }[];
 };
 
 export function PayrollTab() {
@@ -424,7 +563,22 @@ export function PayrollTab() {
                     <span className="payroll-mini-table">
                       {p.lines.map((l) => (
                         <span key={l.id} className={l.kind === "earning" ? "income" : "expense"}>
-                          {l.name}{" "}
+                          {l.name}
+                          {l.taxExempt && (
+                            <span
+                              style={{
+                                marginLeft: 4,
+                                fontSize: 10,
+                                padding: "0 4px",
+                                borderRadius: 4,
+                                background: "rgba(16, 185, 129, 0.16)",
+                                border: "1px solid rgba(16, 185, 129, 0.35)",
+                                color: "#6ee7b7",
+                              }}
+                            >
+                              免稅
+                            </span>
+                          )}{" "}
                           <Amount
                             value={l.amountMinor}
                             currency={p.currency}
@@ -446,9 +600,11 @@ export function PayrollTab() {
                       depositAccountId: p.depositAccountId,
                       dayOfMonth: String(p.dayOfMonth),
                       lines: p.lines.map((l) => ({
+                        uid: l.id,
                         name: l.name,
                         kind: l.kind as "earning" | "deduction",
                         amount: String(Number(l.amountMinor) / 100),
+                        taxExempt: Boolean(l.taxExempt),
                       })),
                     }}
                     submitLabel="儲存常態薪資單"
@@ -779,15 +935,104 @@ export function PayrollTab() {
 
 function PayrollLineRow({
   line,
+  canMoveUp,
+  canMoveDown,
+  isDragging,
+  isDragOver,
+  onMoveUp,
+  onMoveDown,
+  onDragStart,
+  onDragOver,
+  onDragEnd,
+  onDrop,
   onChange,
   onRemove,
 }: {
   line: LineDraft;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  isDragging: boolean;
+  isDragOver: boolean;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onDragStart: () => void;
+  onDragOver: () => void;
+  onDragEnd: () => void;
+  onDrop: () => void;
   onChange: (l: LineDraft) => void;
   onRemove: () => void;
 }) {
   return (
-    <div className="payroll-line">
+    <div
+      className={`payroll-line${isDragging ? " dragging" : ""}${isDragOver ? " drag-over" : ""}`}
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = "move";
+        onDragStart();
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        onDragOver();
+      }}
+      onDragEnd={onDragEnd}
+      onDrop={(e) => {
+        e.preventDefault();
+        onDrop();
+      }}
+    >
+      {/* Drag Handle + Up/Down Controls */}
+      <span
+        title="拖曳調整順序"
+        style={{
+          cursor: "grab",
+          color: "var(--muted)",
+          fontSize: 13,
+          userSelect: "none",
+          padding: "0 2px",
+          letterSpacing: "-1px",
+          flexShrink: 0,
+        }}
+      >
+        ⋮⋮
+      </span>
+      <div style={{ display: "inline-flex", flexDirection: "column", gap: 1, flexShrink: 0 }}>
+        <button
+          type="button"
+          disabled={!canMoveUp}
+          onClick={onMoveUp}
+          title="上移一列"
+          style={{
+            background: "transparent",
+            border: "none",
+            padding: "0 3px",
+            lineHeight: 1,
+            fontSize: 10,
+            color: canMoveUp ? "var(--muted)" : "rgba(255,255,255,0.16)",
+            cursor: canMoveUp ? "pointer" : "default",
+          }}
+        >
+          ▲
+        </button>
+        <button
+          type="button"
+          disabled={!canMoveDown}
+          onClick={onMoveDown}
+          title="下移一列"
+          style={{
+            background: "transparent",
+            border: "none",
+            padding: "0 3px",
+            lineHeight: 1,
+            fontSize: 10,
+            color: canMoveDown ? "var(--muted)" : "rgba(255,255,255,0.16)",
+            cursor: canMoveDown ? "pointer" : "default",
+          }}
+        >
+          ▼
+        </button>
+      </div>
+
       <input
         placeholder="項目名稱"
         value={line.name}
@@ -798,7 +1043,36 @@ function PayrollLineRow({
         value={line.amount}
         onChange={(val) => onChange({ ...line, amount: val })}
       />
-      <button type="button" className="btn ghost" onClick={onRemove}>
+
+      {/* Tax-Exempt Toggle Pill */}
+      <button
+        type="button"
+        onClick={() => onChange({ ...line, taxExempt: !line.taxExempt })}
+        title={
+          line.taxExempt
+            ? "已標記為免稅：計算綜合所得稅時將從應稅薪資扣除"
+            : "點擊標記為免稅項目（不計入年度應稅薪資所得）"
+        }
+        style={{
+          flexShrink: 0,
+          padding: "5px 9px",
+          borderRadius: 6,
+          fontSize: 11.5,
+          fontWeight: 600,
+          cursor: "pointer",
+          whiteSpace: "nowrap",
+          background: line.taxExempt ? "rgba(16, 185, 129, 0.16)" : "rgba(255, 255, 255, 0.04)",
+          border: line.taxExempt
+            ? "1px solid rgba(16, 185, 129, 0.45)"
+            : "1px solid rgba(255, 255, 255, 0.12)",
+          color: line.taxExempt ? "#6ee7b7" : "var(--muted)",
+          transition: "all 120ms ease",
+        }}
+      >
+        {line.taxExempt ? "● 免稅" : "○ 應稅"}
+      </button>
+
+      <button type="button" className="btn ghost" onClick={onRemove} title="刪除此項">
         ×
       </button>
     </div>

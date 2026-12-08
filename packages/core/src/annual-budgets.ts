@@ -1340,9 +1340,10 @@ export async function getTaxEstimateData(
   const pref = existing ?? latestProfile;
 
   const autoSyncIncome = true;
+  const annualTaxExemptMinor = comp.annualTaxExemptPayrollMinor ?? comp.annualPensionSelfMinor;
   const taxablePayrollGrossMinor =
-    comp.annualPayrollGrossMinor > comp.annualPensionSelfMinor
-      ? comp.annualPayrollGrossMinor - comp.annualPensionSelfMinor
+    comp.annualPayrollGrossMinor > annualTaxExemptMinor
+      ? comp.annualPayrollGrossMinor - annualTaxExemptMinor
       : comp.annualPayrollGrossMinor;
   const grossIncomeMinor = taxablePayrollGrossMinor;
   const bonusIncomeMinor = comp.annualBonusMinor;

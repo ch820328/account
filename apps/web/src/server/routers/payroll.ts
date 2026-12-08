@@ -18,6 +18,7 @@ const lineInput = z.object({
   name: z.string().min(1).max(80),
   kind: z.enum(PAYROLL_LINE_KINDS),
   amount: decimal,
+  taxExempt: z.boolean().optional().default(false),
   categoryId: z.string().uuid().optional(),
 });
 
@@ -158,6 +159,7 @@ export const payrollRouter = router({
             name: line.name,
             kind: line.kind,
             amountMinor: fromDecimal(line.amount, currency).amount,
+            taxExempt: line.taxExempt ?? false,
             sortOrder: i,
             categoryId: line.categoryId,
           })),
@@ -209,6 +211,7 @@ export const payrollRouter = router({
               name: line.name,
               kind: line.kind,
               amountMinor: fromDecimal(line.amount, existing.currency).amount,
+              taxExempt: line.taxExempt ?? false,
               sortOrder: i,
               categoryId: line.categoryId,
             })),
