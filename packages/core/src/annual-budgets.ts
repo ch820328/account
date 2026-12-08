@@ -1560,7 +1560,7 @@ export async function getTaxWorkspaceData(
   const startOfYear = new Date(Date.UTC(year - 1, 11, 31, 16, 0, 0));
   const endOfYear = new Date(Date.UTC(year, 11, 31, 16, 0, 0));
 
-  const [comp, ruleVersions, mortgageDetails, multiYearForecast, expenseRows, yearBudgetRows, scheduledExpensesData] = await Promise.all([
+  const [comp, ruleVersions, mortgageDetails, multiYearForecast, expenseRows, scheduledExpensesData] = await Promise.all([
     getAnnualTotalCompensation(db, userId, year),
     listTaiwanTaxRuleVersions(db),
     estimateAnnualMortgageInterestDetails(db, userId, year),
@@ -1585,22 +1585,21 @@ export async function getTaxWorkspaceData(
         ),
       )
       .orderBy(desc(transactions.occurredAt)),
-    db
-      .select({
-        id: annualBudgets.id,
-        name: annualBudgets.name,
-        annualAmountMinor: annualBudgets.annualAmountMinor,
-        targetMonths: annualBudgets.targetMonths,
-      })
-      .from(annualBudgets)
-      .where(and(eq(annualBudgets.userId, userId), eq(annualBudgets.year, year))),
     getTaxScheduledExpenseOptions(db, userId, year),
   ]);
 
   const taxEstimate = await getTaxEstimateData(db, userId, year, comp, ruleVersions);
 
-  const findBudget = (kw: string) =>
-    yearBudgetRows.find((b) => b.name.includes(kw)) ?? null;
+  const findBudget = (kw: string) => {
+    const found = scheduledExpensesData.items.find((b) => b.name.includes(kw));
+    if (!found) return null;
+    return {
+      id: found.id,
+      name: found.name,
+      annualAmountMinor: found.twdAnnualMinor,
+      targetMonths: found.targetMonths,
+    };
+  };
   const linkedTaxBudgets = {
     house: findBudget("房屋稅"),
     land: findBudget("地價稅"),
@@ -1742,15 +1741,32 @@ export async function getTaxScheduledExpenseOptions(
     return { items: [], amountById: {}, canonicalIdMap: {}, sourceYear: targetYear };
   }
 
-  // Pick targetYear if populated; otherwise fall back to the latest year <= targetYear (or latest available year)
-  const years = Array.from(new Set(allRows.map((r) => r.year))).sort((a, b) => a - b);
-  let sourceYear = targetYear;
-  if (!years.includes(targetYear)) {
-    const prior = years.filter((y) => y <= targetYear);
-    sourceYear = prior.length > 0 ? prior[prior.length - 1]! : years[years.length - 1]!;
+  // Standing scheduled expenses apply across ALL years (excluding year-specific income tax entries).
+  // Group by item name: prefer `targetYear` if explicitly overridden, else latest year <= targetYear, else latest year.
+  const standingRows = allRows.filter(
+    (r) => !r.name.includes("綜合所得稅") && !r.name.includes("綜所稅"),
+  );
+  const byNameGroups = new Map<string, typeof standingRows>();
+  for (const r of standingRows) {
+    const key = r.name.trim();
+    const list = byNameGroups.get(key);
+    if (list) list.push(r);
+    else byNameGroups.set(key, [r]);
   }
 
-  const displayRows = allRows.filter((r) => r.year === sourceYear);
+  const displayRows: typeof standingRows = [];
+  for (const group of byNameGroups.values()) {
+    const exact = group.find((r) => r.year === targetYear);
+    if (exact) {
+      displayRows.push(exact);
+    } else {
+      const sorted = [...group].sort((a, b) => a.year - b.year);
+      const prior = sorted.filter((r) => r.year <= targetYear);
+      displayRows.push(prior.length > 0 ? prior[prior.length - 1]! : sorted[sorted.length - 1]!);
+    }
+  }
+
+  const sourceYear = targetYear;
   const toTwd = (amt: bigint, curRaw: string | null) => {
     const cur = (curRaw || "TWD").toUpperCase();
     return cur === "TWD" ? amt : toBaseMinor(amt, cur, "TWD", rates);
