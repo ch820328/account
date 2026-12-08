@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { keepPreviousData } from "@tanstack/react-query";
 import {
-  calculateAllOtherTaxes,
   calculateTaiwanTax,
   createDefaultDeductionConfig,
   createDefaultOtherTaxesConfig,
@@ -367,11 +366,6 @@ export default function TaxCalculatorPage() {
   const otherTaxesConfig: TaiwanOtherTaxesConfig =
     deductionConfig.otherTaxes ?? createDefaultOtherTaxesConfig();
 
-  const otherTaxesSummary = useMemo(
-    () => calculateAllOtherTaxes(otherTaxesConfig, targetYear),
-    [otherTaxesConfig, targetYear],
-  );
-
   const syncOtherTaxMutation = trpc.annualBudgets.syncOtherTaxesToBudget.useMutation({
     onSuccess: async (res) => {
       await Promise.all([
@@ -554,121 +548,6 @@ export default function TaxCalculatorPage() {
           >
             財政部試算核對 ↗
           </a>
-        </div>
-      </div>
-
-      {/* Annual All-Taxes Calendar Overview */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-          gap: 10,
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => setActiveTaxTab("vehicle")}
-          className="ff3-card"
-          style={{
-            padding: "11px 14px",
-            margin: 0,
-            textAlign: "left",
-            cursor: "pointer",
-            borderLeft: "3px solid #38bdf8",
-            background: activeTaxTab === "vehicle" ? "rgba(56, 189, 248, 0.08)" : undefined,
-          }}
-        >
-          <div style={{ fontSize: 11, color: "#7dd3fc", fontWeight: 700 }}>4 月 · 牌照稅 ＋ 7 月 · 燃料費</div>
-          <div style={{ fontSize: 16, fontWeight: 800, fontFamily: "monospace", marginTop: 4, color: "#f8fafc" }}>
-            ${(otherTaxesSummary.totalLicenseTaxTwd + otherTaxesSummary.totalFuelFeeTwd).toLocaleString()}
-          </div>
-          <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2 }}>
-            牌照 ${otherTaxesSummary.totalLicenseTaxTwd.toLocaleString()} · 燃料 ${otherTaxesSummary.totalFuelFeeTwd.toLocaleString()}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTaxTab("income")}
-          className="ff3-card"
-          style={{
-            padding: "11px 14px",
-            margin: 0,
-            textAlign: "left",
-            cursor: "pointer",
-            borderLeft: "3px solid #fbbf24",
-            background: activeTaxTab === "income" ? "rgba(245, 158, 11, 0.08)" : undefined,
-          }}
-        >
-          <div style={{ fontSize: 11, color: "#fcd34d", fontWeight: 700 }}>
-            {rules.filingYear}/05 · 綜合所得稅（{targetYear}所得）
-          </div>
-          <div
-            style={{
-              fontSize: 16,
-              fontWeight: 800,
-              fontFamily: "monospace",
-              marginTop: 4,
-              color: liveCalc.refundMinor > 0n ? "#34d399" : "#fbbf24",
-            }}
-          >
-            {liveCalc.refundMinor > 0n
-              ? `退 +${fmt(liveCalc.refundMinor, currency)}`
-              : fmt(liveCalc.taxDueMinor, currency)}
-          </div>
-          <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2 }}>
-            應納 {fmt(liveCalc.calculatedTaxMinor, currency)} · {liveCalc.appliedDeductionMethod === "itemized" ? "採列舉" : "採標準"}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTaxTab("property")}
-          className="ff3-card"
-          style={{
-            padding: "11px 14px",
-            margin: 0,
-            textAlign: "left",
-            cursor: "pointer",
-            borderLeft: "3px solid #34d399",
-            background: activeTaxTab === "property" ? "rgba(16, 185, 129, 0.08)" : undefined,
-          }}
-        >
-          <div style={{ fontSize: 11, color: "#6ee7b7", fontWeight: 700 }}>5 月 · 房屋稅 ＋ 11 月 · 地價稅</div>
-          <div style={{ fontSize: 16, fontWeight: 800, fontFamily: "monospace", marginTop: 4, color: "#f8fafc" }}>
-            ${(otherTaxesSummary.totalHouseTaxTwd + otherTaxesSummary.totalLandTaxTwd).toLocaleString()}
-          </div>
-          <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2 }}>
-            房屋 ${otherTaxesSummary.totalHouseTaxTwd.toLocaleString()} · 地價 ${otherTaxesSummary.totalLandTaxTwd.toLocaleString()}
-          </div>
-        </button>
-
-        <div
-          className="ff3-card"
-          style={{
-            padding: "11px 14px",
-            margin: 0,
-            borderLeft: "3px solid #a78bfa",
-          }}
-        >
-          <div style={{ fontSize: 11, color: "#c4b5fd", fontWeight: 700 }}>
-            ● {targetYear} 年度總稅負（所得應納＋財產車稅）
-          </div>
-          <div style={{ fontSize: 16, fontWeight: 900, fontFamily: "monospace", marginTop: 4, color: "#e2e8f0" }}>
-            $
-            {(
-              Math.round(Number(liveCalc.calculatedTaxMinor) / 100) +
-              otherTaxesSummary.totalOtherTaxesTwd
-            ).toLocaleString()}
-          </div>
-          <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2 }}>
-            平均每月稅金負擔 $
-            {Math.round(
-              (Math.round(Number(liveCalc.calculatedTaxMinor) / 100) +
-                otherTaxesSummary.totalOtherTaxesTwd) /
-                12,
-            ).toLocaleString()}
-          </div>
         </div>
       </div>
 
