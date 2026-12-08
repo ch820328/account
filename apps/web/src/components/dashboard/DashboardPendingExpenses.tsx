@@ -245,7 +245,7 @@ export function DashboardPendingExpenses({
               </div>
             </div>
 
-            {/* Middle row: Category & Account Hint */}
+            {/* Bottom row: Accrual or Default Account Hint */}
             <div
               style={{
                 fontSize: 10.5,
@@ -256,15 +256,6 @@ export function DashboardPendingExpenses({
                 width: "100%",
               }}
             >
-              <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {item.parentCategoryName ? (
-                  <span style={{ color: "#fbbf24", opacity: 0.9 }}>
-                    {item.parentCategoryName} · {item.categoryName}
-                  </span>
-                ) : (
-                  <span>{item.categoryName || "未分類"}</span>
-                )}
-              </div>
               {item.accrualEstimation ? (
                 <div style={{ color: "#38bdf8", fontWeight: 600, fontSize: 10, display: "flex", alignItems: "center", gap: 4 }}>
                   <span style={{ color: "#38bdf8" }}>●</span> 累計 {item.accrualEstimation.daysSinceLast} 天（{item.accrualEstimation.lastEndDate.slice(5)} 至今 · 日均 ${item.accrualEstimation.dailyRate}）

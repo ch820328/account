@@ -227,8 +227,7 @@ export function SkeletonDashboard() {
                 <Skeleton width={76} height={15} />
                 <Skeleton width={56} height={16} />
               </div>
-              <Skeleton width="68%" height={11} />
-              <Skeleton width="55%" height={11} />
+              <Skeleton width="62%" height={11} />
             </div>
           ))}
         </div>
