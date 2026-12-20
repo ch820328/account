@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { fmt } from "@/lib/format";
+import { fmt, fmtCompact } from "@/lib/format";
+import { sankeyRibbonPath } from "@/lib/charts";
 
 export type BudgetPoolKey = "salary" | "bonus" | "stock";
 
@@ -38,35 +39,6 @@ export interface BudgetPoolSankeyProps {
   categories: SankeyCategoryFlow[];
   bonusItems: SankeyPoolItem[];
   stockItems: SankeyPoolItem[];
-}
-
-function fmtCompact(minor: bigint): string {
-  const v = Math.round(Number(minor) / 100);
-  const abs = Math.abs(v);
-  const sign = v < 0 ? "-" : "";
-  if (abs >= 10000) {
-    const wan = abs / 10000;
-    return `${sign}$${wan >= 100 ? Math.round(wan) : wan.toFixed(1).replace(/\.0$/, "")}萬`;
-  }
-  return `${sign}$${abs.toLocaleString()}`;
-}
-
-function sankeyRibbonPath(
-  x0: number,
-  y0Top: number,
-  y0Bot: number,
-  x1: number,
-  y1Top: number,
-  y1Bot: number,
-): string {
-  const mx = (x0 + x1) / 2;
-  return [
-    `M ${x0} ${y0Top}`,
-    `C ${mx} ${y0Top}, ${mx} ${y1Top}, ${x1} ${y1Top}`,
-    `L ${x1} ${y1Bot}`,
-    `C ${mx} ${y1Bot}, ${mx} ${y0Bot}, ${x0} ${y0Bot}`,
-    "Z",
-  ].join(" ");
 }
 
 const POOL_META: Record<

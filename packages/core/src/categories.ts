@@ -87,7 +87,7 @@ export const TAIWAN_MERCHANT_RULES: MerchantClassificationRule[] = [
       "youtubepremium", "youtube premium", "netflix", "spotify", "disney", "disney+",
       "apple.com/bill", "icloud", "itunes", "google storage", "google one", "digitalocean", "cloudflare",
       "chatgpt", "openai", "claude", "anthropic", "github", "cursor", "adobe", "jetbrains",
-      "steam", "playstation", "nintendo", "xbox", "midjourney", "notion",
+      "midjourney", "notion",
       "costco 會員", "會員費", "年費", "健身工廠", "world gym", "會員"
     ],
     targetCategories: ["數位訂閱", "軟體", "休閒娛樂", "樂"],
@@ -148,7 +148,7 @@ export const TAIWAN_MERCHANT_RULES: MerchantClassificationRule[] = [
     keywords: [
       "coupang", "酷澎", "momo", "富邦媒體", "蝦皮", "shopee", "pchome", "露天",
       "統康生活", "屈臣氏", "康是美", "寶雅", "無印良品", "muji", "隆洲實業", "生活工場", "大創",
-      "驚安殿堂", "唐吉訶德", "google store", "google*google store"
+      "驚安殿堂", "唐吉訶德"
     ],
     targetCategories: ["生活用品", "日常用品", "美妝保養", "衣"],
     categoryName: "生活用品",
@@ -200,6 +200,7 @@ export const TAIWAN_MERCHANT_RULES: MerchantClassificationRule[] = [
     keywords: [
       "go/massage", "idle obelisk", "dino dig", "webtoon", "overgeared", "google*overgeared",
       "eightyeightgam", "i wanna be", "google payment corp", "polnav", "91app-swag", "swag",
+      "google store", "google*google store", "nintendo", "steam", "playstation", "xbox",
       "威秀", "國賓", "秀泰", "影城"
     ],
     targetCategories: ["休閒娛樂", "旅遊", "樂"],

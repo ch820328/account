@@ -1,8 +1,9 @@
 "use client";
 
 import { AmountInput } from "@/components/AmountInput";
-import { fmt } from "@/lib/format";
+import { fmt, toErrorMessage } from "@/lib/format";
 import { TAIWAN_BANKS } from "@/lib/banks";
+import { parseTaipeiDateNoon, taipeiDateIso, todayIso } from "@/lib/labels";
 import { trpc } from "@/lib/trpc";
 import { toDecimalString } from "@acc/money";
 import Link from "next/link";
@@ -48,31 +49,9 @@ export interface GroupedAccount {
   foreignEquivalentBaseMinor: bigint;
 }
 
-export function parseErrorMessage(err: any): string {
-  const msg = err.message || String(err);
-  try {
-    if (msg.startsWith("[") && msg.endsWith("]")) {
-      const parsed = JSON.parse(msg);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const first = parsed[0];
-        const fieldNameMap: Record<string, string> = {
-          name: "名稱",
-          currency: "幣別",
-          openingBalance: "目前餘額",
-          bankCode: "銀行代碼",
-          accountNumber: "銀行帳號",
-        };
-        const path = first.path?.[0];
-        const field = fieldNameMap[path] || path || "";
-        const m = first.message;
-        if (m.includes("at least 1 character") || m.includes("Required")) {
-          return `${field || "欄位"}不能為空`;
-        }
-        return `${field ? field + "：" : ""}${m}`;
-      }
-    }
-  } catch { }
-  return msg;
+/** Alias for shared `toErrorMessage` kept for backwards compatibility with `/accounts`. */
+export function parseErrorMessage(err: unknown): string {
+  return toErrorMessage(err);
 }
 
 export function getAccountMeta(a: AccountRow, omitBank = false) {
@@ -399,7 +378,7 @@ export function CreditCardStatement({
 
   const [fromAccountId, setFromAccountId] = useState("");
   const [repayAmount, setRepayAmount] = useState("");
-  const [repayDate, setRepayDate] = useState(new Date().toISOString().slice(0, 10));
+  const [repayDate, setRepayDate] = useState(todayIso);
   const [error, setError] = useState<string | null>(null);
   const [openCycle, setOpenCycle] = useState<"current" | "unbilled" | null>(null);
 
@@ -445,7 +424,7 @@ export function CreditCardStatement({
         transferAccountId: accountId,
         amount: repayAmount,
         currency,
-        occurredAt: new Date(repayDate),
+        occurredAt: parseTaipeiDateNoon(repayDate),
         note: `結清信用卡帳單 (${currentStatement.statementName})`,
       },
       {
@@ -467,7 +446,7 @@ export function CreditCardStatement({
     amountMinor: bigint;
     type: string;
   }) => {
-    const dateStr = typeof t.occurredAt === "string" ? t.occurredAt.slice(0, 10) : new Date(t.occurredAt).toISOString().slice(0, 10);
+    const dateStr = taipeiDateIso(t.occurredAt);
     const isIncome = t.type === "income";
     return (
       <div

@@ -7,9 +7,9 @@ import { fmt } from "@/lib/format";
 import { Amount } from "@/components/Amount";
 import { CategoryOptions } from "@/components/CategoryOptions";
 import { CategoryPickerModal } from "@/components/CategoryPickerModal";
-import { EditTransactionModal } from "@/components/credit/EditCreditTransactionModal";
+import { EditTransactionModal, type EditableTransaction } from "@/components/credit/EditCreditTransactionModal";
 import { partitionRefundedCreditPairs } from "@/lib/credit-refunds";
-import type { TransactionRow } from "@/components/TransactionList";
+import { accountingMonthForIso } from "@/lib/labels";
 
 export interface UpcomingBillItem {
   date: string;
@@ -19,6 +19,8 @@ export interface UpcomingBillItem {
   currency: string;
   note?: string;
   paid?: boolean;
+  loanScheduleId?: string;
+  transferAccountId?: string;
 }
 
 export interface PendingBudgetItem {
@@ -108,6 +110,8 @@ export function DashboardStatDetailModal({
   onChanged,
 }: DashboardStatDetailModalProps) {
   const utils = trpc.useUtils();
+  const assumptionsQuery = trpc.budgets.getCompensationAssumptions.useQuery();
+  const paydayDay = assumptionsQuery.data?.paydayDay ?? 25;
   const [activeTab, setActiveTab] = useState<StatModalType>(initialType);
   const [expenseFilter, setExpenseFilter] = useState<"all" | "credit" | "bank">("all");
   const [unscheduledCatFilter, setUnscheduledCatFilter] = useState<string | null>(null);
@@ -117,7 +121,7 @@ export function DashboardStatDetailModal({
     categoryId: string | null;
     note: string;
   } | null>(null);
-  const [editingTx, setEditingTx] = useState<TransactionRow | null>(null);
+  const [editingTx, setEditingTx] = useState<EditableTransaction | null>(null);
 
   // Sync tab with initialType when reopened
   useEffect(() => {
@@ -140,7 +144,7 @@ export function DashboardStatDetailModal({
 
   // Query categories
   const categoriesQuery = trpc.categories.list.useQuery(undefined, { enabled: isOpen });
-  const allCategories = categoriesQuery.data ?? [];
+  const allCategories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
 
   // Query active FX rates
   const fxRatesQuery = trpc.accounts.activeFxRates.useQuery(undefined, {
@@ -184,11 +188,17 @@ export function DashboardStatDetailModal({
   const upcomingBillsQuery = trpc.transactions.upcoming.useQuery(undefined, {
     enabled: isOpen && activeTab === "expected_expense",
   });
+  const modalAccountsQuery = trpc.accounts.list.useQuery(undefined, {
+    enabled: isOpen && activeTab === "expected_expense",
+    staleTime: 5 * 60_000,
+  });
 
   // Query pending monthly budget items
-  const currentMonthNum = Number((selectedMonth || "2026-09").split("-")[1] || 9);
+  const selectedParts = (selectedMonth || "2026-09").split("-");
+  const currentYearNum = Number(selectedParts[0]) || undefined;
+  const currentMonthNum = Number(selectedParts[1] || 9);
   const pendingBudgetsQuery = trpc.annualBudgets.pendingMonthlyItems.useQuery(
-    { month: currentMonthNum },
+    { year: currentYearNum, month: currentMonthNum },
     { enabled: isOpen && activeTab === "expected_expense" }
   );
 
@@ -199,6 +209,7 @@ export function DashboardStatDetailModal({
         expensesQuery.refetch(),
         utils.transactions.monthCategories.invalidate(),
         utils.transactions.monthlyBreakdown.invalidate(),
+        utils.transactions.accountFlowSummary.invalidate(),
         utils.transactions.list.invalidate(),
         utils.budgets.list.invalidate(),
       ]);
@@ -619,7 +630,7 @@ export function DashboardStatDetailModal({
                     note: t.note || t.statementSummary || "消費紀錄",
                   })
                 }
-                onEdit={(t) => setEditingTx(t as unknown as TransactionRow)}
+                onEdit={(t) => setEditingTx(t)}
               />
 
               {/* Cancelled / Refunded Credit Card Pairs (kept in DB for CSV dedup, excluded from totals) */}
@@ -787,7 +798,7 @@ export function DashboardStatDetailModal({
                         note: t.note || "消費紀錄",
                       })
                     }
-                    onEdit={(t) => setEditingTx(t as unknown as TransactionRow)}
+                    onEdit={(t) => setEditingTx(t)}
                   />
                 )}
               </div>
@@ -797,11 +808,21 @@ export function DashboardStatDetailModal({
           {/* TAB 2: EXPECTED EXPENSE (預期開銷與預算) */}
           {activeTab === "expected_expense" && (() => {
             const rawUpcoming = (upcomingBillsQuery.data ?? []) as UpcomingBillItem[];
-            const expenseBills = rawUpcoming.filter(
-              (b) => (b.kind === "expense" || b.kind === "transfer") && !b.paid
+            const loanAccIds = new Set(
+              (modalAccountsQuery.data ?? [])
+                .filter((a) => a.type === "loan")
+                .map((a) => a.id),
             );
-            const thisMonthBills = expenseBills.filter((b) => b.date.startsWith(selectedMonth));
-            const nextMonthBills = expenseBills.filter((b) => !b.date.startsWith(selectedMonth));
+            const expenseBills = rawUpcoming.filter((b) => {
+              if (b.paid) return false;
+              if (b.kind === "expense") return true;
+              if (b.kind === "transfer") {
+                return Boolean(b.loanScheduleId) || Boolean(b.transferAccountId && loanAccIds.has(b.transferAccountId));
+              }
+              return false;
+            });
+            const thisMonthBills = expenseBills.filter((b) => accountingMonthForIso(b.date, paydayDay) === selectedMonth);
+            const nextMonthBills = expenseBills.filter((b) => accountingMonthForIso(b.date, paydayDay) !== selectedMonth);
             const pendingBudgets = (pendingBudgetsQuery.data?.items ?? []) as PendingBudgetItem[];
 
             const thisMonthBillsTotalMinor = thisMonthBills.reduce((acc, b) => acc + BigInt(b.amountMinor), 0n);
@@ -1067,7 +1088,7 @@ export function DashboardStatDetailModal({
                           <span>●</span> 本月實領收入淨額（發薪日待入帳）
                         </div>
                         <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
-                          儀表板依實領金額（Net Pay）計入本月可支配收入，避免總額造成收支與可支配資金之誤會。
+                          收支看板依實領金額（Net Pay）計入本月可支配收入，避免總額造成收支與可支配資金之誤會。
                         </div>
                       </div>
                       <div style={{ fontSize: 26, fontWeight: 800, color: "#10b981", fontFamily: "var(--font-mono, monospace)" }}>
@@ -1088,7 +1109,7 @@ export function DashboardStatDetailModal({
                         }}
                       >
                         <div style={{ background: "rgba(16, 185, 129, 0.15)", padding: "8px 12px", borderRadius: 8, border: "1px solid rgba(16, 185, 129, 0.35)" }}>
-                          <div style={{ fontSize: 11, color: "#6ee7b7", fontWeight: 600 }}>實領入帳淨額（儀表板收入）</div>
+                          <div style={{ fontSize: 11, color: "#6ee7b7", fontWeight: 600 }}>實領入帳淨額（收支看板收入）</div>
                           <div style={{ fontSize: 16, fontWeight: 800, color: "#10b981", fontFamily: "monospace", marginTop: 2 }}>
                             {fmt(totalNet > 0n ? totalNet : totalProjectedIncomeMinor, baseCurrency)}
                           </div>
@@ -1112,7 +1133,7 @@ export function DashboardStatDetailModal({
 
                     <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 12, display: "flex", alignItems: "center", gap: 6, lineHeight: 1.5 }}>
                       <span>
-                        提醒：儀表板以「實領入帳金額」作為實質進帳收入。綜合所得稅年度申報與預估計算一律維持以「薪資應發總額」計算。
+                        提醒：收支看板以「實領入帳金額」作為實質進帳收入。綜合所得稅年度申報與預估計算一律維持以「薪資應發總額」計算。
                       </span>
                     </div>
                   </div>
@@ -1214,7 +1235,7 @@ export function DashboardStatDetailModal({
               {(() => {
                 const rawUpcoming = (upcomingBillsQuery.data ?? []) as UpcomingBillItem[];
                 const rsuBills = rawUpcoming.filter(
-                  (b) => b.kind === "rsu" && !b.paid && b.date.startsWith(selectedMonth)
+                  (b) => b.kind === "rsu" && !b.paid && accountingMonthForIso(b.date, paydayDay) === selectedMonth
                 );
                 if (rsuBills.length === 0) return null;
                 return (
@@ -1330,7 +1351,7 @@ export function DashboardStatDetailModal({
                     note: t.note || t.statementSummary || "消費紀錄",
                   })
                 }
-                onEdit={(t) => setEditingTx(t as unknown as TransactionRow)}
+                onEdit={(t) => setEditingTx(t)}
               />
             </div>
           )}

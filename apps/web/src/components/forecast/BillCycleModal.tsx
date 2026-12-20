@@ -110,9 +110,7 @@ export function BillCycleModal({
       if (nextStartDate) {
         setStartDate(nextStartDate);
       }
-      if (!endDate) {
-        setEndDate(todayIso());
-      }
+      setEndDate((prev) => prev || todayIso());
     }
   }, [nextStartDate, editingBillId, selectedBudgetId]);
 

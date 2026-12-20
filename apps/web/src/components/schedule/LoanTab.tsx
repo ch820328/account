@@ -438,7 +438,7 @@ function LoanItem({
       setAmortizationMethod(s.amortizationMethod ?? "flat");
       setRateMargin(s.rateMargin ?? "0");
       setSourceAccountId(s.sourceAccountId);
-      const graceTier = s.tiers.find((t) => (t as any).isGracePeriod);
+      const graceTier = s.tiers.find((t) => Boolean(t.isGracePeriod));
       setGracePeriods(graceTier ? String(graceTier.toPeriod) : "");
       setAdjustments(
         (s.adjustments || []).map((a) => ({

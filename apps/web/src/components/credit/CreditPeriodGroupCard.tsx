@@ -18,6 +18,7 @@ interface CreditPeriodGroupCardProps {
   isExpanded: boolean;
   onToggle: () => void;
   categories: CategoryLike[];
+  refundedTxIds?: Set<string>;
   onOpenPicker: (target: {
     id: string;
     categoryId: string | null;
@@ -33,6 +34,7 @@ export function CreditPeriodGroupCard({
   isExpanded,
   onToggle,
   categories,
+  refundedTxIds,
   onOpenPicker,
   onEdit,
   onDelete,
@@ -155,6 +157,7 @@ export function CreditPeriodGroupCard({
               group={group}
               badgeColor={period.badgeColor}
               categories={categories}
+              refundedTxIds={refundedTxIds}
               onOpenPicker={onOpenPicker}
               onEdit={onEdit}
               onDelete={onDelete}

@@ -14,18 +14,37 @@ import {
   attachments,
   type Database,
 } from "@acc/db";
-import { and, or, like, ilike, eq, asc, desc, gte, lt, inArray, isNotNull } from "drizzle-orm";
+import { and, or, like, ilike, eq, asc, desc, gte, lt, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
   calculateTaiwanTax,
   DEFAULT_TAIWAN_TAX_RULE_VERSIONS,
   normalizeDeductionConfig,
+  type PriorEmployerYearConfig,
   type TaiwanTaxBracket,
   type TaiwanTaxRuleSet,
 } from "./tax";
 import { calculateLoanPeriodPayment } from "./loan-payments";
-import { getAnnualTotalCompensation, getMultiYearCompensationForecast, sumPayrollLines } from "./payroll";
-import { getAccountBalances } from "./balances";
-import { getTaipeiDateIso, getTaipeiDateParts } from "./dates";
+import {
+  computeBonusWithholdingMinor,
+  getAnnualTotalCompensation,
+  getMultiYearCompensationForecast,
+  sumPayrollLines,
+} from "./payroll";
+import { getTaxEstimateData } from "./annual-budgets-tax";
+import {
+  DEFAULT_PAYDAY_DAY,
+  getAccountingDateParts,
+  getAccountingMonthBounds,
+  getAccountingMonthKey,
+  getAccountingYearBounds,
+  getTaipeiDateIso,
+  getTaipeiDateParts,
+  getTaipeiYearBounds,
+  getUserPaydayDay,
+  offsetMonthKey,
+  resolveAccountingYearProgress,
+} from "./dates";
+import { parseTargetMonths } from "./pillars";
 import { latestFxRates, fxRateToBase, toBaseMinor } from "./net-worth";
 
 export interface MonthlyAllocation {
@@ -39,6 +58,7 @@ export interface MonthlyAllocation {
   hasUnpaidCredit?: boolean;
   txDateNote?: string | null;
   transactionId?: string | null;
+  transactionIds?: string[];
 }
 
 export type FundingSource = "salary" | "bonus" | "stock";
@@ -227,6 +247,7 @@ export function calculateBudgetAllocations(params: {
   monthPaidStatus?: Map<number, boolean>;
   monthTxDateNotes?: Map<number, string | null>;
   monthTxIds?: Map<number, string | null>;
+  monthTxIdsList?: Map<number, string[]>;
   monthAllocationsMap?: Map<number, bigint>;
 }): {
   targetMonthsList: number[];
@@ -248,14 +269,12 @@ export function calculateBudgetAllocations(params: {
     monthPaidStatus,
     monthTxDateNotes,
     monthTxIds,
+    monthTxIdsList,
     monthAllocationsMap,
   } = params;
 
   const isFixedMonths = allocationType === "fixed_months";
-  const targetMonthsList = (targetMonthsStr || "")
-    .split(",")
-    .map((s) => parseInt(s.trim(), 10))
-    .filter((n) => !isNaN(n) && n >= 1 && n <= 12);
+  const targetMonthsList = parseTargetMonths(targetMonthsStr);
 
   // Calculate past actual spending and count future candidate months
   let actualSpentSoFar = 0n;
@@ -312,6 +331,7 @@ export function calculateBudgetAllocations(params: {
           hasUnpaidCredit: !isPaid,
           txDateNote: monthTxDateNotes?.get(m) ?? null,
           transactionId: monthTxIds?.get(m) ?? null,
+          transactionIds: monthTxIdsList?.get(m) ?? (monthTxIds?.get(m) ? [monthTxIds.get(m)!] : []),
         });
       } else if (isTarget || scheduledAllocation > 0n) {
         months.push({
@@ -372,6 +392,7 @@ export function calculateBudgetAllocations(params: {
           hasUnpaidCredit: !isPaid,
           txDateNote: monthTxDateNotes?.get(m) ?? null,
           transactionId: monthTxIds?.get(m) ?? null,
+          transactionIds: monthTxIdsList?.get(m) ?? (monthTxIds?.get(m) ? [monthTxIds.get(m)!] : []),
         });
       } else {
         months.push({
@@ -407,7 +428,8 @@ export function prorateTransactionByPeriod(
   txAmountMinor: bigint,
   startStr: string,
   endStr: string,
-  targetYear: number
+  targetYear: number,
+  paydayDay: number = DEFAULT_PAYDAY_DAY,
 ): Map<number, bigint> {
   const result = new Map<number, bigint>();
   const [sYear, sMonth, sDay] = startStr.split("-").map(Number);
@@ -425,8 +447,12 @@ export function prorateTransactionByPeriod(
   const monthDays = new Map<number, number>();
 
   for (let m = 1; m <= 12; m++) {
-    const monthStart = new Date(Date.UTC(targetYear, m - 1, 1));
-    const monthEnd = new Date(Date.UTC(targetYear, m, 0)); // last day of month m
+    const monthKey = `${targetYear}-${String(m).padStart(2, "0")}`;
+    const { start, end } = getAccountingMonthBounds(monthKey, paydayDay);
+    const sp = getTaipeiDateParts(start);
+    const ep = getTaipeiDateParts(end);
+    const monthStart = new Date(Date.UTC(sp.year, sp.month - 1, sp.day));
+    const monthEnd = new Date(Date.UTC(ep.year, ep.month - 1, ep.day) - ONE_DAY_MS);
 
     const overlapStart = Math.max(startDate.getTime(), monthStart.getTime());
     const overlapEnd = Math.min(endDate.getTime(), monthEnd.getTime());
@@ -462,13 +488,11 @@ export async function computeAnnualBudgetList(
   safeToSpendSummary: SafeToSpendSummary;
   majorCategoryEnvelopes: MajorCategoryEnvelopeData[];
 }> {
-  const now = new Date();
-  const isCurrentYear = targetYear === now.getFullYear();
-  const currentMonthIdx = isCurrentYear
-    ? now.getMonth() + 1
-    : targetYear < now.getFullYear()
-      ? 13
-      : 1;
+  const paydayDay = await getUserPaydayDay(db, userId);
+  const { accountingNow, isCurrentYear, currentMonthIdx } = resolveAccountingYearProgress(
+    targetYear,
+    paydayDay,
+  );
 
   // 1. Fetch user accounts and all annual budgets
   const [allAccounts, rates] = await Promise.all([
@@ -537,10 +561,11 @@ export async function computeAnnualBudgetList(
     })
     .map((r) => ({ ...r, year: targetYear }));
 
-  // 2. Fetch all expense transactions for this year (aligned to Taiwan UTC+8: 2026-01-01 00:00:00 = 2025-12-31 16:00:00 UTC)
-  // Also include credit transactions whose statementMonth belongs to this year
-  const startOfYear = new Date(Date.UTC(targetYear - 1, 11, 31, 16, 0, 0));
-  const endOfYear = new Date(Date.UTC(targetYear, 11, 31, 16, 0, 0));
+  // 2. Fetch all expense transactions for this year (payday-anchored accounting year from 2026-12-25 onward)
+  // Also include credit transactions whose statementMonth belongs to this year,
+  // and period-tagged bills (`[計費區間: ...]`) paid up to ~100 days after year-end for retroactive proration.
+  const { start: startOfYear, end: endOfYear } = getAccountingYearBounds(targetYear, paydayDay);
+  const periodLookaheadEnd = new Date(endOfYear.getTime() + 100 * 86_400_000);
 
   const yearTxs = await db
     .select({
@@ -563,19 +588,33 @@ export async function computeAnnualBudgetList(
     .where(
       and(
         eq(transactions.userId, userId),
+        isNull(transactions.deletedAt),
         or(
           eq(transactions.type, "expense"),
           eq(transactions.source, "loan"),
           isNotNull(transactions.loanPaymentScheduleId),
           ilike(transactions.note, "%房貸%"),
           ilike(transactions.note, "%新青安%"),
-          ilike(transactions.note, "%華南%")
         ),
         or(
-          and(gte(transactions.occurredAt, startOfYear), lt(transactions.occurredAt, endOfYear)),
-          like(transactions.statementMonth, `${targetYear}-%`)
-        )
-      )
+          like(transactions.statementMonth, `${targetYear}-%`),
+          and(
+            or(isNull(transactions.statementMonth), eq(transactions.statementMonth, "")),
+            gte(transactions.occurredAt, startOfYear),
+            lt(transactions.occurredAt, endOfYear),
+          ),
+          and(
+            or(
+              ilike(transactions.note, "%[計費區間:%"),
+              ilike(transactions.note, "%[計費週期:%"),
+              ilike(transactions.note, "%[期間:%"),
+              ilike(transactions.note, "%[週期:%"),
+            ),
+            gte(transactions.occurredAt, startOfYear),
+            lt(transactions.occurredAt, periodLookaheadEnd),
+          ),
+        ),
+      ),
     );
 
   const allCats = await db.select().from(categories).where(eq(categories.userId, userId));
@@ -603,6 +642,13 @@ export async function computeAnnualBudgetList(
     const monthPaidStatus = new Map<number, boolean>();
     const monthTxDateNotes = new Map<number, string | null>();
     const monthTxIds = new Map<number, string | null>();
+    const monthTxIdsList = new Map<number, string[]>();
+    const addMonthTxId = (monthNum: number, id: string) => {
+      monthTxIds.set(monthNum, id);
+      const arr = monthTxIdsList.get(monthNum) ?? [];
+      if (!arr.includes(id)) arr.push(id);
+      monthTxIdsList.set(monthNum, arr);
+    };
 
     for (let m = 1; m <= 12; m++) {
       monthActuals.set(m, 0n);
@@ -613,20 +659,25 @@ export async function computeAnnualBudgetList(
     for (const tx of yearTxs) {
       const acc = accMap.get(tx.accountId);
       const isCredit = acc?.type === "credit";
+      const explicitPeriod = extractBillingPeriodFromNote(tx.note);
       let m: number;
       let txDateNote: string | null = null;
-      const taiwanEpoch = new Date(tx.occurredAt).getTime() + 8 * 3600 * 1000;
-      const occurredDate = new Date(taiwanEpoch);
-      const occurredMonth = occurredDate.getUTCMonth() + 1;
-      const occurredDay = occurredDate.getUTCDate();
+      const calParts = getTaipeiDateParts(tx.occurredAt);
+      const acctParts = getAccountingDateParts(tx.occurredAt, paydayDay);
+      const occurredMonth = acctParts.month;
 
-      if (isCredit && tx.statementMonth && tx.statementMonth.startsWith(`${targetYear}-`)) {
+      if (explicitPeriod) {
+        // Period-prorated bills can be paid in the following year and still cover targetYear
+        m = occurredMonth;
+      } else if (isCredit && tx.statementMonth) {
+        if (!tx.statementMonth.startsWith(`${targetYear}-`)) continue;
         m = parseInt(tx.statementMonth.slice(5), 10);
       } else {
+        if (acctParts.year !== targetYear) continue;
         m = occurredMonth;
       }
       if (isCredit) {
-        txDateNote = `${occurredMonth}/${occurredDay}刷卡`;
+        txDateNote = `${calParts.month}/${calParts.day}刷卡`;
       }
 
       const isMatch = matchAnnualBudgetTx(tx, budget, keywords, catMap);
@@ -660,7 +711,8 @@ export async function computeAnnualBudgetList(
             effectiveTxAmountMinor,
             periodMatch[1],
             periodMatch[2],
-            targetYear
+            targetYear,
+            paydayDay,
           );
           if (proratedMap.size > 0) {
             for (const [monthNum, amount] of proratedMap.entries()) {
@@ -672,7 +724,7 @@ export async function computeAnnualBudgetList(
               if (txDateNote) {
                 monthTxDateNotes.set(monthNum, txDateNote);
               }
-              monthTxIds.set(monthNum, tx.id);
+              addMonthTxId(monthNum, tx.id);
             }
           } else {
             monthActuals.set(m, (monthActuals.get(m) ?? 0n) + effectiveTxAmountMinor);
@@ -683,7 +735,7 @@ export async function computeAnnualBudgetList(
             if (txDateNote) {
               monthTxDateNotes.set(m, txDateNote);
             }
-            monthTxIds.set(m, tx.id);
+            addMonthTxId(m, tx.id);
           }
         } else {
           monthActuals.set(m, (monthActuals.get(m) ?? 0n) + effectiveTxAmountMinor);
@@ -694,7 +746,7 @@ export async function computeAnnualBudgetList(
           if (txDateNote) {
             monthTxDateNotes.set(m, txDateNote);
           }
-          monthTxIds.set(m, tx.id);
+          addMonthTxId(m, tx.id);
         }
       }
     }
@@ -710,6 +762,7 @@ export async function computeAnnualBudgetList(
       monthPaidStatus,
       monthTxDateNotes,
       monthTxIds,
+      monthTxIdsList,
     });
 
     const fxRateStr = fxRateToBase(itemCurrency, "TWD", rates);
@@ -824,6 +877,7 @@ export async function computeAnnualBudgetList(
           baseRate,
           targetYear,
           month: m,
+          paydayDay,
         });
         monthAllocMap.set(m, paymentRes.amountMinor);
         annualLoanAmountMinor += paymentRes.amountMinor;
@@ -868,9 +922,14 @@ export async function computeAnnualBudgetList(
         }
 
         if (matchesThisLoan) {
-          const d = new Date(new Date(tx.occurredAt).getTime() + 8 * 3600 * 1000);
-          const m = d.getUTCMonth() + 1;
-          if (tx.type === "transfer" || !monthHasRecords.get(m)) {
+          const acctParts = getAccountingDateParts(tx.occurredAt, paydayDay);
+          if (acctParts.year !== targetYear) continue;
+          const m = acctParts.month;
+          if (tx.type === "transfer") {
+            monthActuals.set(m, (monthActuals.get(m) ?? 0n) + tx.amountMinor);
+            monthHasRecords.set(m, true);
+            monthTxIds.set(m, tx.id);
+          } else if (!monthHasRecords.get(m)) {
             monthActuals.set(m, tx.amountMinor);
             monthHasRecords.set(m, true);
             monthTxIds.set(m, tx.id);
@@ -952,6 +1011,13 @@ export async function computeAnnualBudgetList(
     const monthPaidStatus = new Map<number, boolean>();
     const monthTxDateNotes = new Map<number, string | null>();
     const monthTxIds = new Map<number, string | null>();
+    const monthTxIdsList = new Map<number, string[]>();
+    const addMonthTxId = (monthNum: number, id: string) => {
+      monthTxIds.set(monthNum, id);
+      const arr = monthTxIdsList.get(monthNum) ?? [];
+      if (!arr.includes(id)) arr.push(id);
+      monthTxIdsList.set(monthNum, arr);
+    };
     let totalActualTaxMinor = 0n;
     for (const m of existingTaxItem.months) {
       monthActuals.set(m.month, m.actualMinor);
@@ -1004,6 +1070,13 @@ export async function computeAnnualBudgetList(
     const monthPaidStatus = new Map<number, boolean>();
     const monthTxDateNotes = new Map<number, string | null>();
     const monthTxIds = new Map<number, string | null>();
+    const monthTxIdsList = new Map<number, string[]>();
+    const addMonthTxId = (monthNum: number, id: string) => {
+      monthTxIds.set(monthNum, id);
+      const arr = monthTxIdsList.get(monthNum) ?? [];
+      if (!arr.includes(id)) arr.push(id);
+      monthTxIdsList.set(monthNum, arr);
+    };
     for (let m = 1; m <= 12; m++) {
       monthActuals.set(m, 0n);
       monthHasRecords.set(m, false);
@@ -1101,7 +1174,7 @@ export async function computeAnnualBudgetList(
   const isLeap = (targetYear % 4 === 0 && targetYear % 100 !== 0) || (targetYear % 400 === 0);
   const daysInYear = isLeap ? 366 : 365;
 
-  const taiwanNow = new Date(now.getTime() + 8 * 3600 * 1000);
+  const taiwanNow = new Date(Date.now() + 8 * 3600 * 1000);
   const currentCalendarYear = taiwanNow.getUTCFullYear();
 
   let elapsedDays = daysInYear;
@@ -1207,1205 +1280,363 @@ export async function computeAnnualBudgetList(
 }
 
 /**
- * Loads all time-versioned Taiwan tax rule sets from `taiwan_tax_rule_versions`,
- * falling back to built-in official MOF versions if the table is empty.
+ * Identify whether an annual budget item is a metered utility (電費 / 水費 / 瓦斯費).
  */
-export async function listTaiwanTaxRuleVersions(db: Database): Promise<TaiwanTaxRuleSet[]> {
-  try {
-    const rows = await db
-      .select()
-      .from(taiwanTaxRuleVersions)
-      .orderBy(asc(taiwanTaxRuleVersions.effectiveFromYear));
-
-    if (rows.length === 0) return DEFAULT_TAIWAN_TAX_RULE_VERSIONS;
-
-    return rows.map((r) => {
-      let brackets: TaiwanTaxBracket[] = DEFAULT_TAIWAN_TAX_RULE_VERSIONS[DEFAULT_TAIWAN_TAX_RULE_VERSIONS.length - 1]!.brackets;
-      try {
-        const parsed = JSON.parse(r.bracketsJson);
-        if (Array.isArray(parsed) && parsed.length > 0) brackets = parsed as TaiwanTaxBracket[];
-      } catch {
-        // fallback to default brackets
-      }
-      return {
-        effectiveFromYear: r.effectiveFromYear,
-        incomeYear: r.effectiveFromYear,
-        rocYear: r.rocYear,
-        filingYear: r.effectiveFromYear + 1,
-        generalExemptionTwd: r.generalExemptionTwd,
-        seniorExemptionTwd: r.seniorExemptionTwd,
-        standardDeductionSingleTwd: r.standardDeductionSingleTwd,
-        standardDeductionMarriedTwd: r.standardDeductionMarriedTwd,
-        salaryDeductionCapTwd: r.salaryDeductionCapTwd,
-        childDeductionFirstTwd: r.childDeductionFirstTwd,
-        childDeductionAdditionalTwd: r.childDeductionAdditionalTwd,
-        basicLivingExpensePerPersonTwd: r.basicLivingExpensePerPersonTwd,
-        brackets,
-        sourceLabel: r.sourceLabel,
-        sourceUrl: r.sourceUrl,
-      };
-    });
-  } catch {
-    return DEFAULT_TAIWAN_TAX_RULE_VERSIONS;
+export function getUtilityKeyword(itemName: string): "電" | "水" | "瓦斯" | null {
+  const isPhone =
+    itemName.includes("話") || itemName.includes("手機") || itemName.includes("電信");
+  if (!isPhone && (itemName.includes("電費") || itemName === "電")) return "電";
+  if (
+    itemName.includes("水費") ||
+    itemName.includes("自來水") ||
+    itemName.includes("水電") ||
+    itemName === "水"
+  ) {
+    return "水";
   }
-}
-
-export async function upsertTaiwanTaxRuleVersion(
-  db: Database,
-  rule: {
-    effectiveFromYear: number;
-    generalExemptionTwd: number;
-    seniorExemptionTwd: number;
-    standardDeductionSingleTwd: number;
-    standardDeductionMarriedTwd: number;
-    salaryDeductionCapTwd: number;
-    childDeductionFirstTwd: number;
-    childDeductionAdditionalTwd: number;
-    basicLivingExpensePerPersonTwd: number;
-    brackets: TaiwanTaxBracket[];
-    sourceLabel: string;
-    sourceUrl?: string;
-  },
-): Promise<TaiwanTaxRuleSet[]> {
-  const rocYear = rule.effectiveFromYear - 1911;
-  await db
-    .insert(taiwanTaxRuleVersions)
-    .values({
-      effectiveFromYear: rule.effectiveFromYear,
-      rocYear,
-      generalExemptionTwd: rule.generalExemptionTwd,
-      seniorExemptionTwd: rule.seniorExemptionTwd,
-      standardDeductionSingleTwd: rule.standardDeductionSingleTwd,
-      standardDeductionMarriedTwd: rule.standardDeductionMarriedTwd,
-      salaryDeductionCapTwd: rule.salaryDeductionCapTwd,
-      childDeductionFirstTwd: rule.childDeductionFirstTwd,
-      childDeductionAdditionalTwd: rule.childDeductionAdditionalTwd,
-      basicLivingExpensePerPersonTwd: rule.basicLivingExpensePerPersonTwd,
-      bracketsJson: JSON.stringify(rule.brackets),
-      sourceLabel: rule.sourceLabel,
-      sourceUrl: rule.sourceUrl || "https://www.etax.nat.gov.tw",
-      updatedAt: new Date(),
-    })
-    .onConflictDoUpdate({
-      target: [taiwanTaxRuleVersions.effectiveFromYear],
-      set: {
-        rocYear,
-        generalExemptionTwd: rule.generalExemptionTwd,
-        seniorExemptionTwd: rule.seniorExemptionTwd,
-        standardDeductionSingleTwd: rule.standardDeductionSingleTwd,
-        standardDeductionMarriedTwd: rule.standardDeductionMarriedTwd,
-        salaryDeductionCapTwd: rule.salaryDeductionCapTwd,
-        childDeductionFirstTwd: rule.childDeductionFirstTwd,
-        childDeductionAdditionalTwd: rule.childDeductionAdditionalTwd,
-        basicLivingExpensePerPersonTwd: rule.basicLivingExpensePerPersonTwd,
-        bracketsJson: JSON.stringify(rule.brackets),
-        sourceLabel: rule.sourceLabel,
-        sourceUrl: rule.sourceUrl || "https://www.etax.nat.gov.tw",
-        updatedAt: new Date(),
-      },
-    });
-  return listTaiwanTaxRuleVersions(db);
-}
-
-export interface MortgageInterestLoanDetail {
-  scheduleId: string | null;
-  name: string;
-  actualMonths: number;
-  projectedMonths: number;
-  actualMinor: bigint;
-  projectedMinor: bigint;
-  totalMinor: bigint;
-}
-
-export interface MortgageInterestDetailsResult {
-  totalMinor: bigint;
-  loans: MortgageInterestLoanDetail[];
+  if (itemName.includes("瓦斯")) return "瓦斯";
+  return null;
 }
 
 /**
- * Estimates total annual self-use mortgage interest (minor units) and per-loan breakdown for `targetYear`.
- * Combines actual logged loan interest expense transactions (per schedule/month) with
- * projected monthly interest from active `loan_payment_schedules` for remaining/future months.
+ * Compute accrued utility budget from (lastEndDate + 1 day) through asOfDate using
+ * exact calendar-month day fractions × monthly budget (`annualAmount / 12`).
+ * Shared by pendingMonthlyItems (KPI / pending cards) and accountFlowSummary (Sankey).
  */
-export async function estimateAnnualMortgageInterestDetails(
-  db: Database,
-  userId: string,
-  targetYear: number,
-): Promise<MortgageInterestDetailsResult> {
-  const startOfYear = new Date(Date.UTC(targetYear - 1, 11, 31, 16, 0, 0));
-  const endOfYear = new Date(Date.UTC(targetYear, 11, 31, 16, 0, 0));
-
-  const [activeSchedules, [forecastSetting], interestTxs] = await Promise.all([
-    db
-      .select()
-      .from(loanPaymentSchedules)
-      .where(and(eq(loanPaymentSchedules.userId, userId), eq(loanPaymentSchedules.active, true)))
-      .orderBy(asc(loanPaymentSchedules.createdAt)),
-    db
-      .select({ loanBaseRate: forecastSettings.loanBaseRate })
-      .from(forecastSettings)
-      .where(eq(forecastSettings.userId, userId))
-      .limit(1),
-    db
-      .select({
-        id: transactions.id,
-        amountMinor: transactions.amountMinor,
-        occurredAt: transactions.occurredAt,
-        accountId: transactions.accountId,
-        loanPaymentScheduleId: transactions.loanPaymentScheduleId,
-        source: transactions.source,
-        note: transactions.note,
-      })
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, userId),
-          eq(transactions.type, "expense"),
-          gte(transactions.occurredAt, startOfYear),
-          lt(transactions.occurredAt, endOfYear),
-          or(
-            eq(transactions.source, "loan"),
-            isNotNull(transactions.loanPaymentScheduleId),
-            and(
-              ilike(transactions.note, "%利息%"),
-              or(
-                ilike(transactions.note, "%房貸%"),
-                ilike(transactions.note, "%新青安%"),
-                ilike(transactions.note, "%購屋%"),
-                ilike(transactions.note, "%貸款%"),
-              ),
-            ),
-          ),
-        ),
-      ),
-  ]);
-
-  if (activeSchedules.length === 0) {
-    const manualTotal = interestTxs.reduce((sum, tx) => sum + tx.amountMinor, 0n);
-    return {
-      totalMinor: manualTotal,
-      loans:
-        manualTotal > 0n
-          ? [
-              {
-                scheduleId: null,
-                name: "已記帳房貸利息",
-                actualMonths: interestTxs.length,
-                projectedMonths: 0,
-                actualMinor: manualTotal,
-                projectedMinor: 0n,
-                totalMinor: manualTotal,
-              },
-            ]
-          : [],
-    };
+export function computeUtilityBudgetAccrual(
+  monthlyBudgetMinor: bigint,
+  lastEndDateIso: string,
+  asOfDateIso: string,
+): {
+  daysSinceLast: number;
+  monthFraction: number;
+  accruedMinor: bigint;
+  accruedAmount: number;
+  dailyRate: number;
+} {
+  if (monthlyBudgetMinor <= 0n || asOfDateIso <= lastEndDateIso) {
+    return { daysSinceLast: 0, monthFraction: 0, accruedMinor: 0n, accruedAmount: 0, dailyRate: 0 };
   }
 
-  const scheduleIds = activeSchedules.map((s) => s.id);
-  const liabIds = Array.from(new Set(activeSchedules.map((s) => s.liabilityAccountId)));
-  const [loanTiers, loanAdjustments, liabAccounts] = await Promise.all([
-    db
-      .select()
-      .from(loanPaymentTiers)
-      .where(inArray(loanPaymentTiers.scheduleId, scheduleIds))
-      .orderBy(asc(loanPaymentTiers.fromPeriod)),
-    db
-      .select()
-      .from(loanRateAdjustments)
-      .where(inArray(loanRateAdjustments.scheduleId, scheduleIds))
-      .orderBy(asc(loanRateAdjustments.fromPeriod)),
-    liabIds.length > 0
-      ? db
-          .select({ id: accounts.id, openingBalanceMinor: accounts.openingBalanceMinor })
-          .from(accounts)
-          .where(inArray(accounts.id, liabIds))
-      : Promise.resolve([]),
-  ]);
-
-  const tiersBySchedule = new Map<string, typeof loanTiers>();
-  for (const t of loanTiers) {
-    const list = tiersBySchedule.get(t.scheduleId);
-    if (list) list.push(t);
-    else tiersBySchedule.set(t.scheduleId, [t]);
-  }
-  const adjBySchedule = new Map<string, typeof loanAdjustments>();
-  for (const a of loanAdjustments) {
-    const list = adjBySchedule.get(a.scheduleId);
-    if (list) list.push(a);
-    else adjBySchedule.set(a.scheduleId, [a]);
-  }
-  const liabMap = new Map(liabAccounts.map((a) => [a.id, a]));
-  const baseRate = forecastSetting?.loanBaseRate ?? "1.85";
-
-  const matchedTxIds = new Set<string>();
-  const loans: MortgageInterestLoanDetail[] = [];
-  let totalInterestMinor = 0n;
-
-  for (const s of activeSchedules) {
-    const tiers = tiersBySchedule.get(s.id) ?? [];
-    const adjustments = adjBySchedule.get(s.id) ?? [];
-    const liabAcc = liabMap.get(s.liabilityAccountId);
-    const initialPrincipalMinor = liabAcc?.openingBalanceMinor ?? s.amountMinor;
-
-    const actualByMonth = new Map<number, bigint>();
-    for (const tx of interestTxs) {
-      if (matchedTxIds.has(tx.id)) continue;
-      const matchesSchedule =
-        tx.loanPaymentScheduleId === s.id ||
-        tx.accountId === s.liabilityAccountId ||
-        Boolean(tx.note && s.name && tx.note.includes(s.name));
-      if (!matchesSchedule) continue;
-      matchedTxIds.add(tx.id);
-      const m = getTaipeiDateParts(tx.occurredAt).month;
-      actualByMonth.set(m, (actualByMonth.get(m) ?? 0n) + tx.amountMinor);
-    }
-
-    let actualMonths = 0;
-    let projectedMonths = 0;
-    let actualMinor = 0n;
-    let projectedMinor = 0n;
-
-    for (let m = 1; m <= 12; m++) {
-      const actual = actualByMonth.get(m);
-      if (actual !== undefined && actual > 0n) {
-        actualMonths += 1;
-        actualMinor += actual;
-      } else {
-        const res = calculateLoanPeriodPayment({
-          amortizationMethod: s.amortizationMethod,
-          amountMinor: s.amountMinor,
-          rateMargin: s.rateMargin,
-          totalPeriods: s.totalPeriods,
-          completedPeriods: s.completedPeriods,
-          nextRunDate: s.nextRunDate,
-          tiers,
-          adjustments,
-          initialPrincipalMinor,
-          baseRate,
-          targetYear,
-          month: m,
-        });
-        if (res.interestMinor > 0n) {
-          projectedMonths += 1;
-          projectedMinor += res.interestMinor;
-        }
-      }
-    }
-
-    const loanTotal = actualMinor + projectedMinor;
-    totalInterestMinor += loanTotal;
-    loans.push({
-      scheduleId: s.id,
-      name: s.name,
-      actualMonths,
-      projectedMonths,
-      actualMinor,
-      projectedMinor,
-      totalMinor: loanTotal,
-    });
+  const [ly, lm, ld] = lastEndDateIso.split("-").map(Number);
+  const [ey, em, ed] = asOfDateIso.split("-").map(Number);
+  if (!ly || !lm || !ld || !ey || !em || !ed) {
+    return { daysSinceLast: 0, monthFraction: 0, accruedMinor: 0n, accruedAmount: 0, dailyRate: 0 };
   }
 
-  let unmatchedMinor = 0n;
-  let unmatchedCount = 0;
-  for (const tx of interestTxs) {
-    if (!matchedTxIds.has(tx.id)) {
-      unmatchedMinor += tx.amountMinor;
-      unmatchedCount += 1;
+  // Start on lastEndDate + 1 day in UTC to avoid DST drift
+  const startUtc = new Date(Date.UTC(ly, lm - 1, ld + 1));
+  const endUtc = new Date(Date.UTC(ey, em - 1, ed));
+  if (startUtc.getTime() > endUtc.getTime()) {
+    return { daysSinceLast: 0, monthFraction: 0, accruedMinor: 0n, accruedAmount: 0, dailyRate: 0 };
+  }
+
+  let curY = startUtc.getUTCFullYear();
+  let curM = startUtc.getUTCMonth() + 1;
+  const startY = curY;
+  const startM = curM;
+  const startD = startUtc.getUTCDate();
+  const endY = endUtc.getUTCFullYear();
+  const endM = endUtc.getUTCMonth() + 1;
+  const endD = endUtc.getUTCDate();
+
+  let totalDays = 0;
+  let monthFraction = 0;
+
+  while (curY < endY || (curY === endY && curM <= endM)) {
+    const daysInMonth = new Date(Date.UTC(curY, curM, 0)).getUTCDate();
+    const segStart = curY === startY && curM === startM ? startD : 1;
+    const segEnd = curY === endY && curM === endM ? endD : daysInMonth;
+    const daysCovered = Math.max(0, segEnd - segStart + 1);
+    totalDays += daysCovered;
+    monthFraction += daysCovered / daysInMonth;
+
+    curM += 1;
+    if (curM > 12) {
+      curM = 1;
+      curY += 1;
     }
   }
-  if (unmatchedMinor > 0n) {
-    totalInterestMinor += unmatchedMinor;
-    loans.push({
-      scheduleId: null,
-      name: "其他已記帳貸款利息",
-      actualMonths: unmatchedCount,
-      projectedMonths: 0,
-      actualMinor: unmatchedMinor,
-      projectedMinor: 0n,
-      totalMinor: unmatchedMinor,
-    });
-  }
 
-  return { totalMinor: totalInterestMinor, loans };
-}
-
-export async function estimateAnnualMortgageInterestMinor(
-  db: Database,
-  userId: string,
-  targetYear: number,
-): Promise<bigint> {
-  const details = await estimateAnnualMortgageInterestDetails(db, userId, targetYear);
-  return details.totalMinor;
-}
-
-export interface TaxDetectedExpenseEntry {
-  id: string;
-  date: string;
-  label: string;
-  categoryName: string | null;
-  amountMinor: bigint;
-}
-
-/**
- * Loads the complete standalone Tax Estimation Workspace payload:
- * live compensation (salary lines, bonus, GSU), saved tax estimate & deductions,
- * per-loan mortgage interest breakdown, multi-year forecast, tax rule versions,
- * and auto-detected logged medical / donation / insurance transactions for one-click import.
- */
-export async function getTaxWorkspaceData(
-  db: Database,
-  userId: string,
-  year: number,
-) {
-  const startOfYear = new Date(Date.UTC(year - 1, 11, 31, 16, 0, 0));
-  const endOfYear = new Date(Date.UTC(year, 11, 31, 16, 0, 0));
-
-  const [comp, ruleVersions, mortgageDetails, multiYearForecast, expenseRows, scheduledExpensesData] = await Promise.all([
-    getAnnualTotalCompensation(db, userId, year),
-    listTaiwanTaxRuleVersions(db),
-    estimateAnnualMortgageInterestDetails(db, userId, year),
-    getMultiYearCompensationForecast(db, userId, Math.min(year, getTaipeiDateParts().year)),
-    db
-      .select({
-        id: transactions.id,
-        occurredAt: transactions.occurredAt,
-        amountMinor: transactions.amountMinor,
-        note: transactions.note,
-        statementSummary: transactions.statementSummary,
-        categoryName: categories.name,
-      })
-      .from(transactions)
-      .leftJoin(categories, eq(transactions.categoryId, categories.id))
-      .where(
-        and(
-          eq(transactions.userId, userId),
-          eq(transactions.type, "expense"),
-          gte(transactions.occurredAt, startOfYear),
-          lt(transactions.occurredAt, endOfYear),
-        ),
-      )
-      .orderBy(desc(transactions.occurredAt)),
-    getTaxScheduledExpenseOptions(db, userId, year),
-  ]);
-
-  const taxEstimate = await getTaxEstimateData(db, userId, year, comp, ruleVersions);
-
-  const findBudget = (kw: string) => {
-    const found = scheduledExpensesData.items.find((b) => b.name.includes(kw));
-    if (!found) return null;
-    return {
-      id: found.id,
-      name: found.name,
-      annualAmountMinor: found.twdAnnualMinor,
-      targetMonths: found.targetMonths,
-    };
-  };
-  const linkedTaxBudgets = {
-    house: findBudget("房屋稅"),
-    land: findBudget("地價稅"),
-    license: findBudget("牌照稅"),
-    fuel: findBudget("燃料費") ?? findBudget("汽燃費"),
-  };
-
-  let medicalMinor = 0n;
-  let medicalCount = 0;
-  const medicalItems: TaxDetectedExpenseEntry[] = [];
-  let donationMinor = 0n;
-  let donationCount = 0;
-  const donationItems: TaxDetectedExpenseEntry[] = [];
-  let insuranceMinor = 0n;
-  let insuranceCount = 0;
-  const insuranceItems: TaxDetectedExpenseEntry[] = [];
-
-  for (const tx of expenseRows) {
-    const text = `${tx.categoryName ?? ""} ${tx.note ?? ""} ${tx.statementSummary ?? ""}`.toLowerCase();
-    const entry: TaxDetectedExpenseEntry = {
-      id: tx.id,
-      date: getTaipeiDateIso(tx.occurredAt),
-      label: (tx.note || tx.statementSummary || tx.categoryName || "未命名支出").trim(),
-      categoryName: tx.categoryName ?? null,
-      amountMinor: tx.amountMinor,
-    };
-
-    if (
-      text.includes("保險") ||
-      text.includes("保費") ||
-      text.includes("壽險") ||
-      text.includes("醫療險") ||
-      text.includes("意外險")
-    ) {
-      // Exclude vehicle / property insurance from personal life insurance reference
-      if (!text.includes("車險") && !text.includes("火險") && !text.includes("地震險")) {
-        insuranceMinor += tx.amountMinor;
-        insuranceCount += 1;
-        insuranceItems.push(entry);
-      }
-    } else if (
-      text.includes("醫療") ||
-      text.includes("醫藥") ||
-      text.includes("醫院") ||
-      text.includes("診所") ||
-      text.includes("掛號") ||
-      text.includes("牙醫") ||
-      text.includes("產檢") ||
-      text.includes("生育") ||
-      text.includes("看病")
-    ) {
-      medicalMinor += tx.amountMinor;
-      medicalCount += 1;
-      medicalItems.push(entry);
-    } else if (
-      text.includes("捐款") ||
-      text.includes("捐贈") ||
-      text.includes("公益") ||
-      text.includes("慈善")
-    ) {
-      donationMinor += tx.amountMinor;
-      donationCount += 1;
-      donationItems.push(entry);
-    }
-  }
+  const accruedMinor = BigInt(Math.round(Number(monthlyBudgetMinor) * monthFraction));
+  const accruedAmount = Math.round(Number(accruedMinor) / 100);
+  const dailyRate = totalDays > 0 ? Math.round((accruedAmount / totalDays) * 10) / 10 : 0;
 
   return {
-    year,
-    currency: comp.currency || "TWD",
-    taxEstimate,
-    compensation: comp,
-    taxRuleVersions: ruleVersions,
-    mortgageBreakdown: mortgageDetails,
-    multiYearForecast,
-    linkedTaxBudgets,
-    scheduledExpenses: scheduledExpensesData.items,
-    scheduledExpenseAmountById: scheduledExpensesData.amountById,
-    detectedExpenses: {
-      medicalMinor,
-      medicalCount,
-      medicalItems,
-      donationMinor,
-      donationCount,
-      donationItems,
-      insuranceMinor,
-      insuranceCount,
-      insuranceItems,
-    },
+    daysSinceLast: totalDays,
+    monthFraction: Math.round(monthFraction * 1000) / 1000,
+    accruedMinor,
+    accruedAmount,
+    dailyRate,
   };
 }
 
-export interface TaxScheduledExpenseOption {
-  id: string;
-  name: string;
-  categoryName: string | null;
-  currency: string;
-  nativeAnnualMinor: bigint;
-  twdAnnualMinor: bigint;
-  targetMonths: string | null;
-  isPersonalInsurance: boolean;
+const BILLING_PERIOD_REGEX =
+  /\[(?:計費區間|期間|計費週期|週期):\s*(\d{4}-\d{2}-\d{2})\s*[~至-]\s*(\d{4}-\d{2}-\d{2})\s*\]/;
+
+/** Parse `[計費區間: YYYY-MM-DD ~ YYYY-MM-DD]` (and synonyms) from a transaction note. */
+export function extractBillingPeriodFromNote(
+  note: string | null | undefined,
+): { startDate: string; endDate: string } | null {
+  if (!note) return null;
+  const m = note.match(BILLING_PERIOD_REGEX);
+  if (!m || !m[1] || !m[2]) return null;
+  const startDate = m[1];
+  const endDate = m[2];
+  const [sy, sm, sd] = startDate.split("-").map(Number);
+  const [ey, em, ed] = endDate.split("-").map(Number);
+  if (!sy || !sm || !sd || !ey || !em || !ed) return null;
+  const sMs = Date.UTC(sy, sm - 1, sd);
+  const eMs = Date.UTC(ey, em - 1, ed);
+  if (eMs < sMs) return null;
+  return { startDate, endDate };
 }
 
-/**
- * Loads user's scheduled annual expenses (`annual_budgets`) for `targetYear` converted to TWD,
- * flagging personal commercial insurance items first for one-click linking on `/tax`.
- */
-export async function getTaxScheduledExpenseOptions(
-  db: Database,
-  userId: string,
-  targetYear: number,
-): Promise<{
-  items: TaxScheduledExpenseOption[];
-  amountById: Record<string, bigint>;
-  /** Maps any historical/cross-year annual_budgets.id to the active display year's canonical id (matched by name) */
-  canonicalIdMap: Record<string, string>;
-  sourceYear: number;
-}> {
-  const [allRows, rates] = await Promise.all([
-    db
-      .select({
-        id: annualBudgets.id,
-        year: annualBudgets.year,
-        name: annualBudgets.name,
-        currency: annualBudgets.currency,
-        annualAmountMinor: annualBudgets.annualAmountMinor,
-        targetMonths: annualBudgets.targetMonths,
-        matchPattern: annualBudgets.matchPattern,
-        note: annualBudgets.note,
-        categoryName: categories.name,
-      })
-      .from(annualBudgets)
-      .leftJoin(categories, eq(annualBudgets.categoryId, categories.id))
-      .where(eq(annualBudgets.userId, userId))
-      .orderBy(asc(annualBudgets.sortOrder), asc(annualBudgets.name)),
-    latestFxRates(db),
-  ]);
-
-  if (allRows.length === 0) {
-    return { items: [], amountById: {}, canonicalIdMap: {}, sourceYear: targetYear };
-  }
-
-  // Standing scheduled expenses apply across ALL years (excluding year-specific income tax entries).
-  // Group by item name: prefer `targetYear` if explicitly overridden, else latest year <= targetYear, else latest year.
-  const standingRows = allRows.filter(
-    (r) => !r.name.includes("綜合所得稅") && !r.name.includes("綜所稅"),
-  );
-  const byNameGroups = new Map<string, typeof standingRows>();
-  for (const r of standingRows) {
-    const key = r.name.trim();
-    const list = byNameGroups.get(key);
-    if (list) list.push(r);
-    else byNameGroups.set(key, [r]);
-  }
-
-  const displayRows: typeof standingRows = [];
-  for (const group of byNameGroups.values()) {
-    const exact = group.find((r) => r.year === targetYear);
-    if (exact) {
-      displayRows.push(exact);
-    } else {
-      const sorted = [...group].sort((a, b) => a.year - b.year);
-      const prior = sorted.filter((r) => r.year <= targetYear);
-      displayRows.push(prior.length > 0 ? prior[prior.length - 1]! : sorted[sorted.length - 1]!);
-    }
-  }
-
-  const sourceYear = targetYear;
-  const toTwd = (amt: bigint, curRaw: string | null) => {
-    const cur = (curRaw || "TWD").toUpperCase();
-    return cur === "TWD" ? amt : toBaseMinor(amt, cur, "TWD", rates);
-  };
-
-  const displayByName = new Map<string, { id: string; twdAnnualMinor: bigint }>();
-  const amountById: Record<string, bigint> = {};
-  const canonicalIdMap: Record<string, string> = {};
-
-  const items: TaxScheduledExpenseOption[] = displayRows.map((r) => {
-    const cur = (r.currency || "TWD").toUpperCase();
-    const twdAnnualMinor = toTwd(r.annualAmountMinor, cur);
-    amountById[r.id] = twdAnnualMinor;
-    canonicalIdMap[r.id] = r.id;
-    displayByName.set(r.name.trim(), { id: r.id, twdAnnualMinor });
-    const text = `${r.name} ${r.categoryName ?? ""} ${r.matchPattern ?? ""} ${r.note ?? ""}`;
-    const looksInsurance =
-      text.includes("保") ||
-      text.includes("壽險") ||
-      text.includes("醫療險") ||
-      text.includes("意外險") ||
-      text.includes("防癌") ||
-      text.includes("人壽") ||
-      text.includes("保單");
-    const excludedNonPersonal =
-      text.includes("健保") ||
-      text.includes("勞保") ||
-      text.includes("車險") ||
-      text.includes("汽車險") ||
-      text.includes("強制險") ||
-      text.includes("火險") ||
-      text.includes("地震險") ||
-      text.includes("產險") ||
-      text.includes("旅平") ||
-      text.includes("保養");
-    return {
-      id: r.id,
-      name: r.name,
-      categoryName: r.categoryName ?? null,
-      currency: cur,
-      nativeAnnualMinor: r.annualAmountMinor,
-      twdAnnualMinor,
-      targetMonths: r.targetMonths ?? null,
-      isPersonalInsurance: looksInsurance && !excludedNonPersonal,
-    };
-  });
-
-  // Also resolve cross-year IDs (e.g. saved on 2026, viewing 2027/2029) cleanly by name or fallback amount
-  for (const r of allRows) {
-    if (amountById[r.id] !== undefined) continue;
-    const matchInDisplay = displayByName.get(r.name.trim());
-    if (matchInDisplay) {
-      amountById[r.id] = matchInDisplay.twdAnnualMinor;
-      canonicalIdMap[r.id] = matchInDisplay.id;
-    } else {
-      amountById[r.id] = toTwd(r.annualAmountMinor, r.currency);
-      canonicalIdMap[r.id] = r.id;
-    }
-  }
-
-  // Sort personal insurance schedules to the top so they are effortless to pick
-  items.sort((a, b) => Number(b.isPersonalInsurance) - Number(a.isPersonalInsurance));
-
-  return { items, amountById, canonicalIdMap, sourceYear };
+function parseIsoUtcDayMs(iso: string): number | null {
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return null;
+  return Date.UTC(y, m - 1, d);
 }
 
 /**
- * Pure helper to retrieve or synthesize tax estimation data for a given year.
- * Automatically resolves the tax rule version effective for `year` from `taiwan_tax_rule_versions`.
+ * Enumerate every payday-anchored accounting `"YYYY-MM"` month intersecting `[startStr, endStr]`
+ * along with its exact overlap day count.
  */
-export async function getTaxEstimateData(
-  db: Database,
-  userId: string,
-  year: number,
-  precomputedComp?: Awaited<ReturnType<typeof getAnnualTotalCompensation>>,
-  preloadedRuleVersions?: TaiwanTaxRuleSet[],
-) {
-  const [[existing], [latestProfile], comp, ruleVersions, liveMortgageInterestMinor, scheduled] = await Promise.all([
-    db
-      .select()
-      .from(taxEstimates)
-      .where(and(eq(taxEstimates.userId, userId), eq(taxEstimates.year, year)))
-      .limit(1),
-    db
-      .select()
-      .from(taxEstimates)
-      .where(eq(taxEstimates.userId, userId))
-      .orderBy(desc(taxEstimates.updatedAt), desc(taxEstimates.year))
-      .limit(1),
-    precomputedComp
-      ? Promise.resolve(precomputedComp)
-      : getAnnualTotalCompensation(db, userId, year),
-    preloadedRuleVersions
-      ? Promise.resolve(preloadedRuleVersions)
-      : listTaiwanTaxRuleVersions(db),
-    estimateAnnualMortgageInterestMinor(db, userId, year),
-    getTaxScheduledExpenseOptions(db, userId, year),
-  ]);
+export function enumerateAccountingMonthsForPeriod(
+  startStr: string,
+  endStr: string,
+  paydayDay: number = DEFAULT_PAYDAY_DAY,
+): Array<{ monthKey: string; overlapDays: number }> {
+  const sMs = parseIsoUtcDayMs(startStr);
+  const eMs = parseIsoUtcDayMs(endStr);
+  if (sMs === null || eMs === null || eMs < sMs) return [];
 
-  const pref = existing ?? latestProfile;
+  const ONE_DAY_MS = 86_400_000;
+  let cursor = offsetMonthKey(getAccountingMonthKey(`${startStr}T12:00:00+08:00`, paydayDay), -1);
+  const limitKey = offsetMonthKey(getAccountingMonthKey(`${endStr}T12:00:00+08:00`, paydayDay), 1);
+  const rows: Array<{ monthKey: string; overlapDays: number }> = [];
 
-  const autoSyncIncome = true;
-  const annualTaxExemptMinor = comp.annualTaxExemptPayrollMinor ?? comp.annualPensionSelfMinor;
-  const taxablePayrollGrossMinor =
-    comp.annualPayrollGrossMinor > annualTaxExemptMinor
-      ? comp.annualPayrollGrossMinor - annualTaxExemptMinor
-      : comp.annualPayrollGrossMinor;
-  const grossIncomeMinor = taxablePayrollGrossMinor;
-  const bonusIncomeMinor = comp.annualBonusMinor;
-  // Use actual vest FMV for released GSU lots + live market price for pending lots
-  const stockGsuIncomeMinor = comp.annualRsuTaxableMinor;
-  const otherIncomeMinor = pref?.otherIncomeMinor ?? 0n;
-  const withheldTaxMinor = comp.annualWithheldTaxMinor;
+  for (let guard = 0; guard < 120 && cursor <= limitKey; guard++) {
+    const { start, end } = getAccountingMonthBounds(cursor, paydayDay);
+    const sp = getTaipeiDateParts(start);
+    const ep = getTaipeiDateParts(new Date(end.getTime() - ONE_DAY_MS));
+    const mStartMs = Date.UTC(sp.year, sp.month - 1, sp.day);
+    const mEndMs = Date.UTC(ep.year, ep.month - 1, ep.day);
 
-  const dependentsCount = pref?.dependentsCount ?? 4;
-  const elderlyDependentsCount = pref?.elderlyDependentsCount ?? 0;
-  const marriedFilingJointly = pref?.marriedFilingJointly ?? true;
-  const spouseSalaryMinor = pref?.spouseSalaryMinor ?? 0n;
-  const spouseHasSalary = spouseSalaryMinor > 0n || (pref?.spouseHasSalary ?? false);
-  const youngChildrenCount = pref?.youngChildrenCount ?? 1;
-  const installmentCount = pref?.installmentCount ?? 1;
-  // Single payment defaults to May (5); credit card installments start from June billing statement (6)
-  const installmentStartMonth =
-    installmentCount <= 1
-      ? 5
-      : pref?.installmentStartMonth && pref.installmentStartMonth >= 6
-        ? pref.installmentStartMonth
-        : 6;
-
-  const rawDeductionConfig = normalizeDeductionConfig(
-    pref?.deductionConfig,
-    dependentsCount,
-    marriedFilingJointly,
-    youngChildrenCount,
-  );
-  // Remap cross-year linkedBudgetIds to the target/fallback display year's canonical budget IDs
-  const deductionConfig = {
-    ...rawDeductionConfig,
-    insuranceMembers: rawDeductionConfig.insuranceMembers.map((m) => ({
-      ...m,
-      linkedBudgetIds: Array.from(
-        new Set((m.linkedBudgetIds ?? []).map((id) => scheduled.canonicalIdMap[id] ?? id)),
-      ),
-    })),
-  };
-  const liveHealthInsMinor = comp.annualHealthInsMinor ?? 0n;
-  const liveLaborInsMinor = comp.annualLaborInsMinor ?? 0n;
-
-  const calc = calculateTaiwanTax({
-    incomeYear: year,
-    ruleVersions,
-    grossIncomeMinor,
-    bonusIncomeMinor,
-    stockGsuIncomeMinor,
-    otherIncomeMinor,
-    dependentsCount,
-    elderlyDependentsCount,
-    marriedFilingJointly,
-    spouseHasSalary,
-    spouseSalaryMinor,
-    youngChildrenCount,
-    withheldTaxMinor,
-    installmentCount,
-    installmentStartMonth,
-    deductionConfig,
-    liveMortgageInterestMinor,
-    liveHealthInsMinor,
-    liveLaborInsMinor,
-    linkedBudgetAmountById: scheduled.amountById,
-  });
-
-  return {
-    id: existing?.id ?? null,
-    userId,
-    year,
-    grossIncomeMinor,
-    bonusIncomeMinor,
-    stockGsuIncomeMinor,
-    otherIncomeMinor,
-    dependentsCount,
-    elderlyDependentsCount,
-    marriedFilingJointly,
-    spouseHasSalary,
-    spouseSalaryMinor,
-    youngChildrenCount,
-    autoSyncIncome,
-    withheldTaxMinor,
-    installmentCount,
-    installmentStartMonth,
-    deductionConfig,
-    liveMortgageInterestMinor,
-    liveHealthInsMinor,
-    liveLaborInsMinor,
-    linkedBudgetAmountById: scheduled.amountById,
-    accountId: pref?.accountId ?? null,
-    updatedAt: existing?.updatedAt ?? new Date(),
-    ...calc,
-  };
+    const overlapStart = Math.max(sMs, mStartMs);
+    const overlapEnd = Math.min(eMs, mEndMs);
+    if (overlapEnd >= overlapStart) {
+      const overlapDays = Math.round((overlapEnd - overlapStart) / ONE_DAY_MS) + 1;
+      rows.push({ monthKey: cursor, overlapDays });
+    }
+    cursor = offsetMonthKey(cursor, 1);
+  }
+  return rows;
 }
 
-export interface CashflowForecastMonth {
-  month: number;
+/**
+ * Retroactively prorate `amountMinor` across every payday-anchored accounting `"YYYY-MM"` month
+ * overlapped by `[startStr, endStr]` using largest-remainder integer distribution so totals
+ * reconcile exactly to `amountMinor`.
+ */
+export function prorateAmountByPeriodMonths(
+  amountMinor: bigint,
+  startStr: string,
+  endStr: string,
+  paydayDay: number = DEFAULT_PAYDAY_DAY,
+): Map<string, bigint> {
+  const result = new Map<string, bigint>();
+  if (amountMinor === 0n) return result;
+
+  const months = enumerateAccountingMonthsForPeriod(startStr, endStr, paydayDay);
+  if (months.length === 0) return result;
+
+  const sMs = parseIsoUtcDayMs(startStr)!;
+  const eMs = parseIsoUtcDayMs(endStr)!;
+  const totalDays = Math.round((eMs - sMs) / 86_400_000) + 1;
+  if (totalDays <= 0) return result;
+
+  const sign = amountMinor < 0n ? -1n : 1n;
+  const absMinor = amountMinor < 0n ? -amountMinor : amountMinor;
+  const unitStep = absMinor % 100n === 0n ? 100n : 1n;
+  const totalUnits = absMinor / unitStep;
+
+  const totalDaysBig = BigInt(totalDays);
+  const parts = months.map((m) => {
+    const exactNum = totalUnits * BigInt(m.overlapDays);
+    const floorUnits = exactNum / totalDaysBig;
+    const rem = exactNum % totalDaysBig;
+    return { monthKey: m.monthKey, units: floorUnits, rem };
+  });
+
+  let allocatedUnits = parts.reduce((s, p) => s + p.units, 0n);
+  const byRem = [...parts].sort((a, b) => (b.rem > a.rem ? 1 : b.rem < a.rem ? -1 : 0));
+  let idx = 0;
+  while (allocatedUnits < totalUnits && byRem.length > 0) {
+    byRem[idx % byRem.length]!.units += 1n;
+    allocatedUnits += 1n;
+    idx += 1;
+  }
+
+  for (const p of parts) {
+    if (p.units > 0n) {
+      result.set(p.monthKey, sign * p.units * unitStep);
+    }
+  }
+  return result;
+}
+
+/**
+ * Compute assumed utility budget consumption for a single accounting month (`monthStr`) across
+ * only the days within `[monthStart, monthEnd]` NOT yet covered by any real `[計費區間]` bill.
+ */
+export function computeMonthUncoveredUtilityAccrual(params: {
+  monthlyBudgetMinor: bigint;
+  monthStr: string;
+  paydayDay?: number;
+  coveredIntervals: ReadonlyArray<{ startDate: string; endDate: string }>;
+}): {
+  totalDaysInMonth: number;
+  uncoveredDays: number;
+  accruedMinor: bigint;
+  dailyRate: number;
+} {
+  const { monthlyBudgetMinor, monthStr, paydayDay = DEFAULT_PAYDAY_DAY, coveredIntervals } = params;
+  const ONE_DAY_MS = 86_400_000;
+  const { start, end } = getAccountingMonthBounds(monthStr, paydayDay);
+  const sp = getTaipeiDateParts(start);
+  const ep = getTaipeiDateParts(new Date(end.getTime() - ONE_DAY_MS));
+  const mStartMs = Date.UTC(sp.year, sp.month - 1, sp.day);
+  const mEndMs = Date.UTC(ep.year, ep.month - 1, ep.day);
+  const totalDaysInMonth = Math.max(1, Math.round((mEndMs - mStartMs) / ONE_DAY_MS) + 1);
+
+  if (monthlyBudgetMinor <= 0n) {
+    return { totalDaysInMonth, uncoveredDays: totalDaysInMonth, accruedMinor: 0n, dailyRate: 0 };
+  }
+
+  const clamped: Array<[number, number]> = [];
+  for (const iv of coveredIntervals) {
+    const s = parseIsoUtcDayMs(iv.startDate);
+    const e = parseIsoUtcDayMs(iv.endDate);
+    if (s === null || e === null || e < s) continue;
+    const os = Math.max(mStartMs, s);
+    const oe = Math.min(mEndMs, e);
+    if (oe >= os) clamped.push([os, oe]);
+  }
+  clamped.sort((a, b) => a[0] - b[0]);
+
+  let coveredDays = 0;
+  let curStart = -1;
+  let curEnd = -1;
+  for (const [s, e] of clamped) {
+    if (curStart === -1) {
+      curStart = s;
+      curEnd = e;
+    } else if (s <= curEnd + ONE_DAY_MS) {
+      curEnd = Math.max(curEnd, e);
+    } else {
+      coveredDays += Math.round((curEnd - curStart) / ONE_DAY_MS) + 1;
+      curStart = s;
+      curEnd = e;
+    }
+  }
+  if (curStart !== -1) {
+    coveredDays += Math.round((curEnd - curStart) / ONE_DAY_MS) + 1;
+  }
+
+  const uncoveredDays = Math.max(0, totalDaysInMonth - coveredDays);
+  if (uncoveredDays === 0) {
+    return { totalDaysInMonth, uncoveredDays: 0, accruedMinor: 0n, dailyRate: 0 };
+  }
+
+  const accruedMinor =
+    uncoveredDays === totalDaysInMonth
+      ? monthlyBudgetMinor
+      : monthlyBudgetMinor % 100n === 0n
+        ? BigInt(
+            Math.round(((Number(monthlyBudgetMinor) / 100) * uncoveredDays) / totalDaysInMonth),
+          ) * 100n
+        : (monthlyBudgetMinor * BigInt(uncoveredDays)) / BigInt(totalDaysInMonth);
+
+  const dailyRate = Math.round(((Number(accruedMinor) / 100) / uncoveredDays) * 10) / 10;
+  return { totalDaysInMonth, uncoveredDays, accruedMinor, dailyRate };
+}
+
+/**
+ * Shared monthly pending decision for both `pendingMonthlyItems` (Dashboard / Budgets)
+ * and `accountFlowSummary` (3-Pool Sankey):
+ * - Metered utilities (`水/電/瓦斯`) stay pending only for uncovered days within `monthKey`.
+ * - Non-utility scheduled items stay pending only when `monthAllocatedMinor > 0n && monthActualMinor === 0n`.
+ */
+export function evaluatePendingBudgetMonth(params: {
+  itemName: string;
+  annualAmountMinor: bigint;
+  monthAllocatedMinor: bigint;
+  monthActualMinor: bigint;
   monthKey: string;
-  isCurrent: boolean;
-  inflowMinor: bigint;
-  fixedOutflowMinor: bigint;
-  budgetOutflowMinor: bigint;
-  netCashflowMinor: bigint;
-  projectedBalanceMinor: bigint;
-  accountsBreakdown: {
-    accountId: string;
-    accountName: string;
-    startingBalanceMinor: bigint;
-    inflowMinor: bigint;
-    fixedOutflowMinor: bigint;
-    budgetOutflowMinor: bigint;
-    netCashflowMinor: bigint;
-    projectedBalanceMinor: bigint;
-  }[];
-}
+  paydayDay?: number;
+  coveredUtilityPeriods: ReadonlyArray<{ startDate: string; endDate: string }>;
+}): {
+  utilityKeyword: "電" | "水" | "瓦斯" | null;
+  monthlyBudgetMinor: bigint;
+  isPending: boolean;
+  effectivePendingMinor: bigint;
+  uncoveredDays: number;
+  totalDaysInMonth: number;
+  dailyRate: number;
+} {
+  const {
+    itemName,
+    annualAmountMinor,
+    monthAllocatedMinor,
+    monthActualMinor,
+    monthKey,
+    paydayDay = DEFAULT_PAYDAY_DAY,
+    coveredUtilityPeriods,
+  } = params;
+  const utilityKeyword = getUtilityKeyword(itemName);
+  const monthlyBudgetMinor =
+    annualAmountMinor > 0n ? (annualAmountMinor + 6n) / 12n : monthAllocatedMinor;
 
-export interface CashflowProjectionResult {
-  year: number;
-  accounts: {
-    id: string;
-    name: string;
-    type: string;
-    currency: string;
-    currentBalanceMinor: bigint;
-  }[];
-  forecastMonths: CashflowForecastMonth[];
-}
-
-/**
- * Computes 12-month forward cashflow projection combining real-time account balances,
- * active payroll profiles, recurring rules, installment lines, and annual budget schedules.
- */
-export async function computeCashflowProjection(
-  db: Database,
-  userId: string,
-  targetYear: number,
-  accountId?: string
-): Promise<CashflowProjectionResult> {
-  const now = new Date();
-  const isCurrentYear = targetYear === now.getFullYear();
-  const currentMonthIdx = isCurrentYear
-    ? now.getMonth() + 1
-    : targetYear < now.getFullYear()
-      ? 13
-      : 1;
-
-  // 1. Fetch user accounts with real-time balances
-  const balances = await getAccountBalances(db, userId);
-  const userAccounts = balances.map((b) => ({
-    id: b.accountId,
-    name: b.name,
-    type: b.type,
-    currency: b.currency,
-    balanceMinor: b.balanceMinor,
-  }));
-
-  const targetAccounts = accountId
-    ? userAccounts.filter((a) => a.id === accountId)
-    : userAccounts.filter((a) => a.type === "bank" || a.type === "cash" || a.type === "wallet");
-
-  // 2. Fetch active payroll profiles & lines in a single batch (no N+1 queries)
-  const payrolls = await db
-    .select()
-    .from(payrollProfiles)
-    .where(and(eq(payrollProfiles.userId, userId), eq(payrollProfiles.active, true)));
-
-  const profileIds = payrolls.map((p) => p.id);
-  const allPayrollLines =
-    profileIds.length > 0
-      ? await db
-        .select()
-        .from(payrollLines)
-        .where(inArray(payrollLines.profileId, profileIds))
-      : [];
-
-  const linesByProfile = new Map<string, typeof allPayrollLines>();
-  for (const line of allPayrollLines) {
-    if (!linesByProfile.has(line.profileId)) {
-      linesByProfile.set(line.profileId, []);
-    }
-    linesByProfile.get(line.profileId)!.push(line);
-  }
-
-  const payrollMap = new Map<string, bigint>();
-  for (const p of payrolls) {
-    const lines = linesByProfile.get(p.id) ?? [];
-    const totals = sumPayrollLines(lines);
-    payrollMap.set(p.depositAccountId, (payrollMap.get(p.depositAccountId) ?? 0n) + totals.netMinor);
-  }
-
-  // 3. Fetch all annual budgets
-  const budgetListResult = await computeAnnualBudgetList(db, userId, targetYear);
-  const budgetItems = budgetListResult.items;
-
-  // Account -> Map<month, bigint>
-  const accountBudgetMonthlyMap = new Map<string, Map<number, bigint>>();
-  for (const acc of targetAccounts) {
-    const mmap = new Map<number, bigint>();
-    for (let m = 1; m <= 12; m++) mmap.set(m, 0n);
-    accountBudgetMonthlyMap.set(acc.id, mmap);
-  }
-
-  const defaultAccount =
-    targetAccounts.find((a) => a.type === "bank") || targetAccounts[0];
-
-  for (const b of budgetItems) {
-    const accId = b.accountId || (accountId ? null : defaultAccount?.id);
-    if (!accId || !accountBudgetMonthlyMap.has(accId)) continue;
-    const mmap = accountBudgetMonthlyMap.get(accId)!;
-
-    for (const mObj of b.months) {
-      if (mObj.month >= currentMonthIdx) {
-        mmap.set(mObj.month, (mmap.get(mObj.month) ?? 0n) + mObj.effectiveMinor);
-      }
-    }
-  }
-
-  // 6. Build projections for months from currentMonthIdx to 12
-  const runningBalance = new Map<string, bigint>();
-  for (const a of targetAccounts) {
-    runningBalance.set(a.id, a.balanceMinor);
-  }
-
-  const startMonth = Math.max(1, Math.min(currentMonthIdx, 12));
-  const forecastMonths: CashflowForecastMonth[] = [];
-
-  for (let m = startMonth; m <= 12; m++) {
-    const monthKey = `${targetYear}-${String(m).padStart(2, "0")}`;
-    let totalMonthInflow = 0n;
-    let totalMonthFixedOutflow = 0n;
-    let totalMonthBudgetOutflow = 0n;
-
-    const accBreakdowns = targetAccounts.map((acc) => {
-      const startingBal = runningBalance.get(acc.id) ?? 0n;
-
-      const accInflow = payrollMap.get(acc.id) ?? 0n;
-      const accFixedOutflow = 0n;
-
-      const accBudgetOutflow = accountBudgetMonthlyMap.get(acc.id)?.get(m) ?? 0n;
-      const accNet = accInflow - (accFixedOutflow + accBudgetOutflow);
-      const endBal = startingBal + accNet;
-      runningBalance.set(acc.id, endBal);
-
-      totalMonthInflow += accInflow;
-      totalMonthFixedOutflow += accFixedOutflow;
-      totalMonthBudgetOutflow += accBudgetOutflow;
-
-      return {
-        accountId: acc.id,
-        accountName: acc.name,
-        startingBalanceMinor: startingBal,
-        inflowMinor: accInflow,
-        fixedOutflowMinor: accFixedOutflow,
-        budgetOutflowMinor: accBudgetOutflow,
-        netCashflowMinor: accNet,
-        projectedBalanceMinor: endBal,
-      };
-    });
-
-    const totalNet = totalMonthInflow - (totalMonthFixedOutflow + totalMonthBudgetOutflow);
-    const totalEndBal = accBreakdowns.reduce(
-      (sum, a) => sum + a.projectedBalanceMinor,
-      0n
-    );
-
-    forecastMonths.push({
-      month: m,
-      monthKey,
-      isCurrent: m === currentMonthIdx,
-      inflowMinor: totalMonthInflow,
-      fixedOutflowMinor: totalMonthFixedOutflow,
-      budgetOutflowMinor: totalMonthBudgetOutflow,
-      netCashflowMinor: totalNet,
-      projectedBalanceMinor: totalEndBal,
-      accountsBreakdown: accBreakdowns,
-    });
-  }
-
-  return {
-    year: targetYear,
-    accounts: targetAccounts.map((a) => ({
-      id: a.id,
-      name: a.name,
-      type: a.type,
-      currency: a.currency,
-      currentBalanceMinor: a.balanceMinor,
-    })),
-    forecastMonths,
-  };
-}
-
-export interface BudgetBillItem {
-  id: string;
-  amountMinor: string;
-  occurredAt: Date;
-  paidDate: string;
-  accountId: string;
-  accountName: string | null;
-  accountType: string | null;
-  categoryId: string | null;
-  categoryName: string | null;
-  note: string;
-  rawNote: string | null;
-  startDate: string | null;
-  endDate: string | null;
-  totalDays: number | null;
-  prorations: { month: number; days: number; amountMinor: string }[];
-  attachments: { id: string; filename: string; contentType: string; sizeBytes: number }[];
-}
-
-export interface BudgetBillsDetailResult {
-  budget: {
-    id: string;
-    name: string;
-    icon: string | null;
-    annualAmountMinor: string;
-    monthlyBudgetMinor: string;
-    accountId: string | null;
-    accountName: string | null;
-    categoryId: string | null;
-    categoryName: string | null;
-  };
-  bills: BudgetBillItem[];
-  summary: {
-    totalBillsCount: number;
-    maxCoveredMonth: number;
-    progressRatioText: string;
-    progressBudgetMinor: string;
-    totalSpentMinor: string;
-    varianceMinor: string;
-    isOverBudget: boolean;
-  };
-}
-
-/**
- * Computes detailed bill breakdown and period coverage for an annual budget item.
- */
-export async function computeBudgetBills(
-  db: Database,
-  userId: string,
-  budgetId: string,
-  year: number
-): Promise<BudgetBillsDetailResult> {
-  const [budget] = await db
-    .select({
-      id: annualBudgets.id,
-      name: annualBudgets.name,
-      icon: annualBudgets.icon,
-      annualAmountMinor: annualBudgets.annualAmountMinor,
-      allocationType: annualBudgets.allocationType,
-      fundingSource: annualBudgets.fundingSource,
-      targetMonths: annualBudgets.targetMonths,
-      accountId: annualBudgets.accountId,
-      accountName: accounts.name,
-      categoryId: annualBudgets.categoryId,
-      categoryName: categories.name,
-      matchPattern: annualBudgets.matchPattern,
-    })
-    .from(annualBudgets)
-    .leftJoin(categories, eq(annualBudgets.categoryId, categories.id))
-    .leftJoin(accounts, eq(annualBudgets.accountId, accounts.id))
-    .where(and(eq(annualBudgets.id, budgetId), eq(annualBudgets.userId, userId)))
-    .limit(1);
-
-  if (!budget) {
-    throw new Error("找不到預算項目");
-  }
-
-  const startWindow = new Date(Date.UTC(year - 1, 10, 1, 0, 0, 0));
-  const endWindow = new Date(Date.UTC(year + 1, 1, 1, 0, 0, 0));
-
-  const [allCats, txRows] = await Promise.all([
-    db
-      .select({ id: categories.id, parentId: categories.parentId })
-      .from(categories)
-      .where(eq(categories.userId, userId)),
-    db
-      .select({
-        id: transactions.id,
-        amountMinor: transactions.amountMinor,
-        occurredAt: transactions.occurredAt,
-        statementMonth: transactions.statementMonth,
-        accountId: transactions.accountId,
-        accountName: accounts.name,
-        accountType: accounts.type,
-        categoryId: transactions.categoryId,
-        categoryName: categories.name,
-        statementSummary: transactions.statementSummary,
-        note: transactions.note,
-      })
-      .from(transactions)
-      .leftJoin(accounts, eq(transactions.accountId, accounts.id))
-      .leftJoin(categories, eq(transactions.categoryId, categories.id))
-      .where(
-        and(
-          eq(transactions.userId, userId),
-          eq(transactions.type, "expense"),
-          or(
-            and(gte(transactions.occurredAt, startWindow), lt(transactions.occurredAt, endWindow)),
-            like(transactions.statementMonth, `${year}-%`),
-          ),
-        )
-      )
-      .orderBy(desc(transactions.occurredAt)),
-  ]);
-
-  const catMap = new Map(allCats.map((c) => [c.id, c]));
-  const keywords = parseMatchKeywords(budget.matchPattern);
-  const matchedTxs = txRows.filter((tx) => matchAnnualBudgetTx(tx, budget, keywords, catMap));
-
-  const txIds = matchedTxs.map((t) => t.id);
-  const attachmentsMap = new Map<string, { id: string; filename: string; contentType: string; sizeBytes: number }[]>();
-  if (txIds.length > 0) {
-    const attRows = await db
-      .select({
-        id: attachments.id,
-        transactionId: attachments.transactionId,
-        filename: attachments.filename,
-        contentType: attachments.contentType,
-        sizeBytes: attachments.sizeBytes,
-      })
-      .from(attachments)
-      .where(and(eq(attachments.userId, userId), inArray(attachments.transactionId, txIds)));
-
-    for (const a of attRows) {
-      if (!a.transactionId) continue;
-      if (!attachmentsMap.has(a.transactionId)) attachmentsMap.set(a.transactionId, []);
-      attachmentsMap.get(a.transactionId)!.push({
-        id: a.id,
-        filename: a.filename,
-        contentType: a.contentType,
-        sizeBytes: a.sizeBytes,
-      });
-    }
-  }
-
-  const coveredMonths = new Set<number>();
-  let totalSpentMinor = 0n;
-
-  const bills = matchedTxs.map((tx) => {
-    totalSpentMinor += tx.amountMinor;
-    const periodMatch = (tx.note || "").match(
-      /\[(?:計費區間|期間|計費週期|週期):\s*(\d{4}-\d{2}-\d{2})\s*[~至-]\s*(\d{4}-\d{2}-\d{2})\s*\]/
-    );
-
-    let startDate: string | null = null;
-    let endDate: string | null = null;
-    let totalDays: number | null = null;
-    const prorations: { month: number; days: number; amountMinor: string }[] = [];
-
-    if (periodMatch && periodMatch[1] && periodMatch[2]) {
-      startDate = periodMatch[1];
-      endDate = periodMatch[2];
-      const [sy, sm, sd] = startDate.split("-").map(Number);
-      const [ey, em, ed] = endDate.split("-").map(Number);
-      if (sy && sm && sd && ey && em && ed) {
-        const sDate = new Date(Date.UTC(sy, sm - 1, sd));
-        const eDate = new Date(Date.UTC(ey, em - 1, ed));
-        totalDays = Math.max(1, Math.round((eDate.getTime() - sDate.getTime()) / (86400 * 1000)) + 1);
-
-        const prorateMap = prorateTransactionByPeriod(tx.amountMinor, startDate, endDate, year);
-        for (const [m, amt] of prorateMap.entries()) {
-          if (amt > 0n) {
-            coveredMonths.add(m);
-            const mStart = new Date(Date.UTC(year, m - 1, 1));
-            const mEnd = new Date(Date.UTC(year, m, 0));
-            const oStart = Math.max(sDate.getTime(), mStart.getTime());
-            const oEnd = Math.min(eDate.getTime(), mEnd.getTime());
-            const days = Math.max(0, Math.round((oEnd - oStart) / (86400 * 1000)) + 1);
-            prorations.push({ month: m, days, amountMinor: String(amt) });
-          }
-        }
-      }
-    } else {
-      const m =
-        tx.accountType === "credit" && tx.statementMonth && tx.statementMonth.startsWith(`${year}-`)
-          ? parseInt(tx.statementMonth.slice(5), 10)
-          : getTaipeiDateParts(tx.occurredAt).month;
-      coveredMonths.add(m);
-      prorations.push({ month: m, days: 30, amountMinor: String(tx.amountMinor) });
-    }
-
-    const cleanNote = (tx.note || "").replace(/\[(?:計費區間|期間|計費週期|週期):[^\]]+\]\s*/g, "").trim();
-    const displayNote = cleanNote || tx.statementSummary || "";
-
+  if (monthAllocatedMinor <= 0n) {
     return {
-      id: tx.id,
-      amountMinor: String(tx.amountMinor),
-      occurredAt: tx.occurredAt,
-      paidDate: getTaipeiDateIso(tx.occurredAt),
-      accountId: tx.accountId,
-      accountName: tx.accountName,
-      accountType: tx.accountType,
-      categoryId: tx.categoryId,
-      categoryName: tx.categoryName,
-      statementSummary: tx.statementSummary,
-      note: displayNote,
-      rawNote: tx.note,
-      startDate,
-      endDate,
-      totalDays,
-      prorations,
-      attachments: attachmentsMap.get(tx.id) ?? [],
+      utilityKeyword,
+      monthlyBudgetMinor,
+      isPending: false,
+      effectivePendingMinor: 0n,
+      uncoveredDays: 0,
+      totalDaysInMonth: 0,
+      dailyRate: 0,
     };
-  });
+  }
 
-  const annualMinor = budget.annualAmountMinor;
-  const monthlyBaseMinor = annualMinor / 12n;
-  const maxCoveredMonth = coveredMonths.size > 0 ? Math.max(...Array.from(coveredMonths)) : 0;
-  const progressRatio = maxCoveredMonth > 0 ? maxCoveredMonth / 12 : 0;
-  const progressBudgetMinor = (annualMinor * BigInt(maxCoveredMonth)) / 12n;
-  const varianceMinor = totalSpentMinor - progressBudgetMinor;
+  if (utilityKeyword) {
+    const accr = computeMonthUncoveredUtilityAccrual({
+      monthlyBudgetMinor,
+      monthStr: monthKey,
+      paydayDay,
+      coveredIntervals: coveredUtilityPeriods,
+    });
+    const isPending = accr.uncoveredDays > 0 && accr.accruedMinor > 0n;
+    return {
+      utilityKeyword,
+      monthlyBudgetMinor,
+      isPending,
+      effectivePendingMinor: isPending ? accr.accruedMinor : 0n,
+      uncoveredDays: accr.uncoveredDays,
+      totalDaysInMonth: accr.totalDaysInMonth,
+      dailyRate: accr.dailyRate,
+    };
+  }
 
+  const isPending = monthActualMinor === 0n;
   return {
-    budget: {
-      id: budget.id,
-      name: budget.name,
-      icon: budget.icon,
-      annualAmountMinor: String(annualMinor),
-      monthlyBudgetMinor: String(monthlyBaseMinor),
-      accountId: budget.accountId,
-      accountName: budget.accountName,
-      categoryId: budget.categoryId,
-      categoryName: budget.categoryName,
-    },
-    bills,
-    summary: {
-      totalBillsCount: bills.length,
-      maxCoveredMonth,
-      progressRatioText: maxCoveredMonth > 0 ? `${maxCoveredMonth}/12 年 (${Math.round(progressRatio * 100)}%)` : "尚未登記",
-      progressBudgetMinor: String(progressBudgetMinor),
-      totalSpentMinor: String(totalSpentMinor),
-      varianceMinor: String(varianceMinor),
-      isOverBudget: varianceMinor > 0n,
-    },
+    utilityKeyword: null,
+    monthlyBudgetMinor,
+    isPending,
+    effectivePendingMinor: isPending ? monthAllocatedMinor : 0n,
+    uncoveredDays: 0,
+    totalDaysInMonth: 0,
+    dailyRate: 0,
   };
 }

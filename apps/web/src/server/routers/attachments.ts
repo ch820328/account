@@ -1,12 +1,13 @@
 import { attachments, transactions, accounts } from "@acc/db";
 import { TRPCError } from "@trpc/server";
-import { and, eq, desc } from "drizzle-orm";
+import { and, eq, desc, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { getUploadDir } from "@/lib/uploads";
 
-const UPLOAD_DIR = path.resolve(process.cwd(), "uploads");
+const UPLOAD_DIR = getUploadDir();
 
 export const attachmentsRouter = router({
   list: protectedProcedure
@@ -49,6 +50,20 @@ export const attachmentsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      if (input.transactionId) {
+        const [txRow] = await ctx.db
+          .select({ id: transactions.id })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.id, input.transactionId),
+              eq(transactions.userId, ctx.user.id),
+              isNull(transactions.deletedAt),
+            ),
+          )
+          .limit(1);
+        if (!txRow) throw new TRPCError({ code: "NOT_FOUND", message: "找不到對應的交易紀錄" });
+      }
       const [updated] = await ctx.db
         .update(attachments)
         .set({ transactionId: input.transactionId })
@@ -61,25 +76,21 @@ export const attachmentsRouter = router({
   delete: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const [existing] = await ctx.db
-        .select()
-        .from(attachments)
+      const [deleted] = await ctx.db
+        .delete(attachments)
         .where(and(eq(attachments.id, input.id), eq(attachments.userId, ctx.user.id)))
-        .limit(1);
-      if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "找不到附件" });
+        .returning();
+      if (!deleted) throw new TRPCError({ code: "NOT_FOUND", message: "找不到附件" });
 
-      // Remove physical file safely
+      // Remove physical file safely after DB row removal
       try {
-        const filePath = path.join(UPLOAD_DIR, existing.fileKey);
+        const safeKey = path.basename(deleted.fileKey);
+        const filePath = path.join(UPLOAD_DIR, safeKey);
         await fs.unlink(filePath);
       } catch (err) {
         console.warn("Could not remove physical file:", err);
       }
 
-      const [deleted] = await ctx.db
-        .delete(attachments)
-        .where(and(eq(attachments.id, input.id), eq(attachments.userId, ctx.user.id)))
-        .returning();
       return deleted;
     }),
 });

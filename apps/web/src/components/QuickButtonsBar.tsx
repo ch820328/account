@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { fmtDate } from "@/lib/format";
+import { todayAccountingYearMonth } from "@/lib/labels";
 import { QuickButtonsModal } from "@/components/QuickButtonsModal";
 import { QuickButtonEntryModal, type QuickButtonData } from "@/components/QuickButtonEntryModal";
 
@@ -16,10 +17,12 @@ export function QuickButtonsBar({
   const [manageOpen, setManageOpen] = useState(false);
   const [activeButton, setActiveButton] = useState<QuickButtonData | null>(null);
 
+  const assumptionsQuery = trpc.budgets.getCompensationAssumptions.useQuery();
+  const paydayDay = assumptionsQuery.data?.paydayDay ?? 25;
   const query = trpc.quickButtons.list.useQuery({ month });
 
   const buttons = query.data ?? [];
-  const displayMonth = month || new Date().toISOString().slice(0, 7);
+  const displayMonth = month || todayAccountingYearMonth(paydayDay);
   const monthParts = displayMonth.split("-");
   const monthLabel = `${monthParts[0]}年${Number(monthParts[1])}月`;
 
@@ -158,7 +161,12 @@ export function QuickButtonsBar({
                 <button
                   key={btn.id}
                   type="button"
-                  onClick={() => setActiveButton(btn as any)}
+                  onClick={() =>
+                    setActiveButton({
+                      ...btn,
+                      type: btn.type as "expense" | "income" | "transfer",
+                    })
+                  }
                   className="btn"
                   style={{
                     display: "inline-flex",

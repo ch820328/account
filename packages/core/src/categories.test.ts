@@ -12,6 +12,7 @@ describe("Taiwan Merchant Categorization Engine", () => {
     { id: "cat-trans-fuel", name: "加油", parentId: "cat-trans" },
     { id: "cat-trans-taxi", name: "計程車", parentId: "cat-trans" },
     { id: "cat-fun-sub", name: "數位訂閱", parentId: "cat-fun" },
+    { id: "cat-fun-ent", name: "休閒娛樂", parentId: "cat-fun" },
     { id: "cat-cloth-goods", name: "生活用品", parentId: "cat-cloth" },
     { id: "cat-other-tax", name: "所得稅", parentId: "cat-other" },
   ];
@@ -52,6 +53,12 @@ describe("Taiwan Merchant Categorization Engine", () => {
     expect(guessCategoryFromMerchant("NETFLIX.COM", mockCategories)).toBe("cat-fun-sub");
     expect(guessCategoryFromMerchant("OPENAI *CHATGPT SUBSCRIPTION", mockCategories)).toBe("cat-fun-sub");
     expect(guessCategoryFromMerchant("GITHUB INC", mockCategories)).toBe("cat-fun-sub");
+  });
+
+  it("classifies hardware stores and gaming purchases under 休閒娛樂 rather than 數位訂閱", () => {
+    expect(guessCategoryFromMerchant("Google Store             London       GB (9441)", mockCategories)).toBe("cat-fun-ent");
+    expect(guessCategoryFromMerchant("GOOGLE*GOOGLE STORE      LONDON       GB (9441)", mockCategories)).toBe("cat-fun-ent");
+    expect(guessCategoryFromMerchant("Nintendo CA1753417933 (5842)", mockCategories)).toBe("cat-fun-ent");
   });
 
   it("handles full-width characters and normalized casing", () => {

@@ -7,6 +7,8 @@ import {
   createDefaultDeductionConfig,
   createDefaultPropertyTaxItem,
   createDefaultVehicleTaxItem,
+  normalizeBirthYear,
+  resolveHouseholdForYear,
   resolveTaxRulesForYear,
   TAIWAN_TAX_RULES_2026,
 } from "./tax";
@@ -68,24 +70,24 @@ describe("calculateTaiwanTax", () => {
       installmentStartMonth: 5,
     });
 
-    // Exemptions: 4 * 101,000 + 1 * 151,500 = 555,500
-    expect(res.exemptionsMinor).toBe(55_550_000n);
+    // Exemptions (115年度起未成年子女亦享 1.5 倍): 2 * 101,000 + (1 elderly + 2 minor children) * 151,500 = 656,500
+    expect(res.exemptionsMinor).toBe(65_650_000n);
     // Standard deduction (married): 272,000
     expect(res.standardDeductionMinor).toBe(27_200_000n);
     // Salary deduction (1 earner): 227,000
     expect(res.salaryDeductionMinor).toBe(22_700_000n);
     // Young children (2): 150,000 + 225,000 = 375,000
     expect(res.childDeductionMinor).toBe(37_500_000n);
-    // Basic living total = 5 * 220,000 = 1,100,000; comparison = 555,500 + 272,000 + 375,000 = 1,202,500 -> diff = 0
+    // Basic living total = 5 * 220,000 = 1,100,000; comparison = 656,500 + 272,000 + 375,000 = 1,303,500 -> diff = 0
     expect(res.basicLivingDiffMinor).toBe(0n);
-    expect(res.totalDeductionsMinor).toBe(142_950_000n); // $1,429,500
+    expect(res.totalDeductionsMinor).toBe(153_050_000n); // $1,530,500
 
-    // Total Income = 2,992,941; Net = 1,563,441 -> 20% bracket (diff 153,100)
+    // Total Income = 2,992,941; Net = 1,462,441 -> 20% bracket (diff 153,100)
     expect(res.bracketRatePercent).toBe(20);
     expect(res.bracketProgressiveDifferenceMinor).toBe(15_310_000n);
-    // Tax = round(1,563,441 * 0.20 - 153,100) = 159,588
-    expect(res.calculatedTaxMinor).toBe(15_958_800n);
-    expect(res.taxDueMinor).toBe(4_558_800n); // $45,588
+    // Tax = round(1,462,441 * 0.20 - 153,100) = 139,388
+    expect(res.calculatedTaxMinor).toBe(13_938_800n);
+    expect(res.taxDueMinor).toBe(2_538_800n); // $25,388
     expect(res.refundMinor).toBe(0n);
   });
 
@@ -351,5 +353,104 @@ describe("calculateTaiwanTax", () => {
 
     expect(res.itemizedBreakdown.commercialInsuranceRawMinor).toBe(5_600_000n); // $36k + $15k + $5k = $56,000
     expect(res.itemizedBreakdown.commercialInsuranceEffectiveMinor).toBe(4_400_000n); // $24k + $20k = $44,000
+  });
+
+  it("normalizes both Western and ROC birth years cleanly", () => {
+    expect(normalizeBirthYear(2022)).toBe(2022);
+    expect(normalizeBirthYear("111")).toBe(2022); // 民國 111 年次
+    expect(normalizeBirthYear(47)).toBe(1958); // 民國 47 年次
+    expect(normalizeBirthYear("")).toBeNull();
+    expect(normalizeBirthYear(null)).toBeNull();
+    expect(normalizeBirthYear(1800)).toBeNull();
+  });
+
+  it("auto-computes <=6 child deduction and 70+ senior exemption per income year from member birth years", () => {
+    const cfg = createDefaultDeductionConfig(4, true, 1);
+    cfg.insuranceMembers = [
+      { id: "self", label: "本人", relation: "self", birthYear: 1990, commercialTwd: 24_000 },
+      { id: "spouse", label: "配偶", relation: "spouse", birthYear: 1991, commercialTwd: 24_000 },
+      { id: "child_1", label: "宜宸", relation: "child", birthYear: 2022, commercialTwd: 24_000 },
+      { id: "dep_1", label: "父親", relation: "parent", birthYear: 1958, commercialTwd: 24_000 },
+    ];
+
+    const baseInput = {
+      grossIncomeMinor: 250_000_000n,
+      bonusIncomeMinor: 0n,
+      stockGsuIncomeMinor: 0n,
+      otherIncomeMinor: 0n,
+      dependentsCount: 4,
+      elderlyDependentsCount: 0,
+      marriedFilingJointly: true,
+      youngChildrenCount: 1,
+      withheldTaxMinor: 0n,
+      installmentCount: 1,
+      installmentStartMonth: 5,
+      deductionConfig: cfg,
+    };
+
+    // 2025 (114年度): minor child 1.5x exemption does NOT apply yet -> 4 * $97,000 = $388,000
+    const res2025 = calculateTaiwanTax({ ...baseInput, incomeYear: 2025 });
+    expect(res2025.resolvedHousehold.minorChildrenExemptionCount).toBe(0);
+    expect(res2025.exemptionsMinor).toBe(38_800_000n);
+
+    // 2027: child age 5 (<=6 -> $150k AND <18 -> 1.5x exemption), parent age 69 (general exemption)
+    const res2027 = calculateTaiwanTax({ ...baseInput, incomeYear: 2027 });
+    expect(res2027.resolvedHousehold.youngChildrenCount).toBe(1);
+    expect(res2027.resolvedHousehold.minorChildrenExemptionCount).toBe(1);
+    expect(res2027.resolvedHousehold.elderlyCount).toBe(0);
+    expect(res2027.resolvedHousehold.age65PlusCount).toBe(1);
+    expect(res2027.childDeductionMinor).toBe(15_000_000n); // $150,000
+    expect(res2027.exemptionsMinor).toBe(45_450_000n); // 3 * $101,000 + 1 * $151,500
+
+    // 2028: child age 6 (<=6 & <18), parent turns 70 (both child and parent get 1.5x exemption!)
+    const res2028 = calculateTaiwanTax({ ...baseInput, incomeYear: 2028 });
+    expect(res2028.resolvedHousehold.youngChildrenCount).toBe(1);
+    expect(res2028.resolvedHousehold.minorChildrenExemptionCount).toBe(1);
+    expect(res2028.resolvedHousehold.elderlyCount).toBe(1);
+    expect(res2028.childDeductionMinor).toBe(15_000_000n);
+    expect(res2028.exemptionsMinor).toBe(50_500_000n); // 2 * $101,000 + 2 * $151,500
+
+    // 2029: child turns 7 (>6 -> child deduction drops to $0, STILL <18 -> keeps 1.5x exemption!)
+    const res2029 = calculateTaiwanTax({ ...baseInput, incomeYear: 2029 });
+    expect(res2029.resolvedHousehold.youngChildrenCount).toBe(0);
+    expect(res2029.resolvedHousehold.minorChildrenExemptionCount).toBe(1);
+    expect(res2029.resolvedHousehold.elderlyCount).toBe(1);
+    expect(res2029.childDeductionMinor).toBe(0n);
+    expect(res2029.exemptionsMinor).toBe(50_500_000n);
+
+    // 2040: child born 2022 turns 18 -> minor child 1.5x exemption drops back to general $101,000
+    const res2040 = calculateTaiwanTax({ ...baseInput, incomeYear: 2040 });
+    expect(res2040.resolvedHousehold.minorChildrenExemptionCount).toBe(0);
+    expect(res2040.exemptionsMinor).toBe(45_450_000n); // 3 * $101,000 + 1 * $151,500 (parent 70+)
+  });
+
+  it("excludes unborn planned children in earlier years and includes them starting in their birth year", () => {
+    const members = [
+      { id: "self", label: "本人", relation: "self" as const, birthYear: 1990, commercialTwd: 0 },
+      { id: "spouse", label: "配偶", relation: "spouse" as const, birthYear: 1991, commercialTwd: 0 },
+      { id: "child_2", label: "二寶", relation: "child" as const, birthYear: 2028, commercialTwd: 24_000 },
+    ];
+
+    const hh2027 = resolveHouseholdForYear({
+      incomeYear: 2027,
+      marriedFilingJointly: true,
+      fallbackDependentsCount: 3,
+      fallbackElderlyCount: 0,
+      fallbackYoungChildrenCount: 1,
+      members,
+    });
+    expect(hh2027.totalMembers).toBe(2);
+    expect(hh2027.youngChildrenCount).toBe(0);
+
+    const hh2028 = resolveHouseholdForYear({
+      incomeYear: 2028,
+      marriedFilingJointly: true,
+      fallbackDependentsCount: 3,
+      fallbackElderlyCount: 0,
+      fallbackYoungChildrenCount: 1,
+      members,
+    });
+    expect(hh2028.totalMembers).toBe(3);
+    expect(hh2028.youngChildrenCount).toBe(1);
   });
 });

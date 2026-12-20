@@ -3,6 +3,8 @@ import { Sidebar } from "@/components/Sidebar";
 import { BottomNav } from "@/components/BottomNav";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { TopProgressBar } from "@/components/TopProgressBar";
+import { FastTooltip } from "@/components/FastTooltip";
+import { CommandPalette } from "@/components/CommandPalette";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -31,6 +33,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <Providers>
           <TopProgressBar />
+          <FastTooltip />
           <div className="app-layout">
             <Sidebar />
             <main className="app-content">
@@ -38,6 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </main>
           </div>
           <BottomNav />
+          <CommandPalette />
           <ServiceWorkerRegister />
           {buildTime && (
             <div className="build-time">

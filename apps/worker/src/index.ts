@@ -12,7 +12,7 @@ import {
 } from "@acc/core";
 import { db, sqlClient } from "@acc/db";
 import cron from "node-cron";
-import { backupDatabaseToR2 } from "./backup";
+import { backupDatabaseToR2, backupUploadsToR2 } from "./backup";
 
 /**
  * Background worker. Runs scheduled jobs that don't belong in request handlers:
@@ -144,10 +144,17 @@ function startCronJobs() {
     return `${users} 位使用者`;
   });
 
-  // Nightly database backup to Cloudflare R2.
+  // Nightly database + attachment uploads backup to Cloudflare R2.
   schedule("db-backup", process.env.BACKUP_CRON ?? "0 3 * * *", async () => {
-    const key = await backupDatabaseToR2();
-    return key ? `已上傳 ${key}` : "略過（未設定 R2）";
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const [dbKey, uploadsKey] = await Promise.all([
+      backupDatabaseToR2(stamp),
+      backupUploadsToR2(stamp),
+    ]);
+    if (!dbKey && !uploadsKey) return "略過（未設定 R2）";
+    return [dbKey ? `DB: ${dbKey}` : null, uploadsKey ? `附件: ${uploadsKey}` : "附件: 無新增檔案"]
+      .filter(Boolean)
+      .join(" · ");
   });
 
   // Daily proactive financial radar (09:00 Asia/Taipei): card dues, budget 80%/100%, price hikes, GSU vest, monthly recon.

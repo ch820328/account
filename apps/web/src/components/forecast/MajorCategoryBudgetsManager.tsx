@@ -1,50 +1,42 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef, useEffect } from "react";
 import Link from "next/link";
 import { trpc } from "@/lib/trpc";
-import { fmt } from "@/lib/format";
-import { TaiwanTaxPanel } from "./TaiwanTaxPanel";
+import { fmt, fmtCompact as fmtCompactShared } from "@/lib/format";
+import { todayAccountingYearMonth } from "@/lib/labels";
+import {
+  getPillarColor,
+  stripCategoryIcon,
+} from "@acc/core/pillars";
+import { type BudgetInflowSource } from "@acc/core/category-envelopes";
 import { BudgetPoolSankey } from "./BudgetPoolSankey";
+import {
+  MonthlyPoolBalanceChart,
+  type MonthlyPoolDataPoint,
+} from "./MonthlyPoolBalanceChart";
+import {
+  CategoryMasterCashflowChart,
+} from "./CategoryMasterCashflowChart";
+import { CategoryBudgetComparisonSection } from "./CategoryBudgetComparisonSection";
+import { PoolGsuVestingPanel } from "./PoolGsuVestingPanel";
+import { CategoryEnvelopeCard } from "./CategoryEnvelopeCard";
+import {
+  buildMasterBudgetPoints,
+  buildMonthlyPoolPoints,
+  getFullMonthlySchedule,
+  getLiveCategoryAllocation as getLiveAllocShared,
+  resolveCategoryOverrides as resolveCategoryOverridesShared,
+  resolveGroupInputAmount,
+} from "./budget-pool-projection";
 
-function stripCategoryIcon(name: string): string {
-  return name.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, "").trim() || name.trim();
-}
-
-const PILLAR_COLORS: Record<string, string> = {
-  食: "#f97316",
-  衣: "#ec4899",
-  住: "#38bdf8",
-  行: "#eab308",
-  育: "#a855f7",
-  樂: "#6366f1",
-  家庭扶養: "#f43f5e",
-  醫療保險: "#14b8a6",
-  貸款: "#3b82f6",
-  稅費: "#f59e0b",
-  零用金: "#64748b",
-  其他: "#64748b",
-};
-
-function getPillarColor(cleanName: string): string {
-  for (const [k, color] of Object.entries(PILLAR_COLORS)) {
-    if (cleanName.includes(k)) return color;
-  }
-  return "#94a3b8";
-}
-
-function fmtCompact(minor: bigint): string {
-  const v = Math.round(Number(minor) / 100);
-  if (Math.abs(v) >= 10000) {
-    return `${(v / 10000).toFixed(1).replace(/\.0$/, "")}萬`;
-  }
-  return v.toLocaleString();
-}
+const fmtCompact = (minor: bigint): string =>
+  fmtCompactShared(minor, { showDollar: false, roundOver100Wan: false });
 
 interface MajorCategoryBudgetsManagerProps {
   targetYear: number;
   onSelectYear?: (year: number) => void;
-  section?: "allocation" | "categories" | "tax" | "all";
+  section?: "allocation" | "categories" | "all";
 }
 
 export function MajorCategoryBudgetsManager({
@@ -53,26 +45,65 @@ export function MajorCategoryBudgetsManager({
   section = "all",
 }: MajorCategoryBudgetsManagerProps) {
   const showAllocation = section === "all" || section === "allocation";
-  const showTax = section === "all" || section === "tax";
   const showCategories = section === "all" || section === "categories";
+  const assumptionsQuery = trpc.budgets.getCompensationAssumptions.useQuery();
+  const paydayDay = assumptionsQuery.data?.paydayDay ?? 25;
   const selectedMonth = useMemo(() => {
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth() + 1;
+    const acctNow = todayAccountingYearMonth(paydayDay);
+    const [yStr, mStr] = acctNow.split("-");
+    const currentYear = Number(yStr) || new Date().getFullYear();
+    const currentMonth = Number(mStr) || new Date().getMonth() + 1;
     if (propYear === currentYear) {
       return `${propYear}-${String(currentMonth).padStart(2, "0")}`;
     }
     return propYear < currentYear ? `${propYear}-12` : `${propYear}-01`;
-  }, [propYear]);
+  }, [propYear, paydayDay]);
   const [viewMode, setViewMode] = useState<"annual" | "monthly">("annual");
   const [activePool, setActivePool] = useState<"salary" | "bonus" | "stock">("salary");
   const [editingInputs, setEditingInputs] = useState<Record<string, string>>({});
+  const [overrideDrafts, setOverrideDrafts] = useState<
+    Record<string, Record<number, { amount?: string; source?: BudgetInflowSource }>>
+  >({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [savingOverrideId, setSavingOverrideId] = useState<string | null>(null);
+  const [savedBadgeMap, setSavedBadgeMap] = useState<Record<string, "saved">>({});
   const [switchingFundingId, setSwitchingFundingId] = useState<string | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
+  const editingInputsRef = useRef<Record<string, string>>({});
+  const overrideDraftsRef = useRef<
+    Record<string, Record<number, { amount?: string; source?: BudgetInflowSource }>>
+  >({});
+  const budgetSaveTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const overrideSaveTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const badgeTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  useEffect(() => {
+    const budgetTimers = budgetSaveTimersRef.current;
+    const overrideTimers = overrideSaveTimersRef.current;
+    const badgeTimers = badgeTimersRef.current;
+    return () => {
+      Object.values(budgetTimers).forEach(clearTimeout);
+      Object.values(overrideTimers).forEach(clearTimeout);
+      Object.values(badgeTimers).forEach(clearTimeout);
+    };
+  }, []);
+
+  const flashSavedBadge = (key: string) => {
+    if (badgeTimersRef.current[key]) clearTimeout(badgeTimersRef.current[key]);
+    setSavedBadgeMap((prev) => ({ ...prev, [key]: "saved" }));
+    badgeTimersRef.current[key] = setTimeout(() => {
+      setSavedBadgeMap((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }, 1800);
+  };
+
   const utils = trpc.useUtils();
   const budgetsQuery = trpc.budgets.list.useQuery({ month: selectedMonth });
+  const rsuGrantsQuery = trpc.rsu.list.useQuery(undefined, { staleTime: 60_000 });
 
   const setFundingSourceMutation = trpc.annualBudgets.setFundingSource.useMutation({
     onSuccess: async () => {
@@ -103,25 +134,34 @@ export function MajorCategoryBudgetsManager({
     },
   });
 
+  const setMonthlyOverridesMutation = trpc.budgets.setMonthlyOverrides.useMutation({
+    onSuccess: async () => {
+      await Promise.all([
+        utils.budgets.list.invalidate(),
+        utils.transactions.accountFlowSummary.invalidate(),
+      ]);
+      setSavingOverrideId(null);
+    },
+    onError: () => {
+      setSavingOverrideId(null);
+    },
+  });
+
   const data = budgetsQuery.data;
   const currency = data?.currency || "TWD";
   const targetYear = data?.year ?? propYear;
   const selectedMonthIdx = data?.selectedMonthIdx ?? (Number(selectedMonth.slice(5, 7)) || 1);
-  const groups = data?.groups ?? [];
+  const groups = useMemo(() => data?.groups ?? [], [data?.groups]);
 
   // Expected annual compensation (Payroll Net + March 15% Bonus + Live-priced RSU with 1/3 sell split)
   const monthlyExpectedIncomeMinor = data?.monthlyExpectedIncomeMinor ?? 0n;
   const annualExpectedIncomeMinor = data?.annualExpectedIncomeMinor ?? 0n;
   const compensation = data?.compensation;
   const multiYearForecast = data?.multiYearForecast ?? [];
-  const taxEstimate = data?.taxEstimate;
-  const taxRuleVersions = data?.taxRuleVersions;
   const annualPayrollNetMinor = compensation?.annualPayrollNetMinor ?? annualExpectedIncomeMinor;
   const annualPayrollGrossMinor = compensation?.annualPayrollGrossMinor ?? 0n;
   const annualPayrollDeductionsMinor = compensation?.annualPayrollDeductionsMinor ?? 0n;
   const payrollLinesBreakdown = compensation?.payrollLinesBreakdown ?? [];
-  const annualPensionSelfMinor = compensation?.annualTaxExemptPayrollMinor ?? compensation?.annualPensionSelfMinor ?? 0n;
-  const annualWithheldTaxMinor = compensation?.annualWithheldTaxMinor ?? 0n;
   const bonusRatePct = compensation?.bonusRatePct ?? 15;
   const bonusMonth = compensation?.bonusMonth ?? 3;
   const bonusProrationFactor = compensation?.bonusProrationFactor ?? 1;
@@ -134,7 +174,6 @@ export function MajorCategoryBudgetsManager({
   const postRaiseMonthlyNetMinor = compensation?.postRaiseMonthlyNetMinor ?? monthlyExpectedIncomeMinor;
   const annualBonusMinor = compensation?.annualBonusMinor ?? 0n;
   const annualRsuMinor = compensation?.annualRsuMinor ?? 0n;
-  const annualRsuTaxableMinor = compensation?.annualRsuTaxableMinor ?? annualRsuMinor;
   const rsuTotalShares = compensation?.rsuTotalShares ?? 0;
   const rsuBreakdown = compensation?.rsuBreakdown ?? [];
   const totalBonusFundedBudgetMinor = data?.totalBonusFundedBudgetMinor ?? 0n;
@@ -201,47 +240,193 @@ export function MajorCategoryBudgetsManager({
     return m;
   }, [comparisonRows, viewMode]);
 
-  const parseInputAmount = (categoryId: string, defaultMinor: bigint): number => {
-    const rawStr = editingInputs[categoryId];
-    const valStr = rawStr !== undefined ? rawStr.trim() : String(Math.round(Number(defaultMinor) / 100));
-    return Math.max(0, Math.round(Number(valStr.replace(/,/g, "")) || 0));
+  const parseInputAmount = (categoryId: string, defaultMinor: bigint): number =>
+    resolveGroupInputAmount(editingInputs, categoryId, defaultMinor);
+
+  const commitGroupBudget = async (g: (typeof groups)[number], rawVal: string) => {
+    const timer = budgetSaveTimersRef.current[g.parentId];
+    if (timer) {
+      clearTimeout(timer);
+      delete budgetSaveTimersRef.current[g.parentId];
+    }
+    const annualVal = Math.max(0, Math.round(Number(rawVal.trim().replace(/,/g, "")) || 0));
+    const currentSavedVal = Math.round(Number(g.annualBudgetMinor) / 100);
+    if (annualVal === currentSavedVal) {
+      if (editingInputsRef.current[g.parentId] === rawVal) {
+        delete editingInputsRef.current[g.parentId];
+        setEditingInputs((prev) => {
+          if (prev[g.parentId] === undefined) return prev;
+          const next = { ...prev };
+          delete next[g.parentId];
+          return next;
+        });
+      }
+      return;
+    }
+
+    setSavingId(g.parentId);
+    try {
+      await setBatchMutation.mutateAsync({
+        year: targetYear,
+        items: [{ categoryId: g.parentId, amount: String(annualVal) }],
+      });
+      if (editingInputsRef.current[g.parentId] === rawVal) {
+        delete editingInputsRef.current[g.parentId];
+        setEditingInputs((prev) => {
+          const next = { ...prev };
+          delete next[g.parentId];
+          return next;
+        });
+      }
+      flashSavedBadge(g.parentId);
+    } finally {
+      setSavingId((cur) => (cur === g.parentId ? null : cur));
+    }
   };
 
-  const handleSaveGroupBudget = async (g: (typeof groups)[number]) => {
-    const annualVal = parseInputAmount(g.parentId, g.annualBudgetMinor);
-    setSavingId(g.parentId);
-    await setBatchMutation.mutateAsync({
-      items: [{ categoryId: g.parentId, amount: String(annualVal) }],
-    });
-    setEditingInputs((prev) => {
-      const next = { ...prev };
-      delete next[g.parentId];
-      return next;
-    });
+  const scheduleGroupBudgetAutoSave = (g: (typeof groups)[number], nextVal: string) => {
+    if (budgetSaveTimersRef.current[g.parentId]) {
+      clearTimeout(budgetSaveTimersRef.current[g.parentId]);
+    }
+    budgetSaveTimersRef.current[g.parentId] = setTimeout(() => {
+      void commitGroupBudget(g, nextVal);
+    }, 600);
   };
+
+  const firstVestMonth = refreshRsuConfig?.firstVestMonth ?? 4;
+
+  // Shared 12-Month Running Balance & Monthly Breakdown points (used by both Allocation & Categories tabs)
+  const monthlyPoints: MonthlyPoolDataPoint[] = buildMonthlyPoolPoints({
+    targetYear,
+    groups,
+    rsuGrants: rsuGrantsQuery.data ?? [],
+    editingInputs,
+    annualRsuMinor,
+    rsuTotalShares,
+    firstVestMonth,
+    bonusMonth,
+    raiseMonth,
+    preRaiseMonthlyNetMinor,
+    postRaiseMonthlyNetMinor,
+    annualBonusMinor,
+  });
+
+  const resolveCategoryOverrides = (
+    g: (typeof groups)[number],
+    draft?: Record<number, { amount?: string; source?: BudgetInflowSource }>,
+  ) => resolveCategoryOverridesShared(g, bonusMonth, firstVestMonth, draft);
+
+  const getLiveCategoryAllocation = (g: (typeof groups)[number], liveTotalBudgetMinor: bigint) =>
+    getLiveAllocShared(g, liveTotalBudgetMinor, {
+      bonusMonth,
+      firstVestMonth,
+      draft: overrideDrafts[g.parentId],
+    });
+
+  const commitMonthlyOverrides = async (
+    g: (typeof groups)[number],
+    draftForGroup: Record<number, { amount?: string; source?: BudgetInflowSource }> | undefined,
+  ) => {
+    const timer = overrideSaveTimersRef.current[g.parentId];
+    if (timer) {
+      clearTimeout(timer);
+      delete overrideSaveTimersRef.current[g.parentId];
+    }
+    if (!draftForGroup) return;
+
+    const { effective } = resolveCategoryOverrides(g, draftForGroup);
+    const payload: Record<string, { amount?: number | null; source?: BudgetInflowSource }> = {};
+    for (let m = 1; m <= 12; m += 1) {
+      const eff = effective[m];
+      if (eff) {
+        payload[String(m)] = {
+          source: eff.source,
+          amount: eff.amountMinor !== undefined ? Math.round(Number(eff.amountMinor) / 100) : null,
+        };
+      }
+    }
+
+    setSavingOverrideId(g.parentId);
+    try {
+      await setMonthlyOverridesMutation.mutateAsync({
+        categoryId: g.parentId,
+        year: targetYear,
+        overrides: payload,
+      });
+      if (overrideDraftsRef.current[g.parentId] === draftForGroup) {
+        delete overrideDraftsRef.current[g.parentId];
+        setOverrideDrafts((prev) => {
+          const next = { ...prev };
+          delete next[g.parentId];
+          return next;
+        });
+      }
+      flashSavedBadge(`override:${g.parentId}`);
+    } finally {
+      setSavingOverrideId((cur) => (cur === g.parentId ? null : cur));
+    }
+  };
+
+  const scheduleMonthlyOverridesAutoSave = (
+    g: (typeof groups)[number],
+    nextDraft: Record<number, { amount?: string; source?: BudgetInflowSource }>,
+  ) => {
+    if (overrideSaveTimersRef.current[g.parentId]) {
+      clearTimeout(overrideSaveTimersRef.current[g.parentId]);
+    }
+    overrideSaveTimersRef.current[g.parentId] = setTimeout(() => {
+      void commitMonthlyOverrides(g, nextDraft);
+    }, 600);
+  };
+
+  // Top Master Chart points for Tab 2: 3 separate income-remaining step lines (薪/獎/股) + cumulative allocated budget background
+  const masterBudgetPoints = buildMasterBudgetPoints({
+    groups,
+    monthlyPoints,
+    editingInputs,
+    overrideDrafts,
+    bonusMonth,
+    firstVestMonth,
+    raiseMonth,
+    preRaiseMonthlyNetMinor,
+    postRaiseMonthlyNetMinor,
+    annualBonusMinor,
+  });
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       {/* Top 3-Pool Interactive Income & Budget Allocation Center (月薪 / 獎金 / GSU) */}
       {showAllocation && (() => {
-        const salarySegments = groups
-          .map((g) => {
-            const cleanName = stripCategoryIcon(g.parentName);
-            const liveTotalMinor = g.isAutoCalculatedBudget
-              ? g.annualBudgetMinor
-              : BigInt(parseInputAmount(g.parentId, g.annualBudgetMinor)) * 100n;
-            const extMinor = g.externalFundedAnnualMinor ?? 0n;
-            const liveSalaryMinor = liveTotalMinor > extMinor ? liveTotalMinor - extMinor : 0n;
-            return {
-              id: g.parentId,
-              name: cleanName,
-              color: getPillarColor(cleanName),
-              minor: liveSalaryMinor,
-              sharesNeeded: 0,
-            };
-          })
-          .filter((seg) => seg.minor > 0n);
+        // Compute live 3-pool breakdown per category using monthlyOverridesJson + auto bonus/GSU items
+        const categoryPoolSplit = groups.map((g) => {
+          const cleanName = stripCategoryIcon(g.parentName);
+          const liveTotalMinor = g.isAutoCalculatedBudget
+            ? g.annualBudgetMinor
+            : BigInt(parseInputAmount(g.parentId, g.annualBudgetMinor)) * 100n;
+          const { dist } = getLiveCategoryAllocation(g, liveTotalMinor);
+          return {
+            g,
+            cleanName,
+            color: getPillarColor(cleanName),
+            liveTotalMinor,
+            salaryMinor: dist.salarySumMinor,
+            bonusMinor: dist.bonusSumMinor,
+            stockMinor: dist.stockSumMinor,
+          };
+        });
+
+        const salarySegments = categoryPoolSplit
+          .filter((x) => x.salaryMinor > 0n)
+          .map((x) => ({
+            id: x.g.parentId,
+            name: x.cleanName,
+            color: x.color,
+            minor: x.salaryMinor,
+            sharesNeeded: 0,
+          }));
         const liveSalaryBudgetMinor = salarySegments.reduce((s, seg) => s + seg.minor, 0n);
+        const liveBonusBudgetMinor = categoryPoolSplit.reduce((s, x) => s + x.bonusMinor, 0n);
+        const liveStockBudgetMinor = categoryPoolSplit.reduce((s, x) => s + x.stockMinor, 0n);
 
         // Collect all items assigned to Bonus pool and GSU pool across categories
         const ITEM_PALETTE = ["#38bdf8", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6", "#f97316", "#6366f1"];
@@ -268,12 +453,12 @@ export function MajorCategoryBudgetsManager({
               : 0;
         const primarySymbol = primaryGrant?.symbol ?? "GOOG";
         const gsuSharesToSell =
-          perShareBaseTwd > 0 ? Number(totalStockFundedBudgetMinor) / 100 / perShareBaseTwd : 0;
+          perShareBaseTwd > 0 ? Number(liveStockBudgetMinor) / 100 / perShareBaseTwd : 0;
         const gsuSharesRemaining = Math.max(0, rsuTotalShares - gsuSharesToSell);
 
         const salarySurplusMinor = annualPayrollNetMinor - liveSalaryBudgetMinor;
-        const bonusSurplusMinor = annualBonusMinor - totalBonusFundedBudgetMinor;
-        const stockSurplusMinor = annualRsuMinor - totalStockFundedBudgetMinor;
+        const bonusSurplusMinor = annualBonusMinor - liveBonusBudgetMinor;
+        const stockSurplusMinor = annualRsuMinor - liveStockBudgetMinor;
 
         // Active pool metrics for the 100% stacked bar
         const activeIncomeMinor =
@@ -286,31 +471,22 @@ export function MajorCategoryBudgetsManager({
           activePool === "salary"
             ? liveSalaryBudgetMinor
             : activePool === "bonus"
-              ? totalBonusFundedBudgetMinor
-              : totalStockFundedBudgetMinor;
+              ? liveBonusBudgetMinor
+              : liveStockBudgetMinor;
         const activeSurplusMinor = activeIncomeMinor - activeBudgetMinor;
         const isActiveOver = activeIncomeMinor > 0n && activeBudgetMinor > activeIncomeMinor;
         const activeSurplusPct =
           activeIncomeMinor > 0n ? (Number(activeSurplusMinor) / Number(activeIncomeMinor)) * 100 : 0;
 
-        const sankeyCategories = groups.map((g) => {
-          const cleanName = stripCategoryIcon(g.parentName);
-          const liveTotalMinor =
-            BigInt(parseInputAmount(g.parentId, g.annualBudgetMinor)) * 100n;
-          const bonusM = g.bonusFundedKnownAnnualMinor ?? 0n;
-          const stockM = g.stockFundedKnownAnnualMinor ?? 0n;
-          const extM = bonusM + stockM;
-          const salaryM = liveTotalMinor > extM ? liveTotalMinor - extM : 0n;
-          return {
-            id: g.parentId,
-            name: g.parentName,
-            color: getPillarColor(cleanName),
-            totalMinor: liveTotalMinor,
-            salaryMinor: salaryM,
-            bonusMinor: bonusM,
-            stockMinor: stockM,
-          };
-        });
+        const sankeyCategories = categoryPoolSplit.map((x) => ({
+          id: x.g.parentId,
+          name: x.g.parentName,
+          color: x.color,
+          totalMinor: x.liveTotalMinor,
+          salaryMinor: x.salaryMinor,
+          bonusMinor: x.bonusMinor,
+          stockMinor: x.stockMinor,
+        }));
 
         const sankeyBonusItems = bonusItemsFlat.map((bi, idx) => ({
           id: bi.id,
@@ -597,7 +773,7 @@ export function MajorCategoryBudgetsManager({
                         : `年應發總額 ${fmtCompact(annualPayrollGrossMinor)} × ${bonusRatePct}%（${bonusMonth}/${paydayOfMonth}隨薪發放）`}
                   </div>
                   <div style={{ color: bonusSurplusMinor >= 0n ? "#6ee7b7" : "#f87171", fontWeight: 700, marginTop: 2 }}>
-                    獎金支付 {fmtCompact(totalBonusFundedBudgetMinor)}（{bonusItemsFlat.length} 項）·{" "}
+                    獎金支付 {fmtCompact(liveBonusBudgetMinor)} ·{" "}
                     {bonusSurplusMinor >= 0n
                       ? `剩餘 +${fmtCompact(bonusSurplusMinor)}`
                       : `不足 -${fmtCompact(-bonusSurplusMinor)}`}
@@ -666,8 +842,8 @@ export function MajorCategoryBudgetsManager({
                     <div>{targetYear} 年無排定歸屬股數</div>
                   )}
                   <div style={{ color: stockSurplusMinor >= 0n ? "#7dd3fc" : "#fbbf24", fontWeight: 700, marginTop: 2 }}>
-                    {totalStockFundedBudgetMinor > 0n
-                      ? `GSU支付 ${fmtCompact(totalStockFundedBudgetMinor)} · 預計需賣 ${gsuSharesToSell.toFixed(1)} 股（剩 ${gsuSharesRemaining.toFixed(1)} 股）`
+                    {liveStockBudgetMinor > 0n
+                      ? `GSU支付 ${fmtCompact(liveStockBudgetMinor)} · 預計需賣 ${gsuSharesToSell.toFixed(1)} 股（剩 ${gsuSharesRemaining.toFixed(1)} 股）`
                       : `尚未指派 GSU 預定支出（保留 ${rsuTotalShares} 股）`}
                   </div>
                 </div>
@@ -690,6 +866,17 @@ export function MajorCategoryBudgetsManager({
                 categories={sankeyCategories}
                 bonusItems={sankeyBonusItems}
                 stockItems={sankeyStockItems}
+              />
+            </div>
+
+            {/* 12-Month 3-Pool Running Balance & Monthly Breakdown Chart */}
+            <div style={{ marginBottom: 14 }}>
+              <MonthlyPoolBalanceChart
+                targetYear={targetYear}
+                currency={currency}
+                months={monthlyPoints}
+                defaultMonth={selectedMonthIdx}
+                mode="three-pool"
               />
             </div>
 
@@ -940,313 +1127,35 @@ export function MajorCategoryBudgetsManager({
             )}
 
             {activePool === "stock" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                {/* GSU Planned Spending & Shares-to-Sell Table */}
-                <div
-                  style={{
-                    padding: "10px 12px",
-                    borderRadius: 9,
-                    background: "rgba(0, 0, 0, 0.25)",
-                    border: "1px solid rgba(56, 189, 248, 0.24)",
-                    overflowX: "auto",
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      flexWrap: "wrap",
-                      gap: 8,
-                      marginBottom: 8,
-                    }}
-                  >
-                    <span style={{ fontSize: 12, fontWeight: 700, color: "#bae6fd" }}>
-                      GSU 預定支出與預計賣股試算（不計入月薪）
-                    </span>
-                    {perShareBaseTwd > 0 && (
-                      <span style={{ fontSize: 11, fontFamily: "monospace", color: "var(--muted)" }}>
-                        參考單股現值：{primarySymbol} ≈ {fmt(BigInt(Math.round(perShareBaseTwd * 100)), currency)} / 股
-                      </span>
-                    )}
-                  </div>
-                  {stockItemsFlat.length === 0 ? (
-                    <div style={{ fontSize: 12, color: "var(--muted)", padding: "10px 4px" }}>
-                      目前尚未指定由「GSU」支付的預排項目。你可以在下方大類卡片的「預排項目付款池」點選 <strong>GSU</strong> 一鍵移入。
-                    </div>
-                  ) : (
-                    <table
-                      style={{
-                        width: "100%",
-                        borderCollapse: "collapse",
-                        fontSize: 11.5,
-                        fontFamily: "monospace",
-                        fontVariantNumeric: "tabular-nums",
-                      }}
-                    >
-                      <thead>
-                        <tr style={{ color: "var(--muted)", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
-                          <th style={{ textAlign: "left", padding: "4px 6px" }}>預定支出項目</th>
-                          <th style={{ textAlign: "left", padding: "4px 6px" }}>所屬大類</th>
-                          <th style={{ textAlign: "center", padding: "4px 6px" }}>月份</th>
-                          <th style={{ textAlign: "right", padding: "4px 6px" }}>預定金額</th>
-                          <th style={{ textAlign: "right", padding: "4px 6px" }}>預計需賣股數</th>
-                          <th style={{ textAlign: "right", padding: "4px 6px" }}>占當年GSU</th>
-                          <th style={{ textAlign: "right", padding: "4px 6px" }}>變更付款池</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {stockItemsFlat.map((si) => {
-                          const sharesNeeded =
-                            perShareBaseTwd > 0 ? Number(si.annualBaseMinor) / 100 / perShareBaseTwd : 0;
-                          const pct =
-                            annualRsuMinor > 0n
-                              ? (Number(si.annualBaseMinor) / Number(annualRsuMinor)) * 100
-                              : 0;
-                          return (
-                            <tr key={si.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
-                              <td style={{ padding: "6px", fontWeight: 700, color: "#f8fafc" }}>
-                                {si.name}
-                              </td>
-                              <td style={{ padding: "6px", color: "var(--muted)" }}>{si.parentName}</td>
-                              <td style={{ textAlign: "center", padding: "6px", color: "#7dd3fc" }}>
-                                {si.targetMonths ? `${si.targetMonths}月` : "彈性"}
-                              </td>
-                              <td style={{ textAlign: "right", padding: "6px", color: "#bae6fd", fontWeight: 700 }}>
-                                {fmt(si.annualBaseMinor, currency)}
-                              </td>
-                              <td style={{ textAlign: "right", padding: "6px", color: "#fbbf24", fontWeight: 800 }}>
-                                約 {sharesNeeded.toFixed(1)} 股
-                              </td>
-                              <td style={{ textAlign: "right", padding: "6px", color: "#cbd5e1" }}>
-                                {pct.toFixed(1)}%
-                              </td>
-                              <td style={{ textAlign: "right", padding: "6px" }}>
-                                {renderPoolActionButtons(si.id, "stock")}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-
-                {/* Read-only Annual Refresh GSU Status Strip (Configured on /payroll Google SWE Header) */}
-                {(() => {
-                  const curUsd = refreshRsuConfig?.annualUsd ?? 0;
-                  const curRatios = refreshRsuConfig?.ratios ?? [38, 32, 20, 10];
-                  const curStartYear = refreshRsuConfig?.startYear ?? new Date().getFullYear() + 1;
-                  const curFirstVestMonth = refreshRsuConfig?.firstVestMonth ?? 4;
-                  const liveP = refreshRsuConfig?.livePriceUsd ?? (primaryGrant?.unitPrice || 0);
-                  const sym = refreshRsuConfig?.symbol ?? primarySymbol;
-                  const sharesPer = curUsd > 0 && liveP > 0 ? Math.max(1, Math.round(curUsd / liveP)) : 0;
-                  const firstYearFactor = refreshRsuConfig?.firstYearProrationFactor ?? 1;
-                  const firstYearShares = refreshRsuConfig?.firstYearShares ?? sharesPer;
-
-                  return (
-                    <div
-                      style={{
-                        padding: "9px 12px",
-                        borderRadius: 9,
-                        background: "rgba(168, 85, 247, 0.08)",
-                        border: "1px solid rgba(192, 132, 252, 0.28)",
-                        display: "flex",
-                        flexWrap: "wrap",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 10,
-                        fontSize: 11.5,
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontFamily: "monospace" }}>
-                        <span style={{ fontWeight: 800, color: "#e9d5ff" }}>
-                          每年模擬 Refresh GSU：
-                        </span>
-                        {curUsd > 0 ? (
-                          <span style={{ color: "#7dd3fc" }}>
-                            US${curUsd.toLocaleString()}（每年 {curFirstVestMonth} 月發放・{curRatios.join("/")}%）
-                            {firstYearFactor < 1
-                              ? ` · ${curStartYear}首筆折算 ${(firstYearFactor * 100).toFixed(1)}% (${firstYearShares}股)，${curStartYear + 1}起 ${sharesPer}股/年`
-                              : ` · ≈ ${sharesPer} 股/年`}
-                            {liveP > 0 ? ` (${sym} $${liveP.toFixed(2)})` : ""}
-                          </span>
-                        ) : (
-                          <span className="muted">目前關閉（僅計算正式 GSU）</span>
-                        )}
-                      </div>
-                      <Link
-                        href="/payroll?tab=rsu"
-                        className="btn ghost sm"
-                        style={{
-                          padding: "3px 10px",
-                          fontSize: 11,
-                          fontWeight: 700,
-                          color: "#d8b4fe",
-                          border: "1px solid rgba(192, 132, 252, 0.35)",
-                          textDecoration: "none",
-                        }}
-                      >
-                        前往薪資管理調整 ↗
-                      </Link>
-                    </div>
-                  );
-                })()}
-
-                {/* Multi-Year GSU Vesting & Estimated Shares-to-Sell Table (2026~2030, NO 1/3 clutter) */}
-                {multiYearForecast.length > 1 && (
-                  <div
-                    style={{
-                      padding: "10px 12px",
-                      borderRadius: 9,
-                      background: "rgba(0, 0, 0, 0.25)",
-                      border: "1px solid rgba(56, 189, 248, 0.18)",
-                      overflowX: "auto",
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        flexWrap: "wrap",
-                        gap: 8,
-                        marginBottom: 6,
-                      }}
-                    >
-                      <span style={{ fontSize: 11.5, fontWeight: 700, color: "#bae6fd" }}>
-                        GSU 多年期歸屬與賣股預估（依已建表排程 × 即時股價）
-                      </span>
-                      <span style={{ fontSize: 10.5, color: "var(--muted)" }}>
-                        點擊年份可快速切換檢視
-                      </span>
-                    </div>
-                    <table
-                      style={{
-                        width: "100%",
-                        borderCollapse: "collapse",
-                        fontSize: 11.5,
-                        fontFamily: "monospace",
-                        fontVariantNumeric: "tabular-nums",
-                      }}
-                    >
-                      <thead>
-                        <tr style={{ color: "var(--muted)", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
-                          <th style={{ textAlign: "left", padding: "4px 6px" }}>年度</th>
-                          <th style={{ textAlign: "right", padding: "4px 6px" }}>月薪實拿+3月獎金</th>
-                          <th style={{ textAlign: "right", padding: "4px 6px" }}>歸屬總股數</th>
-                          <th style={{ textAlign: "right", padding: "4px 6px" }}>GSU 預估金額</th>
-                          <th style={{ textAlign: "right", padding: "4px 6px" }}>預計需賣股數</th>
-                          <th style={{ textAlign: "right", padding: "4px 6px" }}>預計保留股數</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {multiYearForecast.map((row) => {
-                          const isCur = row.year === targetYear;
-                          const isNextYear = row.year === new Date().getFullYear() + 1;
-                          const rowPerShareTwd =
-                            row.rsuShares > 0 && row.annualRsuMinor > 0n
-                              ? Number(row.annualRsuMinor) / 100 / row.rsuShares
-                              : perShareBaseTwd;
-                          const rowNeedSell =
-                            rowPerShareTwd > 0 && totalStockFundedBudgetMinor > 0n
-                              ? Number(totalStockFundedBudgetMinor) / 100 / rowPerShareTwd
-                              : 0;
-                          const rowKeep = Math.max(0, row.rsuShares - rowNeedSell);
-                          const isEnough = row.rsuShares >= rowNeedSell;
-                          return (
-                            <tr
-                              key={row.year}
-                              onClick={() => onSelectYear?.(row.year)}
-                              style={{
-                                cursor: "pointer",
-                                background: isCur ? "rgba(56, 189, 248, 0.14)" : "transparent",
-                                borderBottom: "1px solid rgba(255,255,255,0.04)",
-                              }}
-                              title={`點擊切換對照年份至 ${row.year} 年`}
-                            >
-                              <td style={{ padding: "5px 6px", fontWeight: 700, color: isCur ? "#7dd3fc" : "var(--fg)", whiteSpace: "nowrap" }}>
-                                {row.year} 年
-                                {isNextYear && (
-                                  <span
-                                    style={{
-                                      marginLeft: 5,
-                                      fontSize: 10,
-                                      padding: "1px 5px",
-                                      borderRadius: 4,
-                                      background: "rgba(16, 185, 129, 0.18)",
-                                      color: "#6ee7b7",
-                                    }}
-                                  >
-                                    明年預估
-                                  </span>
-                                )}
-                                {row.hasDummyGrants && (
-                                  <span
-                                    style={{
-                                      marginLeft: 5,
-                                      fontSize: 9.5,
-                                      padding: "1px 5px",
-                                      borderRadius: 4,
-                                      background: "rgba(168, 85, 247, 0.2)",
-                                      color: "#d8b4fe",
-                                    }}
-                                  >
-                                    含模擬
-                                  </span>
-                                )}
-                              </td>
-                              <td style={{ textAlign: "right", padding: "5px 6px", color: "#6ee7b7", fontWeight: 700 }}>
-                                {fmt(row.annualCashIncomeMinor, currency)}
-                              </td>
-                              <td style={{ textAlign: "right", padding: "5px 6px", color: "#e2e8f0", fontWeight: 700, whiteSpace: "nowrap" }}>
-                                {row.rsuShares} 股
-                                {row.refreshRsuShares > 0 && (
-                                  <span style={{ marginLeft: 5, fontSize: 10, color: "#d8b4fe", fontWeight: 500 }}>
-                                    (原{row.realRsuShares}+模擬{row.refreshRsuShares})
-                                  </span>
-                                )}
-                              </td>
-                              <td style={{ textAlign: "right", padding: "5px 6px", color: "#bae6fd", fontWeight: 700 }}>
-                                {fmt(row.annualRsuMinor, currency)}
-                              </td>
-                              <td style={{ textAlign: "right", padding: "5px 6px", color: isEnough ? "#fbbf24" : "#f87171", fontWeight: 700 }}>
-                                {rowNeedSell > 0 ? `約 ${rowNeedSell.toFixed(1)} 股` : "0 股"}
-                              </td>
-                              <td style={{ textAlign: "right", padding: "5px 6px", color: "#34d399", fontWeight: 700 }}>
-                                約 {rowKeep.toFixed(1)} 股
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
+              <PoolGsuVestingPanel
+                targetYear={targetYear}
+                currency={currency}
+                stockItemsFlat={stockItemsFlat}
+                perShareBaseTwd={perShareBaseTwd}
+                primarySymbol={primarySymbol}
+                primaryUnitPrice={primaryGrant?.unitPrice || 0}
+                annualRsuMinor={annualRsuMinor}
+                totalStockFundedBudgetMinor={totalStockFundedBudgetMinor}
+                refreshRsuConfig={refreshRsuConfig}
+                multiYearForecast={multiYearForecast}
+                onSelectYear={onSelectYear}
+                renderPoolActionButtons={renderPoolActionButtons}
+              />
             )}
           </div>
         );
       })()}
 
-      {/* Auto-Updating Taiwan Comprehensive Income Tax Panel */}
-      {showTax && (
-        <TaiwanTaxPanel
-          targetYear={targetYear}
-          currency={currency}
-          taxEstimate={taxEstimate}
-          liveGrossMinor={annualPayrollGrossMinor}
-          liveBonusMinor={annualBonusMinor}
-          liveRsuMinor={annualRsuTaxableMinor}
-          liveWithheldMinor={annualWithheldTaxMinor}
-          livePensionSelfMinor={annualPensionSelfMinor}
-          multiYearForecast={multiYearForecast}
-          taxRuleVersions={taxRuleVersions}
-        />
-      )}
-
       {showCategories && (
       <>
+      {/* Top 3-Line Master Chart: Reference Income (Salary + Bonus) vs Total Budget Allocation vs Cumulative Balance */}
+      <CategoryMasterCashflowChart
+        targetYear={targetYear}
+        currency={currency}
+        points={masterBudgetPoints}
+        defaultMonth={selectedMonthIdx}
+      />
+
       {/* 4 Full-Year KPI Summary Cards */}
       <div
         style={{
@@ -1350,964 +1259,120 @@ export function MajorCategoryBudgetsManager({
           各大類「年度總預算」設定與動態分配
         </h4>
 
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))",
-            gap: 16,
-          }}
-        >
+        <div className="major-budget-cards-grid">
           {groups.map((g) => {
-            const isExpanded = expandedGroups[g.parentName] ?? true;
-
-            const isAutoBudget = Boolean(g.isAutoCalculatedBudget);
-            const annualInputVal =
-              editingInputs[g.parentId] !== undefined
-                ? editingInputs[g.parentId]!
-                : String(Math.round(Number(g.annualBudgetMinor) / 100));
-
-            const liveTotalBudgetMinor = isAutoBudget
+            const liveTotalBudgetMinor = g.isAutoCalculatedBudget
               ? g.annualBudgetMinor
               : BigInt(parseInputAmount(g.parentId, g.annualBudgetMinor)) * 100n;
-            const extFundedMinor = g.externalFundedAnnualMinor ?? 0n;
-            const liveSalaryBudgetMinor =
-              liveTotalBudgetMinor > extFundedMinor ? liveTotalBudgetMinor - extFundedMinor : 0n;
-            const liveAnnualFlexMinor = liveSalaryBudgetMinor - g.knownAnnualMinor;
-            const liveMonthlyFlexMinor = liveAnnualFlexMinor > 0n ? liveAnnualFlexMinor / 12n : 0n;
-            const liveTotalKnownAllPools = g.knownAnnualMinor + extFundedMinor;
-            const liveKnownOver =
-              liveTotalBudgetMinor > 0n && liveTotalKnownAllPools > liveTotalBudgetMinor;
-            const liveRemainingMinor =
-              liveSalaryBudgetMinor - g.ytdActualMinor - g.upcomingKnownMinor;
-
-            const isDirty = editingInputs[g.parentId] !== undefined;
-
-            const liveCommittedMinor = g.ytdActualMinor + g.upcomingKnownMinor;
-            const usagePct =
-              liveSalaryBudgetMinor > 0n
-                ? Math.round((Number(liveCommittedMinor) / Number(liveSalaryBudgetMinor)) * 100)
-                : 0;
-            const actualPct =
-              liveSalaryBudgetMinor > 0n
-                ? Math.min(100, (Number(g.ytdActualMinor) / Number(liveSalaryBudgetMinor)) * 100)
-                : 0;
-            const upcomingPct =
-              liveSalaryBudgetMinor > 0n
-                ? Math.min(100 - actualPct, (Number(g.upcomingKnownMinor) / Number(liveSalaryBudgetMinor)) * 100)
-                : 0;
-            const isOver = liveSalaryBudgetMinor > 0n && liveCommittedMinor > liveSalaryBudgetMinor;
+            const liveAlloc = getLiveCategoryAllocation(g, liveTotalBudgetMinor);
+            const fullMonthlySchedule = getFullMonthlySchedule(g);
+            const isExpanded = expandedGroups[g.parentName] ?? true;
 
             return (
-              <div
+              <CategoryEnvelopeCard
                 key={g.parentId}
-                className="ff3-card"
-                style={{
-                  margin: 0,
-                  padding: "16px 18px",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 12,
-                  border: liveKnownOver || isOver
-                    ? "1px solid rgba(239, 68, 68, 0.4)"
-                    : isDirty
-                      ? "1px solid rgba(99, 102, 241, 0.55)"
-                      : "1px solid rgba(255, 255, 255, 0.08)",
+                g={g}
+                currency={currency}
+                targetYear={targetYear}
+                selectedMonthIdx={selectedMonthIdx}
+                annualPayrollNetMinor={annualPayrollNetMinor}
+                annualBonusMinor={annualBonusMinor}
+                editingVal={editingInputs[g.parentId]}
+                liveTotalBudgetMinor={liveTotalBudgetMinor}
+                liveAlloc={liveAlloc}
+                fullMonthlySchedule={fullMonthlySchedule}
+                overrideDraft={overrideDrafts[g.parentId]}
+                isExpanded={isExpanded}
+                isSavingBudget={savingId === g.parentId}
+                isSavedBudget={savedBadgeMap[g.parentId] === "saved"}
+                isSavingOverride={savingOverrideId === g.parentId}
+                isSavedOverride={savedBadgeMap[`override:${g.parentId}`] === "saved"}
+                switchingFundingId={switchingFundingId}
+                onChangeAnnualInput={(nextVal) => {
+                  editingInputsRef.current[g.parentId] = nextVal;
+                  setEditingInputs((prev) => ({
+                    ...prev,
+                    [g.parentId]: nextVal,
+                  }));
+                  scheduleGroupBudgetAutoSave(g, nextVal);
                 }}
-              >
-                {/* Header: Category Name + Annual Total Budget Input (Single Clean Row) */}
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-                  <div style={{ fontSize: 16, fontWeight: 800, display: "flex", alignItems: "center", gap: 8, whiteSpace: "nowrap" }}>
-                    <span>{stripCategoryIcon(g.parentName)}</span>
-                    {isAutoBudget && (
-                      <span
-                        style={{
-                          fontSize: 10.5,
-                          padding: "1px 6px",
-                          borderRadius: 4,
-                          background: "rgba(56, 189, 248, 0.16)",
-                          color: "#7dd3fc",
-                          border: "1px solid rgba(56, 189, 248, 0.3)",
-                          fontWeight: 700,
-                        }}
-                        title="依該年度固定排程合計自動向上取整至千元，切換年度自動重算"
-                      >
-                        自動進位至千
-                      </span>
-                    )}
-                    {liveSalaryBudgetMinor > 0n && (
-                      <span
-                        style={{
-                          fontSize: 11,
-                          padding: "1px 6px",
-                          borderRadius: 4,
-                          background: isOver ? "rgba(239, 68, 68, 0.18)" : "rgba(16, 185, 129, 0.16)",
-                          color: isOver ? "#fca5a5" : "#6ee7b7",
-                          fontFamily: "monospace",
-                        }}
-                      >
-                        月薪 {usagePct}%
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Annual Total Budget Input + Save (or Auto-Calculated Read-Only Badge for 稅費/貸款) */}
-                  {isAutoBudget ? (
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        padding: "5px 12px",
-                        borderRadius: 7,
-                        background: "rgba(56, 189, 248, 0.1)",
-                        border: "1px solid rgba(56, 189, 248, 0.3)",
-                        flexShrink: 0,
-                      }}
-                      title={`由 ${targetYear} 年已知固定排程合計（${fmt(liveTotalKnownAllPools, currency)}）自動向上取整至千元`}
-                    >
-                      <span style={{ fontSize: 11, color: "#93c5fd", fontWeight: 600 }}>自動總額</span>
-                      <span
-                        style={{
-                          fontSize: 14,
-                          fontFamily: "monospace",
-                          fontWeight: 800,
-                          color: "#e0f2fe",
-                        }}
-                      >
-                        {fmt(liveTotalBudgetMinor, currency)}
-                      </span>
-                    </div>
-                  ) : (
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-                      <div style={{ position: "relative", width: 138 }}>
-                        <span
-                          style={{
-                            position: "absolute",
-                            left: 8,
-                            top: "50%",
-                            transform: "translateY(-50%)",
-                            fontSize: 10.5,
-                            color: "var(--muted)",
-                          }}
-                        >
-                          總額 $
-                        </span>
-                        <input
-                          type="number"
-                          value={annualInputVal}
-                          title="輸入此大類「全年總預算」（已劃分給獎金／GSU 的金額會自動扣除，剩餘由月薪負擔）"
-                          onChange={(e) =>
-                            setEditingInputs((prev) => ({
-                              ...prev,
-                              [g.parentId]: e.target.value,
-                            }))
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") handleSaveGroupBudget(g);
-                          }}
-                          style={{
-                            width: "100%",
-                            padding: "5px 8px 5px 42px",
-                            fontSize: 13,
-                            fontFamily: "monospace",
-                            fontWeight: 700,
-                            textAlign: "right",
-                            borderRadius: 6,
-                            background: "rgba(0,0,0,0.35)",
-                            border: "1px solid rgba(255,255,255,0.18)",
-                            color: "var(--fg)",
-                          }}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={savingId === g.parentId || setBatchMutation.isPending}
-                        onClick={() => handleSaveGroupBudget(g)}
-                        style={{
-                          padding: "5px 10px",
-                          fontSize: 12,
-                          fontWeight: 700,
-                          whiteSpace: "nowrap",
-                          boxShadow: isDirty ? "0 0 0 2px rgba(99, 102, 241, 0.45)" : undefined,
-                        }}
-                      >
-                        {savingId === g.parentId ? "…" : "儲存"}
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Warning if Known Schedules Across All Pools Exceed Annual Total Budget */}
-                {liveKnownOver && (
-                  <div
-                    style={{
-                      padding: "6px 10px",
-                      borderRadius: 6,
-                      background: "rgba(239, 68, 68, 0.14)",
-                      border: "1px solid rgba(239, 68, 68, 0.35)",
-                      color: "#fca5a5",
-                      fontSize: 11.5,
-                      fontWeight: 600,
-                    }}
-                  >
-                    ● 已知固定排程合計（{fmt(liveTotalKnownAllPools, currency)}）已超出所設全年總預算{" "}
-                    {fmt(liveTotalKnownAllPools - liveTotalBudgetMinor, currency)}！
-                  </div>
-                )}
-
-                {/* Unified Monthly Salary Summary + 4-Metric Compact Strip (No Wrapping) */}
-                <div
-                  style={{
-                    borderRadius: 8,
-                    background: "rgba(0,0,0,0.22)",
-                    border: "1px solid rgba(255,255,255,0.06)",
-                    fontFamily: "monospace",
-                    overflow: "hidden",
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 10,
-                      padding: "6px 10px",
-                      fontSize: 11.5,
-                      color: "var(--muted)",
-                      background: "rgba(255,255,255,0.025)",
-                      borderBottom: "1px solid rgba(255,255,255,0.06)",
-                      whiteSpace: "nowrap",
-                      overflowX: "auto",
-                    }}
-                  >
-                    <span>
-                      {extFundedMinor > 0n ? (
-                        <>
-                          月薪承擔{" "}
-                          <strong style={{ color: "#6ee7b7" }}>{fmt(liveSalaryBudgetMinor, currency)}</strong>
-                        </>
-                      ) : (
-                        <>
-                          月薪全額{" "}
-                          <strong style={{ color: "#6ee7b7" }}>{fmt(liveSalaryBudgetMinor, currency)}</strong>
-                        </>
-                      )}
-                    </span>
-                    <span>
-                      {selectedMonthIdx}月預期{" "}
-                      <strong style={{ color: "#c7d2fe" }}>
-                        {fmt(g.selectedMonthKnownMinor + liveMonthlyFlexMinor, currency)}
-                      </strong>
-                      <span style={{ margin: "0 6px", opacity: 0.35 }}>·</span>
-                      實支 <strong style={{ color: "var(--fg)" }}>{fmt(g.actualMinor, currency)}</strong>
-                    </span>
-                  </div>
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-                      gap: 6,
-                      padding: "8px 10px",
-                    }}
-                  >
-                  <div>
-                    <div style={{ fontSize: 10, color: "var(--muted)" }}>月薪排程(年)</div>
-                    <div style={{ fontSize: 12.5, fontWeight: 700, color: g.knownAnnualMinor > 0n ? "#fbbf24" : "var(--muted)", marginTop: 2 }}>
-                      {fmt(g.knownAnnualMinor, currency)}
-                    </div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 10, color: "var(--muted)" }}>月薪彈性/月</div>
-                    <div style={{ fontSize: 12.5, fontWeight: 700, color: "#93c5fd", marginTop: 2 }}>
-                      {fmt(liveMonthlyFlexMinor, currency)}
-                    </div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 10, color: "var(--muted)" }}>月薪已實支</div>
-                    <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--fg)", marginTop: 2 }}>
-                      {fmt(g.ytdActualMinor, currency)}
-                    </div>
-                  </div>
-                  <div style={{ textAlign: "right" }}>
-                    <div style={{ fontSize: 10, color: "var(--muted)" }}>月薪年剩餘</div>
-                    <div
-                      style={{
-                        fontSize: 12.5,
-                        fontWeight: 700,
-                        color: liveRemainingMinor >= 0n ? "#34d399" : "#f87171",
-                        marginTop: 2,
-                      }}
-                    >
-                      {liveRemainingMinor >= 0n ? "+" : "-"}
-                      {fmt(liveRemainingMinor >= 0n ? liveRemainingMinor : -liveRemainingMinor, currency)}
-                    </div>
-                  </div>
-                  </div>
-                </div>
-
-                {/* Special-funded items notices (deducted from total budget -> remaining goes to monthly salary) */}
-                {((g.bonusFundedItems && g.bonusFundedItems.length > 0) ||
-                  (g.stockFundedItems && g.stockFundedItems.length > 0)) && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    {g.bonusFundedItems && g.bonusFundedItems.length > 0 && (
-                      <div
-                        style={{
-                          padding: "5px 10px",
-                          borderRadius: 7,
-                          background: "rgba(245, 158, 11, 0.1)",
-                          border: "1px solid rgba(251, 191, 36, 0.32)",
-                          fontSize: 11,
-                          color: "#fde68a",
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          flexWrap: "wrap",
-                          gap: 6,
-                        }}
-                      >
-                        <span>
-                          <strong>獎金支付（已自總額扣除）</strong>：
-                          {g.bonusFundedItems.map((bi) => `${bi.name} ${fmt(bi.annualBaseMinor, currency)}`).join("、")}
-                        </span>
-                      </div>
-                    )}
-                    {g.stockFundedItems && g.stockFundedItems.length > 0 && (
-                      <div
-                        style={{
-                          padding: "5px 10px",
-                          borderRadius: 7,
-                          background: "rgba(14, 165, 233, 0.1)",
-                          border: "1px solid rgba(56, 189, 248, 0.3)",
-                          fontSize: 11,
-                          color: "#bae6fd",
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          flexWrap: "wrap",
-                          gap: 6,
-                        }}
-                      >
-                        <span>
-                          <strong>GSU 賣股支付（已自總額扣除）</strong>：
-                          {g.stockFundedItems.map((si) => `${si.name} ${fmt(si.annualBaseMinor, currency)}`).join("、")}
-                        </span>
-                        <span style={{ fontFamily: "monospace", color: "#7dd3fc", fontWeight: 700 }}>
-                          已支 {fmt(g.stockFundedActualMinor ?? 0n, currency)}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Stacked Progress Bar: YTD Actual + Upcoming Known */}
-                <div style={{ height: 7, width: "100%", background: "rgba(255,255,255,0.06)", borderRadius: 4, display: "flex", overflow: "hidden" }}>
-                  {actualPct > 0 && (
-                    <div
-                      style={{
-                        height: "100%",
-                        width: `${actualPct}%`,
-                        background: isOver ? "#ef4444" : usagePct >= 85 ? "#f59e0b" : "#10b981",
-                        transition: "width 0.3s ease",
-                      }}
-                    />
-                  )}
-                  {upcomingPct > 0 && (
-                    <div
-                      title={`未來已知待扣：${fmt(g.upcomingKnownMinor, currency)}`}
-                      style={{
-                        height: "100%",
-                        width: `${upcomingPct}%`,
-                        background: "rgba(245, 158, 11, 0.7)",
-                        transition: "width 0.3s ease",
-                      }}
-                    />
-                  )}
-                </div>
-
-                {/* Expandable 1~12 Month Distribution + Sub-category Reference */}
-                <div>
-                  <button
-                    type="button"
-                    className="btn ghost"
-                    onClick={() =>
-                      setExpandedGroups((prev) => ({
-                        ...prev,
-                        [g.parentName]: !isExpanded,
-                      }))
-                    }
-                    style={{
-                      width: "100%",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      fontSize: 11.5,
-                      padding: "4px 8px",
-                      color: "var(--muted)",
-                    }}
-                  >
-                    <span>
-                      年度預排分布{g.knownItemsSummary.length > 0 ? ` (含 ${g.knownItemsSummary.length} 項已知排程)` : ""} & 子分類花費參考
-                    </span>
-                    <span>{isExpanded ? "▲ 收合" : "▼ 展開明細"}</span>
-                  </button>
-
-                  {isExpanded && (
-                    <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 10 }}>
-                      {/* 1~12 Month Mini Grid (6 columns x 2 rows) */}
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
-                          gap: 5,
-                        }}
-                      >
-                        {g.monthlySchedule.map((ms) => {
-                          const liveExp = ms.knownScheduledMinor + liveMonthlyFlexMinor;
-                          const isSelected = ms.month === selectedMonthIdx;
-                          const hasSpike = ms.knownScheduledMinor > 0n;
-                          const isMonthOver = liveExp > 0n && ms.actualMinor > liveExp;
-                          const tooltipLines = [
-                            `${targetYear}/${String(ms.month).padStart(2, "0")} 預排：${fmt(ms.knownScheduledMinor, currency)}`,
-                            ...(ms.knownItems.length > 0
-                              ? ms.knownItems.map(
-                                  (ki) => `  • ${ki.name}：${fmt(ki.amountMinor, currency)}`,
-                                )
-                              : ["  • 無固定預排項目"]),
-                            `實際支出：${fmt(ms.actualMinor, currency)}`,
-                          ].join("\n");
-
-                          return (
-                            <div
-                              key={ms.month}
-                              title={tooltipLines}
-                              style={{
-                                padding: "5px 4px",
-                                borderRadius: 6,
-                                textAlign: "center",
-                                fontFamily: "monospace",
-                                background: isSelected
-                                  ? "rgba(99, 102, 241, 0.22)"
-                                  : hasSpike
-                                    ? "rgba(245, 158, 11, 0.08)"
-                                    : "rgba(0, 0, 0, 0.25)",
-                                border: isSelected
-                                  ? "1px solid rgba(129, 140, 248, 0.7)"
-                                  : hasSpike
-                                    ? "1px solid rgba(245, 158, 11, 0.35)"
-                                    : "1px solid rgba(255, 255, 255, 0.05)",
-                              }}
-                            >
-                              <div style={{ fontSize: 10, fontWeight: 700, color: isSelected ? "#c7d2fe" : "var(--muted)" }}>
-                                {ms.month}月{hasSpike ? "★" : ""}
-                              </div>
-                              <div
-                                style={{
-                                  fontSize: 10.5,
-                                  fontWeight: 700,
-                                  color: hasSpike ? "#fbbf24" : "rgba(255,255,255,0.3)",
-                                  marginTop: 1,
-                                }}
-                              >
-                                {hasSpike ? fmtCompact(ms.knownScheduledMinor) : "—"}
-                              </div>
-                              <div
-                                style={{
-                                  fontSize: 9.5,
-                                  marginTop: 1,
-                                  color:
-                                    ms.actualMinor === 0n
-                                      ? "rgba(255,255,255,0.28)"
-                                      : isMonthOver
-                                        ? "#f87171"
-                                        : "#34d399",
-                                }}
-                              >
-                                {ms.actualMinor > 0n ? `實${fmtCompact(ms.actualMinor)}` : "—"}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {/* Quick 3-Pool Funding Assignment for Scheduled Items (月薪 | 獎金 | GSU) */}
-                      {(() => {
-                        const assignableItems = [
-                          ...g.knownItemsSummary
-                            .filter((ki) => !ki.isAutoLoan)
-                            .map((ki) => ({
-                              id: ki.id,
-                              name: ki.name,
-                              icon: ki.icon,
-                              annualBaseMinor: ki.annualBaseMinor,
-                              targetMonths: ki.targetMonths,
-                              isAutoTax: Boolean(ki.isAutoTax),
-                              fundingSource: "salary" as const,
-                            })),
-                          ...(g.bonusFundedItems ?? []).map((bi) => ({
-                            id: bi.id,
-                            name: bi.name,
-                            icon: bi.icon,
-                            annualBaseMinor: bi.annualBaseMinor,
-                            targetMonths: bi.targetMonths,
-                            isAutoTax: Boolean(bi.isAutoTax),
-                            fundingSource: "bonus" as const,
-                          })),
-                          ...(g.stockFundedItems ?? []).map((si) => ({
-                            id: si.id,
-                            name: si.name,
-                            icon: si.icon,
-                            annualBaseMinor: si.annualBaseMinor,
-                            targetMonths: si.targetMonths,
-                            isAutoTax: Boolean(si.isAutoTax),
-                            fundingSource: "stock" as const,
-                          })),
-                        ].sort((a, b) => a.name.localeCompare(b.name, "zh-TW"));
-
-                        if (assignableItems.length === 0) return null;
-
-                        return (
-                          <div
-                            style={{
-                              padding: "8px 10px",
-                              borderRadius: 8,
-                              background: "rgba(0,0,0,0.22)",
-                              border: "1px solid rgba(255,255,255,0.06)",
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: 5,
-                            }}
-                          >
-                            <div style={{ fontSize: 10.5, color: "var(--muted)", fontWeight: 600 }}>
-                              預排項目付款池（點選「獎金」或「GSU」即不計入月薪）
-                            </div>
-                            {assignableItems.map((item) => {
-                              const isBusy = switchingFundingId === item.id;
-                              const setPool = (pool: "salary" | "bonus" | "stock") => {
-                                if (pool === item.fundingSource || isBusy) return;
-                                setSwitchingFundingId(item.id);
-                                setFundingSourceMutation.mutate({ id: item.id, fundingSource: pool });
-                              };
-                              return (
-                                <div
-                                  key={item.id}
-                                  style={{
-                                    display: "flex",
-                                    justifyContent: "space-between",
-                                    alignItems: "center",
-                                    gap: 8,
-                                    fontSize: 11.5,
-                                    paddingBottom: 4,
-                                    borderBottom: "1px solid rgba(255,255,255,0.04)",
-                                    opacity: isBusy ? 0.6 : 1,
-                                  }}
-                                >
-                                  <span style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
-                                    <span
-                                      style={{
-                                        fontWeight: 600,
-                                        color: "var(--fg)",
-                                        overflow: "hidden",
-                                        textOverflow: "ellipsis",
-                                        whiteSpace: "nowrap",
-                                      }}
-                                    >
-                                      {item.name}
-                                    </span>
-                                    {item.isAutoTax && (
-                                      <span
-                                        style={{
-                                          fontSize: 9.5,
-                                          padding: "1px 4px",
-                                          borderRadius: 4,
-                                          background: "rgba(16, 185, 129, 0.16)",
-                                          border: "1px solid rgba(16, 185, 129, 0.35)",
-                                          color: "#6ee7b7",
-                                          whiteSpace: "nowrap",
-                                        }}
-                                      >
-                                        動態
-                                      </span>
-                                    )}
-                                    {item.targetMonths && (
-                                      <span style={{ fontFamily: "monospace", fontSize: 10, color: "#fde68a", whiteSpace: "nowrap" }}>
-                                        {item.targetMonths}月
-                                      </span>
-                                    )}
-                                    <span style={{ fontFamily: "monospace", fontSize: 10.5, color: "var(--muted)", whiteSpace: "nowrap" }}>
-                                      {fmtCompact(item.annualBaseMinor)}
-                                    </span>
-                                  </span>
-
-                                  <div
-                                    style={{
-                                      display: "inline-flex",
-                                      background: "rgba(0,0,0,0.35)",
-                                      borderRadius: 6,
-                                      padding: 2,
-                                      gap: 2,
-                                      flexShrink: 0,
-                                    }}
-                                  >
-                                    {(
-                                      [
-                                        { key: "salary", label: "月薪", bg: "rgba(16,185,129,0.28)", color: "#6ee7b7" },
-                                        { key: "bonus", label: "獎金", bg: "rgba(245,158,11,0.3)", color: "#fde68a" },
-                                        { key: "stock", label: "GSU", bg: "rgba(56,189,248,0.3)", color: "#7dd3fc" },
-                                      ] as const
-                                    ).map((opt) => {
-                                      const active = item.fundingSource === opt.key;
-                                      return (
-                                        <button
-                                          key={opt.key}
-                                          type="button"
-                                          disabled={isBusy}
-                                          onClick={() => setPool(opt.key)}
-                                          style={{
-                                            border: "none",
-                                            borderRadius: 4,
-                                            padding: "2px 7px",
-                                            fontSize: 10.5,
-                                            fontWeight: active ? 800 : 500,
-                                            cursor: active ? "default" : "pointer",
-                                            background: active ? opt.bg : "transparent",
-                                            color: active ? opt.color : "var(--muted)",
-                                          }}
-                                        >
-                                          {opt.label}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        );
-                      })()}
-
-                      {/* Read-only Sub-categories Past Spending Reference */}
-                      {g.children.length > 0 && (
-                        <div
-                          style={{
-                            padding: "8px 10px",
-                            borderRadius: 8,
-                            background: "rgba(0,0,0,0.25)",
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: 4,
-                          }}
-                        >
-                          {/* Fixed-width header row so 本月 / 三月均 / 年累計 never shift */}
-                          <div
-                            style={{
-                              display: "grid",
-                              gridTemplateColumns: "minmax(72px, 1fr) 84px 84px 92px",
-                              alignItems: "center",
-                              gap: 8,
-                              fontSize: 10.5,
-                              color: "var(--muted)",
-                              fontWeight: 600,
-                              paddingBottom: 4,
-                              borderBottom: "1px solid rgba(255,255,255,0.08)",
-                            }}
-                          >
-                            <span>子分類花費參考</span>
-                            <span style={{ textAlign: "right" }}>本月</span>
-                            <span style={{ textAlign: "right" }} title="以前三個完整月份平均計算（不含當月未完整月份）">
-                              三月均
-                            </span>
-                            <span style={{ textAlign: "right" }}>年累計</span>
-                          </div>
-                          {g.children.map((ch) => (
-                            <div
-                              key={ch.categoryId}
-                              style={{
-                                display: "grid",
-                                gridTemplateColumns: "minmax(72px, 1fr) 84px 84px 92px",
-                                alignItems: "center",
-                                gap: 8,
-                                fontSize: 11.5,
-                                paddingBottom: 4,
-                                borderBottom: "1px solid rgba(255,255,255,0.04)",
-                              }}
-                            >
-                              <span
-                                style={{
-                                  fontWeight: 600,
-                                  color: "var(--fg)",
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                  whiteSpace: "nowrap",
-                                }}
-                                title={ch.rawName}
-                              >
-                                {ch.rawName}
-                              </span>
-                              <span
-                                style={{
-                                  textAlign: "right",
-                                  fontFamily: "monospace",
-                                  fontVariantNumeric: "tabular-nums",
-                                  fontSize: 11,
-                                  fontWeight: ch.actualMinor > 0n ? 700 : 400,
-                                  color: ch.actualMinor > 0n ? "var(--fg)" : "var(--muted)",
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
-                                {fmt(ch.actualMinor, currency)}
-                              </span>
-                              <span
-                                style={{
-                                  textAlign: "right",
-                                  fontFamily: "monospace",
-                                  fontVariantNumeric: "tabular-nums",
-                                  fontSize: 11,
-                                  fontWeight: ch.avg3MonthMinor > 0n ? 700 : 400,
-                                  color: ch.avg3MonthMinor > 0n ? "#93c5fd" : "var(--muted)",
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
-                                {fmt(ch.avg3MonthMinor, currency)}
-                              </span>
-                              <span
-                                style={{
-                                  textAlign: "right",
-                                  fontFamily: "monospace",
-                                  fontVariantNumeric: "tabular-nums",
-                                  fontSize: 11,
-                                  fontWeight: ch.ytdActualMinor > 0n ? 700 : 400,
-                                  color: ch.ytdActualMinor > 0n ? "#e2e8f0" : "var(--muted)",
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
-                                {fmt(ch.ytdActualMinor, currency)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
+                onBlurAnnualInput={() => {
+                  const valToSave = editingInputsRef.current[g.parentId];
+                  if (valToSave !== undefined) {
+                    void commitGroupBudget(g, valToSave);
+                  }
+                }}
+                onToggleExpand={() =>
+                  setExpandedGroups((prev) => ({
+                    ...prev,
+                    [g.parentName]: !isExpanded,
+                  }))
+                }
+                onChangeOverrideCell={(m, patch, commitImmediately) => {
+                  const prevGroupDraft = overrideDraftsRef.current[g.parentId] ?? {};
+                  const nextGroupDraft = {
+                    ...prevGroupDraft,
+                    [m]: {
+                      ...(prevGroupDraft[m] ?? {}),
+                      ...patch,
+                    },
+                  };
+                  overrideDraftsRef.current[g.parentId] = nextGroupDraft;
+                  setOverrideDrafts((prev) => ({
+                    ...prev,
+                    [g.parentId]: nextGroupDraft,
+                  }));
+                  if (commitImmediately) {
+                    void commitMonthlyOverrides(g, nextGroupDraft);
+                  } else {
+                    scheduleMonthlyOverridesAutoSave(g, nextGroupDraft);
+                  }
+                }}
+                onBlurOverride={() => {
+                  const curDraft = overrideDraftsRef.current[g.parentId];
+                  if (curDraft) {
+                    void commitMonthlyOverrides(g, curDraft);
+                  }
+                }}
+                onResetOverrides={async () => {
+                  if (overrideSaveTimersRef.current[g.parentId]) {
+                    clearTimeout(overrideSaveTimersRef.current[g.parentId]);
+                    delete overrideSaveTimersRef.current[g.parentId];
+                  }
+                  delete overrideDraftsRef.current[g.parentId];
+                  setSavingOverrideId(g.parentId);
+                  setOverrideDrafts((prev) => {
+                    const next = { ...prev };
+                    delete next[g.parentId];
+                    return next;
+                  });
+                  await setMonthlyOverridesMutation.mutateAsync({
+                    categoryId: g.parentId,
+                    year: targetYear,
+                    overrides: {},
+                  });
+                  flashSavedBadge(`override:${g.parentId}`);
+                }}
+                onSetFundingSource={(id, pool) => {
+                  setSwitchingFundingId(id);
+                  setFundingSourceMutation.mutate({ id, fundingSource: pool });
+                }}
+              />
             );
           })}
         </div>
       </div>
 
 
-      {/* Visual Comparison Chart with Annual vs Selected-Month Toggle */}
-      <div
-        className="ff3-card"
-        style={{
-          padding: "20px 24px",
-          margin: 0,
-          background: "linear-gradient(180deg, rgba(20, 25, 35, 0.9) 0%, rgba(13, 17, 25, 0.95) 100%)",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: 16,
-            paddingBottom: 12,
-            borderBottom: "1px solid rgba(255,255,255,0.08)",
-            flexWrap: "wrap",
-            gap: 10,
-          }}
-        >
-          <div>
-            <h4 style={{ margin: 0, fontSize: 16, fontWeight: 700, display: "flex", alignItems: "center", gap: 8 }}>
-              {" "}
-              {viewMode === "annual"
-                ? `各大類「年度累計實支 ＋ 未來已知待扣 vs 全年預算」對照 (${targetYear})`
-                : `各大類「當月實支 vs 當月動態預期（已知＋均分）」對照 (${selectedMonth})`}
-            </h4>
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>
-              {viewMode === "annual"
-                ? "上軌為今年已發生實支（綠/黃/紅）接續未來已知待扣（橘色）；下軌為全年總預算。"
-                : "上軌為當月實際花費；下軌為該月動態預算（當月已知固定排程 ＋ 剩餘彈性 ÷ 12）。"}
-            </div>
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 6, background: "rgba(0,0,0,0.35)", padding: 4, borderRadius: 8, border: "1px solid rgba(255,255,255,0.1)" }}>
-            <button
-              type="button"
-              className="btn ghost"
-              onClick={() => setViewMode("annual")}
-              style={{
-                fontSize: 12,
-                padding: "5px 12px",
-                borderRadius: 6,
-                fontWeight: 700,
-                background: viewMode === "annual" ? "rgba(99, 102, 241, 0.25)" : "transparent",
-                color: viewMode === "annual" ? "#c7d2fe" : "var(--muted)",
-              }}
-            >
-              全年累計 ({targetYear})
-            </button>
-            <button
-              type="button"
-              className="btn ghost"
-              onClick={() => setViewMode("monthly")}
-              style={{
-                fontSize: 12,
-                padding: "5px 12px",
-                borderRadius: 6,
-                fontWeight: 700,
-                background: viewMode === "monthly" ? "rgba(99, 102, 241, 0.25)" : "transparent",
-                color: viewMode === "monthly" ? "#c7d2fe" : "var(--muted)",
-              }}
-            >
-              當月檢視 ({selectedMonth})
-            </button>
-          </div>
-        </div>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {comparisonRows.map((row) => {
-            const maxNum = Number(maxBarMinor) || 1;
-            const isAnnual = viewMode === "annual";
-
-            const budgetMinor = isAnnual ? row.annualBudgetMinor : row.monthExpectedMinor;
-            const actualMinor = isAnnual ? row.ytdActualMinor : row.monthActualMinor;
-            const upcomingMinor = isAnnual ? row.upcomingKnownMinor : 0n;
-            const committedMinor = actualMinor + upcomingMinor;
-
-            const budgetNum = Number(budgetMinor);
-            const actualNum = Number(actualMinor);
-            const upcomingNum = Number(upcomingMinor);
-            const committedNum = Number(committedMinor);
-
-            const actualWidthPct = Math.min(100, (actualNum / maxNum) * 100);
-            const upcomingWidthPct = Math.min(100 - actualWidthPct, (upcomingNum / maxNum) * 100);
-            const budgetWidthPct = Math.min(100, (budgetNum / maxNum) * 100);
-
-            const usagePct = budgetNum > 0 ? (committedNum / budgetNum) * 100 : committedNum > 0 ? 100 : 0;
-            const isOver = budgetNum > 0 && committedNum > budgetNum;
-            const isWarn = budgetNum > 0 && !isOver && usagePct >= 85;
-            const barColor = isOver ? "#ef4444" : isWarn ? "#f59e0b" : "#10b981";
-            const diffMinor = budgetMinor - committedMinor;
-
-            return (
-              <div
-                key={row.id}
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "minmax(130px, 180px) 1fr minmax(230px, 280px)",
-                  alignItems: "center",
-                  gap: 16,
-                  padding: "10px 14px",
-                  borderRadius: 10,
-                  background: isOver ? "rgba(239, 68, 68, 0.06)" : "rgba(255, 255, 255, 0.025)",
-                  border: isOver ? "1px solid rgba(239, 68, 68, 0.25)" : "1px solid rgba(255, 255, 255, 0.05)",
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: 13.5, color: "#f8fafc" }}>{row.name}</div>
-                  <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2, fontFamily: "monospace" }}>
-                    {isAnnual
-                      ? `已知排程: ${fmt(row.knownAnnualMinor, currency)}`
-                      : `已知 ${fmtCompact(row.monthKnownMinor)} ＋ 均分 ${fmtCompact(row.monthFlexMinor)}`}
-                  </div>
-                </div>
-
-                {/* Dual Bars */}
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 10.5, color: "var(--muted)", width: 28 }}>
-                      {isAnnual ? "實支" : "實際"}
-                    </span>
-                    <div style={{ flex: 1, height: 12, background: "rgba(255,255,255,0.05)", borderRadius: 6, display: "flex", overflow: "hidden" }}>
-                      {actualNum > 0 && (
-                        <div
-                          style={{
-                            height: "100%",
-                            width: `${Math.max(1.5, actualWidthPct)}%`,
-                            background: barColor,
-                            transition: "width 0.3s ease",
-                          }}
-                        />
-                      )}
-                      {upcomingNum > 0 && (
-                        <div
-                          title={`未來已知待扣：${fmt(upcomingMinor, currency)}`}
-                          style={{
-                            height: "100%",
-                            width: `${Math.max(1.2, upcomingWidthPct)}%`,
-                            background: "rgba(245, 158, 11, 0.65)",
-                            transition: "width 0.3s ease",
-                          }}
-                        />
-                      )}
-                    </div>
-                  </div>
-
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 10.5, color: "var(--muted)", width: 28 }}>預算</span>
-                    <div style={{ flex: 1, height: 10, background: "rgba(255,255,255,0.03)", borderRadius: 6, overflow: "hidden" }}>
-                      {budgetNum > 0 ? (
-                        <div
-                          style={{
-                            height: "100%",
-                            width: `${Math.max(1.5, budgetWidthPct)}%`,
-                            background: "rgba(148, 163, 184, 0.28)",
-                            borderRight: "2px solid #cbd5e1",
-                            borderRadius: "6px 0 0 6px",
-                            transition: "width 0.3s ease",
-                          }}
-                        />
-                      ) : (
-                        <span style={{ fontSize: 10, color: "var(--muted)", paddingLeft: 6, lineHeight: "10px" }}>未設上限</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Right Numbers & Remaining Badge */}
-                <div style={{ textAlign: "right", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
-                  <div style={{ fontFamily: "monospace", fontSize: 13 }}>
-                    <strong style={{ color: isOver ? "#f87171" : "#f8fafc" }}>
-                      {fmt(actualMinor, currency)}
-                    </strong>
-                    {upcomingMinor > 0n && (
-                      <span style={{ color: "#fbbf24", fontSize: 11.5 }}> +{fmtCompact(upcomingMinor)}</span>
-                    )}
-                    <span style={{ color: "var(--muted)" }}> / </span>
-                    <span style={{ color: "#94a3b8" }}>
-                      {budgetNum > 0 ? fmt(budgetMinor, currency) : "未設預算"}
-                    </span>
-                  </div>
-
-                  {budgetNum > 0 && (
-                    <span
-                      style={{
-                        fontSize: 11,
-                        padding: "1px 7px",
-                        borderRadius: 4,
-                        fontWeight: 700,
-                        fontFamily: "monospace",
-                        background: isOver
-                          ? "rgba(239, 68, 68, 0.18)"
-                          : isWarn
-                            ? "rgba(245, 158, 11, 0.18)"
-                            : "rgba(16, 185, 129, 0.16)",
-                        color: isOver ? "#fca5a5" : isWarn ? "#fcd34d" : "#6ee7b7",
-                      }}
-                    >
-                      {isOver
-                        ? `● 超支 ${fmt(-diffMinor, currency)} (${usagePct.toFixed(0)}%)`
-                        : `● 尚餘 ${fmt(diffMinor, currency)} (${usagePct.toFixed(0)}%)`}
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      <CategoryBudgetComparisonSection
+        targetYear={targetYear}
+        selectedMonth={selectedMonth}
+        currency={currency}
+        viewMode={viewMode}
+        onChangeViewMode={setViewMode}
+        rows={comparisonRows}
+        maxBarMinor={maxBarMinor}
+      />
       </>
       )}
     </div>

@@ -84,14 +84,15 @@ export function DashboardPendingExpenses({
 
   const amountInputRef = useRef<HTMLInputElement>(null);
 
+  const editingBudgetId = editingItem?.budgetId ?? null;
   useEffect(() => {
-    if (editingItem) {
+    if (editingBudgetId) {
       setTimeout(() => {
         amountInputRef.current?.focus();
         amountInputRef.current?.select();
       }, 100);
     }
-  }, [editingItem?.budgetId]);
+  }, [editingBudgetId]);
 
   const pendingItems = pendingQuery.data?.items || [];
   const accounts = accountsQuery.data || [];
@@ -111,8 +112,8 @@ export function DashboardPendingExpenses({
       budgetId: item.budgetId,
       name: item.name,
       icon: item.icon,
-      estimatedAmount: item.estimatedAmount,
-      amount: String(item.estimatedAmount),
+      estimatedAmount: item.accrualEstimation ? item.accrualEstimation.accruedAmount : item.estimatedAmount,
+      amount: String(item.accrualEstimation ? item.accrualEstimation.accruedAmount : item.estimatedAmount),
       accountId: item.accountId || accounts[0]?.id || "",
       accountName: item.accountName || accounts[0]?.name || "",
       accountCurrency: item.accountCurrency || accounts[0]?.currency || "TWD",
@@ -128,10 +129,11 @@ export function DashboardPendingExpenses({
     <div
       className="ff3-card"
       style={{
-        marginBottom: 20,
+        marginBottom: 12,
+        padding: "10px 14px",
         background: "linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, rgba(30, 41, 59, 0.5) 100%)",
         border: "1px solid rgba(245, 158, 11, 0.3)",
-        boxShadow: "0 8px 24px rgba(0, 0, 0, 0.2)",
+        boxShadow: "0 6px 18px rgba(0, 0, 0, 0.2)",
       }}
     >
       {/* Card Header Banner */}
@@ -141,10 +143,10 @@ export function DashboardPendingExpenses({
           justifyContent: "space-between",
           alignItems: "center",
           flexWrap: "wrap",
-          gap: 10,
-          marginBottom: 14,
-          borderBottom: "1px solid rgba(245, 158, 11, 0.2)",
-          paddingBottom: 10,
+          gap: 8,
+          marginBottom: 10,
+          borderBottom: "1px solid rgba(245, 158, 11, 0.18)",
+          paddingBottom: 7,
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -170,12 +172,15 @@ export function DashboardPendingExpenses({
         </div>
       </div>
 
-      {/* List of Pending Items (Fixed 6-column grid: 6 items per row, do not stretch to fill when < 6) */}
+      {/* Single-row horizontal scrollable list of Pending Items */}
       <div
         style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
+          display: "flex",
+          flexWrap: "nowrap",
+          overflowX: "auto",
           gap: 10,
+          paddingBottom: 4,
+          scrollbarWidth: "thin",
         }}
       >
         {pendingItems.map((item) => (
@@ -185,16 +190,17 @@ export function DashboardPendingExpenses({
             disabled={confirmMutation.isPending}
             onClick={() => handleOpenConfirm(item)}
             style={{
+              flex: "0 0 218px",
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between",
-              padding: "11px 13px",
+              padding: "9px 12px",
               borderRadius: 10,
               background: "linear-gradient(145deg, rgba(26, 34, 52, 0.85) 0%, rgba(15, 23, 42, 0.95) 100%)",
               border: "1px solid rgba(245, 158, 11, 0.25)",
               cursor: "pointer",
               textAlign: "left",
-              gap: 8,
+              gap: 6,
               transition: "all 0.18s ease-in-out",
               position: "relative",
               overflow: "hidden",
@@ -258,7 +264,7 @@ export function DashboardPendingExpenses({
             >
               {item.accrualEstimation ? (
                 <div style={{ color: "#38bdf8", fontWeight: 600, fontSize: 10, display: "flex", alignItems: "center", gap: 4 }}>
-                  <span style={{ color: "#38bdf8" }}>●</span> 累計 {item.accrualEstimation.daysSinceLast} 天（{item.accrualEstimation.lastEndDate.slice(5)} 至今 · 日均 ${item.accrualEstimation.dailyRate}）
+                  <span style={{ color: "#38bdf8" }}>●</span> 累計 {item.accrualEstimation.daysSinceLast} 天（{item.accrualEstimation.lastEndDate.slice(5)} 至今 · 下期帳單預估約 ${item.accrualEstimation.accruedAmount.toLocaleString()}）
                 </div>
               ) : (
                 <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "rgba(255, 255, 255, 0.6)" }}>

@@ -2,7 +2,8 @@
 
 import { AmountInput } from "@/components/AmountInput";
 import { fmt } from "@/lib/format";
-import { todayIso } from "@/lib/labels";
+import { parseTaipeiDateNoon, todayIso } from "@/lib/labels";
+import { getCreditStatementCycleOptions } from "@acc/core/pillars";
 import { trpc } from "@/lib/trpc";
 import { TAIWAN_BANKS } from "@/lib/banks";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -245,8 +246,10 @@ export function QuickEntry({ onDone }: { onDone?: () => void }) {
   }, [categories.data, type]);
 
   const destAccounts = useMemo(() => {
-    const list = (accounts.data ?? []).filter((a) => a.id !== accountId);
-    list.push({ id: "other", name: "其他 (轉帳給他人)", currency: "轉出" } as any);
+    const list: { id: string; name: string; currency: string; bankCode?: string | null }[] = (
+      accounts.data ?? []
+    ).filter((a) => a.id !== accountId);
+    list.push({ id: "other", name: "其他 (轉帳給他人)", currency: "轉出" });
     return list;
   }, [accounts.data, accountId]);
 
@@ -262,34 +265,22 @@ export function QuickEntry({ onDone }: { onDone?: () => void }) {
   const statementCycleOptions = useMemo(() => {
     if (!isCreditCard) return [];
     const bDay = currentAccount?.billingDay ?? 10;
-    const dt = new Date(`${date}T12:00:00`);
-    const year = dt.getFullYear();
-    const month = dt.getMonth(); // 0-indexed
-    const day = dt.getDate();
-
-    // Auto default: if day <= bDay -> this month; if day > bDay -> next month
-    const defaultDate = day <= bDay ? new Date(year, month, 1) : new Date(year, month + 1, 1);
-    const prevDate = new Date(defaultDate.getFullYear(), defaultDate.getMonth() - 1, 1);
-    const nextDate = new Date(defaultDate.getFullYear(), defaultDate.getMonth() + 1, 1);
-
-    const fmtKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    const fmtLabel = (d: Date) => `${d.getFullYear()}年${d.getMonth() + 1}月帳單 (${bDay}號結帳)`;
-
-    return [
-      { key: fmtKey(prevDate), label: fmtLabel(prevDate) },
-      { key: fmtKey(defaultDate), label: `${fmtLabel(defaultDate)} (預設推薦)` },
-      { key: fmtKey(nextDate), label: fmtLabel(nextDate) },
-    ];
+    const { options } = getCreditStatementCycleOptions(date, bDay);
+    return options.map((o) => ({
+      key: o.key,
+      label: o.isRecommended
+        ? `${o.label.replace(" (推薦)", "")} (${bDay}號結帳) (預設推薦)`
+        : `${o.label} (${bDay}號結帳)`,
+    }));
   }, [isCreditCard, currentAccount?.billingDay, date]);
 
   // Update default statementMonth when account or date changes
   useEffect(() => {
     if (isCreditCard && statementCycleOptions.length > 0) {
-      // Keep existing selection if valid in options, else select recommended
-      const found = statementCycleOptions.find((o) => o.key === statementMonth);
-      if (!found) {
-        setStatementMonth(statementCycleOptions[1]!.key);
-      }
+      setStatementMonth((prev) => {
+        const found = statementCycleOptions.find((o) => o.key === prev);
+        return found ? prev : statementCycleOptions[1]!.key;
+      });
     } else {
       setStatementMonth("");
     }
@@ -333,7 +324,7 @@ export function QuickEntry({ onDone }: { onDone?: () => void }) {
       categoryId: finalType === "transfer" ? undefined : categoryId || undefined,
       amount,
       note: finalNote || undefined,
-      occurredAt: new Date(`${date}T12:00:00`),
+      occurredAt: parseTaipeiDateNoon(date),
       statementMonth: isCreditCard && statementMonth ? statementMonth : undefined,
     });
   }

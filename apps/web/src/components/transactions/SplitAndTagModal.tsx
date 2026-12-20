@@ -115,7 +115,7 @@ export function SplitAndTagModal({
     >
       <div
         className="card"
-        style={{ width: "100%", maxWidth: 580, maxHeight: "88vh", overflowY: "auto" }}
+        style={{ width: "100%", maxWidth: 780, maxHeight: "90vh", overflowY: "auto" }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>

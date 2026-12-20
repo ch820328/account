@@ -6,24 +6,26 @@ import {
   extractCardDigits,
   fxRateToBase,
   getAccountBalances,
+  getAccountingMonthKey,
   getBaseCurrency,
   getTaipeiDateIso,
-  getTaipeiMonthKey,
+  getUserPaydayDay,
+  getVestedRsuValuation,
   latestFxRates,
   offsetMonthKey,
   resolveTxStatementMonth,
   toBaseMinor,
 } from "@acc/core";
-import { fromDecimal } from "@acc/money";
+import { fromDecimal, toDecimalString } from "@acc/money";
 import { TRPCError } from "@trpc/server";
-import { and, eq, desc, inArray, lte, or } from "drizzle-orm";
+import { and, eq, desc, gt, inArray, isNull, lte, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 
 const signedDecimal = z.string().regex(/^-?\d+(\.\d+)?$/, "金額格式不正確");
 
-const decimal = z.string().regex(/^\d+(\.\d+)?$/, "金額格式不正確");
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional();
+import { decimalSchema as decimal, isoDateSchema } from "./shared";
+const isoDate = isoDateSchema.optional();
 
 const accountSide = z.enum(["asset", "liability"]);
 
@@ -58,11 +60,12 @@ export const accountsRouter = router({
     )
     .query(async ({ ctx, input }) => {
       const base = getBaseCurrency();
-      const targetMonth = input?.month || getTaipeiMonthKey();
+      const paydayDay = await getUserPaydayDay(ctx.db, ctx.user.id);
+      const targetMonth = input?.month || getAccountingMonthKey(new Date(), paydayDay);
       const nextMonth = offsetMonthKey(targetMonth, 1);
 
       const [rows, rates, meta] = await Promise.all([
-        getAccountBalances(ctx.db, ctx.user.id, input?.month),
+        getAccountBalances(ctx.db, ctx.user.id, input?.month, paydayDay),
         latestFxRates(ctx.db),
         ctx.db
           .select({
@@ -115,7 +118,7 @@ export const accountsRouter = router({
             and(
               eq(transactions.userId, ctx.user.id),
               inArray(transactions.accountId, creditIds),
-              buildMonthRangeTxFilter(targetMonth, nextMonth)
+              buildMonthRangeTxFilter(targetMonth, nextMonth, paydayDay)
             )
           );
 
@@ -130,7 +133,7 @@ export const accountsRouter = router({
 
           for (const t of acctTxs) {
             const signed = t.type === "expense" ? t.amountMinor : t.type === "income" ? -t.amountMinor : 0n;
-            const effMonth = resolveTxStatementMonth(t.occurredAt, t.statementMonth, cardMeta?.billingDay);
+            const effMonth = resolveTxStatementMonth(t.occurredAt, t.statementMonth, cardMeta?.billingDay, paydayDay);
             const last4 = extractCardDigits(t.statementSummary ?? t.note) || defaultLast4 || "主卡";
 
             if (effMonth === targetMonth) {
@@ -158,11 +161,20 @@ export const accountsRouter = router({
         }
       }
 
+      const defaultBrokerId =
+        rows.find((r) => r.type === "broker" || r.name.includes("GSU"))?.accountId ?? null;
+      const rsuVal = await getVestedRsuValuation(ctx.db, ctx.user.id, {
+        defaultBrokerAccountId: defaultBrokerId,
+        toBase: (minor, cur) => toBaseMinor(minor, cur, base, rates),
+      });
+
       const metaById = new Map(meta.map((m) => [m.id, m]));
       return rows.map((row) => {
         const m = metaById.get(row.accountId);
         const creditInfo = creditSummaryByAcc.get(row.accountId);
-        const balanceBaseMinor = toBaseMinor(row.balanceMinor, row.currency, base, rates);
+        const rsuInfo = rsuVal.byBrokerAccountId.get(row.accountId);
+        const balanceBaseMinor =
+          toBaseMinor(row.balanceMinor, row.currency, base, rates) + (rsuInfo?.baseMinor ?? 0n);
         return {
           ...row,
           ...m,
@@ -171,6 +183,9 @@ export const accountsRouter = router({
           statementBillMinor: creditInfo?.statementBillMinor ?? 0n,
           unbilledNextMinor: creditInfo?.unbilledNextMinor ?? 0n,
           cardBreakdown: creditInfo?.cardBreakdown ?? [],
+          vestedRsuShares: rsuInfo?.heldShares ?? 0,
+          vestedRsuSymbol: rsuInfo?.symbol ?? null,
+          vestedRsuValueBaseMinor: rsuInfo?.baseMinor ?? 0n,
         };
       });
     }),
@@ -199,6 +214,8 @@ export const accountsRouter = router({
   monthlySettlementPreview: protectedProcedure
     .input(z.object({ month: z.string().regex(/^\d{4}-\d{2}$/) }))
     .query(async ({ ctx, input }) => {
+      const now = new Date();
+      const paydayDay = await getUserPaydayDay(ctx.db, ctx.user.id);
       const [userAccounts, monthTxs, confirmationRow] = await Promise.all([
         ctx.db
           .select()
@@ -211,8 +228,9 @@ export const accountsRouter = router({
           .where(
             and(
               eq(transactions.userId, ctx.user.id),
-              buildMonthTxFilter(input.month)
-            )
+              buildMonthTxFilter(input.month, paydayDay),
+              ne(transactions.source, "reconciliation"),
+            ),
           ),
         ctx.db
           .select()
@@ -220,8 +238,8 @@ export const accountsRouter = router({
           .where(
             and(
               eq(monthConfirmations.userId, ctx.user.id),
-              eq(monthConfirmations.month, input.month)
-            )
+              eq(monthConfirmations.month, input.month),
+            ),
           )
           .limit(1),
       ]);
@@ -229,7 +247,37 @@ export const accountsRouter = router({
       const assetAccounts = userAccounts.filter((a) => ["bank", "cash"].includes(a.type));
       const creditAccounts = userAccounts.filter((a) => a.type === "credit");
 
-      // Credit card bills in this month
+      // Fetch direct bank/cash transactions strictly after each account's earliest balanceUpdatedAt (up to now)
+      const earliestAnchor = assetAccounts.reduce<Date | null>((min, a) => {
+        if (!a.balanceUpdatedAt) return min;
+        return !min || a.balanceUpdatedAt < min ? a.balanceUpdatedAt : min;
+      }, null);
+
+      const sinceAnchorTxs = earliestAnchor
+        ? await ctx.db
+            .select({
+              id: transactions.id,
+              type: transactions.type,
+              amountMinor: transactions.amountMinor,
+              transferAmountMinor: transactions.transferAmountMinor,
+              accountId: transactions.accountId,
+              transferAccountId: transactions.transferAccountId,
+              occurredAt: transactions.occurredAt,
+              source: transactions.source,
+            })
+            .from(transactions)
+            .where(
+              and(
+                eq(transactions.userId, ctx.user.id),
+                isNull(transactions.deletedAt),
+                ne(transactions.source, "reconciliation"),
+                gt(transactions.occurredAt, earliestAnchor),
+                lte(transactions.occurredAt, now),
+              ),
+            )
+        : [];
+
+      // Informational credit card bills in this month (NOT subtracted from bank balance since unpaid cards haven't left bank yet)
       const creditBillByCardId = new Map<string, bigint>();
       for (const c of creditAccounts) {
         let sum = 0n;
@@ -243,35 +291,37 @@ export const accountsRouter = router({
       }
 
       const accountRows = assetAccounts.map((acc) => {
-        let directIncomeMinor = 0n;
-        let directExpenseMinor = 0n;
-        let loanTransferMinor = 0n;
+        // Direct bank/cash movements strictly AFTER this account's last anchor timestamp (native currency!)
+        const anchorTs = acc.balanceUpdatedAt ? acc.balanceUpdatedAt.getTime() : now.getTime();
+        let sinceIncomeMinor = 0n;
+        let sinceOutflowMinor = 0n;
 
-        for (const t of monthTxs) {
+        for (const t of sinceAnchorTxs) {
+          const tMs = t.occurredAt instanceof Date ? t.occurredAt.getTime() : new Date(t.occurredAt).getTime();
+          if (tMs <= anchorTs) continue;
           if (t.accountId === acc.id) {
-            if (t.type === "income") directIncomeMinor += t.amountMinor;
-            else if (t.type === "expense") directExpenseMinor += t.amountMinor;
-            else if (t.type === "transfer") loanTransferMinor += t.amountMinor;
+            if (t.type === "income") sinceIncomeMinor += t.amountMinor;
+            else if (t.type === "expense") sinceOutflowMinor += t.amountMinor;
+            else if (t.type === "transfer") sinceOutflowMinor += t.amountMinor;
           }
           if (t.transferAccountId === acc.id && t.type === "transfer") {
-            directIncomeMinor += t.transferAmountMinor ?? t.amountMinor;
+            sinceIncomeMinor += t.transferAmountMinor ?? t.amountMinor;
           }
         }
 
-        // Credit cards linked to this bank account (only match same currency TWD)
+        // Linked credit cards (for informational display only — NOT subtracted from expected current bank balance)
         const linkedCards = creditAccounts.filter(
           (c) =>
             c.currency === acc.currency &&
-            (c.parentId === acc.id || (!c.parentId && c.name.includes(acc.name)))
+            (c.parentId === acc.id || (!c.parentId && c.name.includes(acc.name))),
         );
         const linkedCreditBillMinor = linkedCards.reduce(
           (s, c) => s + (creditBillByCardId.get(c.id) ?? 0n),
-          0n
+          0n,
         );
 
         const currentBalanceMinor = acc.openingBalanceMinor;
-        const netChangeMinor =
-          directIncomeMinor - directExpenseMinor - linkedCreditBillMinor - loanTransferMinor;
+        const netChangeMinor = sinceIncomeMinor - sinceOutflowMinor;
         const projectedEndingMinor = currentBalanceMinor + netChangeMinor;
 
         return {
@@ -279,11 +329,12 @@ export const accountsRouter = router({
           name: acc.name,
           type: acc.type,
           currency: acc.currency,
+          balanceUpdatedAt: acc.balanceUpdatedAt ? acc.balanceUpdatedAt.toISOString() : null,
           currentBalanceMinor,
-          directIncomeMinor,
-          directExpenseMinor,
+          directIncomeMinor: sinceIncomeMinor,
+          directExpenseMinor: sinceOutflowMinor,
           linkedCreditBillMinor,
-          loanTransferMinor,
+          loanTransferMinor: 0n,
           netChangeMinor,
           projectedEndingMinor,
         };
@@ -297,7 +348,7 @@ export const accountsRouter = router({
         .reduce((s, t) => s + t.amountMinor, 0n);
       const totalCreditBillMinor = Array.from(creditBillByCardId.values()).reduce(
         (s, v) => s + v,
-        0n
+        0n,
       );
 
       return {
@@ -320,12 +371,16 @@ export const accountsRouter = router({
           z.object({
             accountId: z.string().uuid(),
             newBalance: signedDecimal,
-          })
+          }),
         ),
+        autoAdjust: z.boolean().optional().default(true),
         note: z.string().optional(),
-      })
+      }),
     )
     .mutation(async ({ ctx, input }) => {
+      const now = new Date();
+      let adjustedCount = 0;
+
       await ctx.db.transaction(async (tx) => {
         for (const u of input.updates) {
           const [acct] = await tx
@@ -334,17 +389,72 @@ export const accountsRouter = router({
             .where(and(eq(accounts.id, u.accountId), eq(accounts.userId, ctx.user.id)))
             .limit(1);
           if (!acct) continue;
+
           const newBalMinor = fromDecimal(u.newBalance, acct.currency).amount;
+
+          // Compute expected current balance from last anchor + direct movements since anchor
+          let expectedMinor = acct.openingBalanceMinor;
+          if (acct.balanceUpdatedAt) {
+            const sinceTxs = await tx
+              .select({
+                type: transactions.type,
+                amountMinor: transactions.amountMinor,
+                transferAmountMinor: transactions.transferAmountMinor,
+                accountId: transactions.accountId,
+                transferAccountId: transactions.transferAccountId,
+              })
+              .from(transactions)
+              .where(
+                and(
+                  eq(transactions.userId, ctx.user.id),
+                  isNull(transactions.deletedAt),
+                  ne(transactions.source, "reconciliation"),
+                  gt(transactions.occurredAt, acct.balanceUpdatedAt),
+                  lte(transactions.occurredAt, now),
+                  or(
+                    eq(transactions.accountId, acct.id),
+                    eq(transactions.transferAccountId, acct.id),
+                  ),
+                ),
+              );
+            for (const t of sinceTxs) {
+              if (t.accountId === acct.id) {
+                if (t.type === "income") expectedMinor += t.amountMinor;
+                else if (t.type === "expense" || t.type === "transfer") expectedMinor -= t.amountMinor;
+              }
+              if (t.transferAccountId === acct.id && t.type === "transfer") {
+                expectedMinor += t.transferAmountMinor ?? t.amountMinor;
+              }
+            }
+          }
+
+          const diffMinor = newBalMinor - expectedMinor;
+          if (input.autoAdjust && diffMinor !== 0n) {
+            adjustedCount += 1;
+            await tx.insert(transactions).values({
+              userId: ctx.user.id,
+              type: diffMinor > 0n ? "income" : "expense",
+              amountMinor: diffMinor > 0n ? diffMinor : -diffMinor,
+              currency: acct.currency,
+              accountId: acct.id,
+              categoryId: null,
+              occurredAt: now,
+              source: "reconciliation",
+              note: `餘額對帳自動補正（${diffMinor > 0n ? "+" : "−"}${toDecimalString({ amount: diffMinor > 0n ? diffMinor : -diffMinor, currency: acct.currency })} ${acct.currency}，不計入預算與所得稅）`,
+            });
+          }
+
           await tx
             .update(accounts)
             .set({
               openingBalanceMinor: newBalMinor,
-              balanceUpdatedAt: new Date(),
+              balanceUpdatedAt: now,
             })
             .where(eq(accounts.id, acct.id));
         }
 
       // Mark credit card transactions for this settled month (including rows without explicit statementMonth) as paid
+      const paydayDay = await getUserPaydayDay(ctx.db, ctx.user.id);
       const userCredits = await tx
         .select({ id: accounts.id })
         .from(accounts)
@@ -359,7 +469,7 @@ export const accountsRouter = router({
               inArray(transactions.accountId, userCredits.map((c) => c.id)),
               or(
                 lte(transactions.statementMonth, input.month),
-                buildMonthTxFilter(input.month),
+                buildMonthTxFilter(input.month, paydayDay),
               ),
             ),
           );
@@ -535,36 +645,39 @@ export const accountsRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const [existing] = await ctx.db
-        .select()
-        .from(accounts)
-        .where(and(eq(accounts.id, input.id), eq(accounts.userId, ctx.user.id)))
-        .limit(1);
-      if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "找不到帳戶" });
+      return ctx.db.transaction(async (dbTx) => {
+        const [existing] = await dbTx
+          .select()
+          .from(accounts)
+          .where(and(eq(accounts.id, input.id), eq(accounts.userId, ctx.user.id)))
+          .for("update")
+          .limit(1);
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "找不到帳戶" });
 
-      const balances = await getAccountBalances(ctx.db, ctx.user.id);
-      const current = balances.find((b) => b.accountId === input.id);
-      const currentMinor = current?.balanceMinor ?? existing.openingBalanceMinor;
+        const balances = await getAccountBalances(dbTx as unknown as typeof ctx.db, ctx.user.id);
+        const current = balances.find((b) => b.accountId === input.id);
+        const currentMinor = current?.balanceMinor ?? existing.openingBalanceMinor;
 
-      if (input.prevBalance !== undefined) {
-        const expectedMinor = fromDecimal(input.prevBalance, existing.currency).amount;
-        if (currentMinor !== expectedMinor) {
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "對帳衝突：帳戶餘額在此期間已被其他操作變動，請重新整理頁面再試。",
-          });
+        if (input.prevBalance !== undefined) {
+          const expectedMinor = fromDecimal(input.prevBalance, existing.currency).amount;
+          if (currentMinor !== expectedMinor) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "對帳衝突：帳戶餘額在此期間已被其他操作變動，請重新整理頁面再試。",
+            });
+          }
         }
-      }
 
-      const targetMinor = fromDecimal(input.balance, existing.currency).amount;
+        const targetMinor = fromDecimal(input.balance, existing.currency).amount;
 
-      // Confirmed/manual balance is stored directly in openingBalanceMinor (no daily auto-deduction).
-      const [updated] = await ctx.db
-        .update(accounts)
-        .set({ openingBalanceMinor: targetMinor, balanceUpdatedAt: new Date() })
-        .where(eq(accounts.id, input.id))
-        .returning();
-      return updated;
+        // Confirmed/manual balance is stored directly in openingBalanceMinor (no daily auto-deduction).
+        const [updated] = await dbTx
+          .update(accounts)
+          .set({ openingBalanceMinor: targetMinor, balanceUpdatedAt: new Date() })
+          .where(eq(accounts.id, input.id))
+          .returning();
+        return updated;
+      });
     }),
 
   archive: protectedProcedure
@@ -641,6 +754,7 @@ export const accountsRouter = router({
         .where(
           and(
             eq(transactions.userId, ctx.user.id),
+            isNull(transactions.deletedAt),
             eq(transactions.accountId, input.accountId),
           ),
         )
@@ -659,6 +773,7 @@ export const accountsRouter = router({
         .where(
           and(
             eq(transactions.userId, ctx.user.id),
+            isNull(transactions.deletedAt),
             eq(transactions.transferAccountId, input.accountId),
             eq(transactions.type, "transfer"),
           ),

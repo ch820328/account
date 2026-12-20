@@ -1,15 +1,14 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { AmountInput } from "@/components/AmountInput";
 import { AccountOptions } from "@/components/AccountOptions";
 import { CategoryOptions } from "@/components/CategoryOptions";
 import { MonthSelector, parseMonthsList } from "./MonthSelector";
 import { trpc } from "@/lib/trpc";
 import { niceConfirm } from "@/lib/confirm";
+import { COMMON_ICONS } from "@/lib/labels";
 import type { BudgetItem, ForecastAccount } from "./types";
-
-const COMMON_ICONS = ["⚡", "🔥", "💧", "📱", "🌐", "🏠", "🛡️", "🚗", "💳", "📺", "☕", "🛒", "⚖️", "🧧", "🎁", "🏥"];
 
 interface CategoryItem {
   id: string;
@@ -34,11 +33,11 @@ interface BudgetModalProps {
     currency?: string;
     allocationType: "rolling" | "fixed_months";
     fundingSource: "salary" | "bonus" | "stock";
-    targetMonths?: string;
+    targetMonths?: string | null;
     accountId?: string | null;
     categoryId?: string | null;
-    matchPattern?: string;
-    note?: string;
+    matchPattern?: string | null;
+    note?: string | null;
   }) => Promise<void>;
   onDelete?: (id: string) => Promise<void>;
 }
@@ -75,7 +74,7 @@ export function BudgetModal({
     staleTime: 5 * 60 * 1000,
   });
 
-  const liveFxRates = fxRatesQuery.data?.rates || [];
+  const liveFxRates = useMemo(() => fxRatesQuery.data?.rates || [], [fxRatesQuery.data?.rates]);
 
   const defaultCurrencies = ["TWD", "USD"];
   const accountCurrencies = accounts.map((a) => a.currency?.toUpperCase()).filter(Boolean);
@@ -109,18 +108,28 @@ export function BudgetModal({
       let itemAnnual = twdAnnual;
       let cleanNote = editingItem.note || "";
 
-      if (noteMatch && noteMatch[1] && noteMatch[2]) {
-        itemCurrency = noteMatch[1];
-        itemAnnual = noteMatch[2].replace(/,/g, "");
-        if (noteMatch[3]) itemRate = noteMatch[3];
-        cleanNote = cleanNote.replace(/\[原幣:[^\]]+\]/g, "").trim();
-      } else if (editingItem.currency && editingItem.currency.toUpperCase() !== "TWD") {
+      if (editingItem.currency && editingItem.currency.toUpperCase() !== "TWD") {
+        // For foreign-currency scheduled budgets, always display the latest live FX rate
+        // so future estimates consistently reflect current market rates instead of stale note memos.
         itemCurrency = editingItem.currency.toUpperCase();
         itemAnnual = twdAnnual;
         const foundRate = liveFxRates.find((r) => r.currency === itemCurrency)?.rate || editingItem.fxRate;
         if (foundRate) {
           itemRate = String(Math.round(foundRate * 10000) / 10000);
         }
+        if (noteMatch) {
+          cleanNote = cleanNote.replace(/\[原幣:[^\]]+\]/g, "").trim();
+        }
+      } else if (noteMatch && noteMatch[1] && noteMatch[2]) {
+        itemCurrency = noteMatch[1];
+        itemAnnual = noteMatch[2].replace(/,/g, "");
+        const foundRate = liveFxRates.find((r) => r.currency === itemCurrency)?.rate;
+        if (foundRate) {
+          itemRate = String(Math.round(foundRate * 10000) / 10000);
+        } else if (noteMatch[3]) {
+          itemRate = noteMatch[3];
+        }
+        cleanNote = cleanNote.replace(/\[原幣:[^\]]+\]/g, "").trim();
       } else if (acc?.currency && acc.currency.toUpperCase() !== "TWD") {
         itemCurrency = acc.currency.toUpperCase();
         const foundRate = liveFxRates.find((r) => r.currency === itemCurrency)?.rate;
@@ -163,7 +172,7 @@ export function BudgetModal({
       setNote("");
       setFormError(null);
     }
-  }, [editingItem, isOpen, accounts]);
+  }, [editingItem, isOpen, accounts, liveFxRates]);
 
   if (!isOpen) return null;
 
@@ -255,11 +264,11 @@ export function BudgetModal({
       <div
         className="ff3-card"
         style={{
-          width: "clamp(580px, 50vw, 1100px)",
+          width: "clamp(740px, 68vw, 980px)",
           maxWidth: "95vw",
-          maxHeight: "92vh",
+          maxHeight: "94vh",
           overflowY: "auto",
-          padding: "24px 28px",
+          padding: "18px 22px",
           background: "var(--card)",
           boxShadow: "0 20px 40px rgba(0,0,0,0.6)",
           border: "1px solid rgba(255,255,255,0.12)",
@@ -363,11 +372,11 @@ export function BudgetModal({
                 currency,
                 allocationType,
                 fundingSource,
-                targetMonths: allocationType === "fixed_months" ? targetMonths.trim() : undefined,
+                targetMonths: allocationType === "fixed_months" ? targetMonths.trim() : null,
                 accountId: accountId || null,
                 categoryId: categoryId || null,
-                matchPattern: matchPattern || undefined,
-                note: finalNote || undefined,
+                matchPattern: matchPattern.trim() || null,
+                note: finalNote || null,
               });
             } catch (err: unknown) {
               const message = err instanceof Error ? err.message : String(err);
@@ -531,6 +540,7 @@ export function BudgetModal({
                 style={{
                   display: "flex",
                   alignItems: "center",
+                  justifyContent: "space-between",
                   flexWrap: "wrap",
                   gap: 8,
                   padding: "8px 12px",
@@ -541,45 +551,15 @@ export function BudgetModal({
                   fontSize: 12,
                 }}
               >
-                <span style={{ color: "#60a5fa", fontWeight: 700 }}>外幣折算匯率：</span>
-                <span style={{ color: "var(--fg)" }}>1 {currency} ＝</span>
-                <input
-                  type="number"
-                  step="0.0001"
-                  value={exchangeRate}
-                  onChange={(e) => setExchangeRate(e.target.value)}
-                  style={{
-                    width: 100,
-                    padding: "3px 8px",
-                    fontSize: 12,
-                    textAlign: "right",
-                    borderRadius: 4,
-                    border: "1px solid rgba(255,255,255,0.25)",
-                    background: "rgba(0,0,0,0.4)",
-                    color: "#93c5fd",
-                    fontWeight: 700,
-                  }}
-                />
-                <span style={{ color: "var(--fg)" }}>NT$</span>
-                {liveMarketRate && (
-                  <button
-                    type="button"
-                    onClick={() => setExchangeRate(String(liveMarketRate))}
-                    style={{
-                      marginLeft: "auto",
-                      fontSize: 11,
-                      padding: "2px 8px",
-                      background: "rgba(59, 130, 246, 0.2)",
-                      border: "1px dashed rgba(96, 165, 250, 0.5)",
-                      color: "#93c5fd",
-                      borderRadius: 4,
-                      cursor: "pointer",
-                    }}
-                    title="點擊套用最新市場即時匯率"
-                  >
-                    即時匯率: {liveMarketRate}
-                  </button>
-                )}
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ color: "#60a5fa", fontWeight: 700 }}>即時匯率：</span>
+                  <span style={{ color: "var(--fg)", fontFamily: "monospace", fontWeight: 700 }}>
+                    1 {currency} ＝ {liveMarketRate ?? exchangeRate} NT$
+                  </span>
+                </div>
+                <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                  尚未發生項目統一依最新市場匯率動態換算
+                </span>
               </div>
             )}
 

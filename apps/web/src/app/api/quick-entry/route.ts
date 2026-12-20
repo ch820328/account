@@ -12,6 +12,12 @@ import { createHash } from "crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  checkQuickEntryRateLimit,
+  getIdempotentReceipt,
+  saveIdempotentReceipt,
+  type QuickEntryReceipt,
+} from "@/lib/quick-entry-guard";
 
 const quickEntrySchema = z.object({
   amount: z.union([z.number().positive(), z.string().regex(/^\d+(\.\d+)?$/)]),
@@ -23,6 +29,7 @@ const quickEntrySchema = z.object({
   categoryName: z.string().max(80).optional(),
   currency: z.string().length(3).optional(),
   occurredAt: z.string().optional(),
+  idempotencyKey: z.string().max(128).optional(),
 });
 
 /**
@@ -48,6 +55,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "無效或已撤銷的 API Token" }, { status: 401 });
   }
 
+  const rateCheck = checkQuickEntryRateLimit(tokenHash);
+  if (!rateCheck.allowed) {
+    return NextResponse.json(
+      { error: "請求過於頻繁，請稍後再試" },
+      { status: 429, headers: { "Retry-After": String(rateCheck.retryAfterSec) } },
+    );
+  }
+
   let body: unknown;
   try {
     body = await req.json();
@@ -62,6 +77,15 @@ export async function POST(req: Request) {
 
   const input = parsed.data;
   const userId = tokenRow.userId;
+  const rawIdempKey = (req.headers.get("idempotency-key") || input.idempotencyKey || "").trim();
+  const idempCompositeKey = rawIdempKey ? `${tokenHash}:${rawIdempKey}` : null;
+
+  if (idempCompositeKey) {
+    const cached = getIdempotentReceipt(idempCompositeKey);
+    if (cached) {
+      return NextResponse.json(cached);
+    }
+  }
 
   const [userAccounts, userCats, userRules] = await Promise.all([
     db
@@ -136,12 +160,16 @@ export async function POST(req: Request) {
     .where(eq(apiTokens.id, tokenRow.id));
 
   const catName = userCats.find((c) => c.id === categoryId)?.name ?? null;
-  return NextResponse.json({
+  const receipt: QuickEntryReceipt = {
     ok: true,
     id: created!.id,
     accountName: acct.name,
     categoryName: catName,
     amountMinor: created!.amountMinor.toString(),
     currency,
-  });
+  };
+  if (idempCompositeKey) {
+    saveIdempotentReceipt(idempCompositeKey, receipt);
+  }
+  return NextResponse.json(receipt);
 }

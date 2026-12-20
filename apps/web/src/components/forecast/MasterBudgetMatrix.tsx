@@ -1,10 +1,12 @@
 import React, { useState } from "react";
+import { resolveAnnualBudgetBaseAmounts } from "@acc/core/category-envelopes";
 import type { BudgetItem } from "./types";
 import { parseMonthsList } from "./MonthSelector";
 import { BillCycleModal } from "./BillCycleModal";
 import { trpc } from "@/lib/trpc";
 import { niceToast } from "@/lib/confirm";
 import { MatrixHeader, MatrixTableHead } from "./matrix/MatrixHeader";
+import { MatrixScheduledPieChart } from "./matrix/MatrixScheduledPieChart";
 import { MatrixFixedSection } from "./matrix/MatrixFixedSection";
 import { MatrixRollingSection } from "./matrix/MatrixRollingSection";
 import { MatrixFooterTotals } from "./matrix/MatrixFooterTotals";
@@ -214,12 +216,9 @@ export function MasterBudgetMatrix({
   let yearRollingBudgetToDateSum = 0;
 
   for (const b of fixedItems) {
-    const isForeign = b.currency && b.currency !== "TWD";
-    const annual = Number(b.annualAmountMinor) / 100;
-    const annualInBase = isForeign && b.baseAnnualAmountMinor ? Number(b.baseAnnualAmountMinor) / 100 : annual;
+    const { isForeign, annualBaseMajor: annualInBase, spentBaseMajor: spentInBase } =
+      resolveAnnualBudgetBaseAmounts(b);
     yearFixedSum += annualInBase;
-    const spentVal = Math.ceil(Number(b.spentAmountMinor) / 100);
-    const spentInBase = isForeign && b.baseSpentAmountMinor ? Math.ceil(Number(b.baseSpentAmountMinor) / 100) : spentVal;
     yearFixedSpentSum += spentInBase;
 
     const mList = parseMonthsList(b.targetMonths || "");
@@ -258,12 +257,9 @@ export function MasterBudgetMatrix({
   }
 
   for (const b of rollingItems) {
-    const isForeign = b.currency && b.currency !== "TWD";
-    const annual = Number(b.annualAmountMinor) / 100;
-    const annualInBase = isForeign && b.baseAnnualAmountMinor ? Number(b.baseAnnualAmountMinor) / 100 : annual;
+    const { isForeign, annualBaseMajor: annualInBase, spentBaseMajor: spentInBase } =
+      resolveAnnualBudgetBaseAmounts(b);
     yearRollingSum += annualInBase;
-    const spentVal = Math.ceil(Number(b.spentAmountMinor) / 100);
-    const spentInBase = isForeign && b.baseSpentAmountMinor ? Math.ceil(Number(b.baseSpentAmountMinor) / 100) : spentVal;
     yearRollingSpentSum += spentInBase;
 
     const baseMonthlyInBase = Math.ceil(annualInBase / 12);
@@ -322,6 +318,14 @@ export function MasterBudgetMatrix({
         rollingCount={rollingItems.length}
         onStartAdd={onStartAdd}
       />
+
+      {budgetItems.length > 0 && (
+        <MatrixScheduledPieChart
+          targetYear={targetYear}
+          budgetItems={budgetItems}
+          onStartEdit={onStartEdit}
+        />
+      )}
 
       {budgetItems.length === 0 ? (
         <div style={{ padding: 40, textAlign: "center", color: "var(--muted)" }}>

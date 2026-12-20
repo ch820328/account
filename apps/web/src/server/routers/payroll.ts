@@ -13,7 +13,7 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 
-const decimal = z.string().regex(/^\d+(\.\d+)?$/, "金額格式不正確");
+import { decimalSchema as decimal } from "./shared";
 const lineInput = z.object({
   name: z.string().min(1).max(80),
   kind: z.enum(PAYROLL_LINE_KINDS),

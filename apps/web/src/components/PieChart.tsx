@@ -2,260 +2,23 @@
 
 import React, { useState, useMemo } from "react";
 import { fmt } from "@/lib/format";
+import { sankeyRibbonPath } from "@/lib/charts";
+import { isOtherCategory, stripCategoryIcon } from "@acc/core/pillars";
 import { trpc } from "@/lib/trpc";
 import { currencyExponent } from "@acc/money";
+import {
+  toMinor,
+  buildUnifiedGroups,
+  type SubCategoryItem,
+  type ParentCategoryGroup,
+  type HierarchyPieChartProps,
+  type UnifiedSubItem,
+  type UnifiedGroup,
+} from "./pie-chart-model";
+import { PieChartMetricsHeader, PieChartSankeyLegendAndTooltip, type HoveredFlowTooltip } from "./PieChartChrome";
+import { PieChartBreakdownGrid } from "./PieChartBreakdownGrid";
 
-function toMinor(majorVal: number, currency: string): bigint {
-  const exp = currencyExponent(currency);
-  return BigInt(Math.round(majorVal * 10 ** exp));
-}
-
-export interface SubCategoryItem {
-  name: string;
-  value: number | bigint;
-  categoryId?: string | null;
-}
-
-export interface ParentCategoryGroup {
-  parentName: string;
-  parentId?: string | null;
-  color?: string;
-  items: SubCategoryItem[];
-}
-
-export interface HierarchyPieChartProps {
-  data: ParentCategoryGroup[];
-  title?: string;
-  centerTitle?: string;
-  subtitle?: string;
-  currency?: string;
-  selectedMonth?: string;
-  size?: number;
-  /** Optional monthly income (in minor units) for Sankey income -> expense / surplus flow */
-  incomeMinor?: bigint;
-  /** Optional actual income already received (in minor units) */
-  actualIncomeMinor?: bigint;
-  /** Optional total projected expense (in minor units) */
-  projectedExpenseMinor?: bigint;
-  onSelectCategory?: (category: {
-    parentName: string;
-    subCategoryName?: string;
-    categoryId?: string | null;
-    categoryIds?: string[];
-    totalAmount?: number;
-  }) => void;
-}
-
-const CATEGORY_PALETTE = [
-  "#51CF66", // Emerald Green (e.g. 其他)
-  "#FF8787", // Soft Coral Pink (e.g. 利息支出)
-  "#F06595", // Rose Pink (e.g. 育)
-  "#9775FA", // Soft Violet (e.g. 樂)
-  "#4DABF7", // Sky Blue (e.g. 食)
-  "#FF922B", // Amber Orange (e.g. 衣)
-  "#20C997", // Teal (e.g. 住)
-  "#FCC419", // Warm Gold (e.g. 行)
-  "#94D82D", // Lime
-  "#63E6BE", // Mint
-];
-
-function adjustColorLightness(hexColor: string, factor: number): string {
-  let hex = hexColor.replace("#", "");
-  if (hex.length === 3) hex = hex.split("").map((c) => c + c).join("");
-  const num = parseInt(hex, 16);
-  let r = (num >> 16) + Math.round(38 * factor);
-  let g = ((num >> 8) & 0x00ff) + Math.round(38 * factor);
-  let b = (num & 0x0000ff) + Math.round(38 * factor);
-
-  r = Math.min(255, Math.max(0, r));
-  g = Math.min(255, Math.max(0, g));
-  b = Math.min(255, Math.max(0, b));
-
-  return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
-}
-
-function stripCategoryIcon(name: string): string {
-  return name.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, "").trim() || name.trim();
-}
-
-function isOtherCategory(name: string): boolean {
-  return name.includes("其他") || name.toLowerCase().includes("other");
-}
-
-interface UnifiedSubItem {
-  name: string;
-  rawName: string;
-  value: number | bigint;
-  numVal: number;
-  budgetMajor: number;
-  categoryId?: string | null;
-  subPctOfParent: number;
-  subPctOfGrand: number;
-  color: string;
-  key: string;
-}
-
-interface UnifiedGroup {
-  parentName: string;
-  originalParentName: string;
-  targetCategoryId?: string | null;
-  parentTotal: number;
-  budgetMajor: number;
-  pct: number;
-  color: string;
-  gIdx: number;
-  items: UnifiedSubItem[];
-}
-
-interface BudgetGroupLike {
-  parentId: string;
-  parentName: string;
-  selectedMonthExpectedMinor: bigint;
-}
-
-function buildUnifiedGroups(
-  data: ParentCategoryGroup[],
-  budgetMapByName: Record<string, string>,
-  categoryIdByName: Record<string, string>,
-  budgetGroups: BudgetGroupLike[],
-  divisor: number
-): {
-  groups: UnifiedGroup[];
-  grandTotal: number;
-} {
-  const rawGroups: {
-    parentName: string;
-    originalParentName: string;
-    targetCategoryId?: string | null;
-    color?: string;
-    items: { name: string; rawName: string; value: number | bigint; numVal: number; categoryId?: string | null }[];
-  }[] = [];
-  const seenCleanNames = new Set<string>();
-
-  for (const group of data) {
-    const validItems = group.items
-      .map((i) => ({
-        ...i,
-        rawName: i.name,
-        name: stripCategoryIcon(i.name),
-        numVal: typeof i.value === "bigint" ? Number(i.value) : Number(i.value),
-      }))
-      .filter((i) => i.numVal > 0)
-      .sort((a, b) => b.numVal - a.numVal);
-
-    if (validItems.length === 0) continue;
-
-    const cleanParentName = stripCategoryIcon(group.parentName);
-    seenCleanNames.add(cleanParentName);
-    rawGroups.push({
-      parentName: cleanParentName,
-      originalParentName: group.parentName,
-      targetCategoryId:
-        group.parentId ||
-        categoryIdByName[group.parentName] ||
-        categoryIdByName[cleanParentName] ||
-        null,
-      color: group.color,
-      items: validItems,
-    });
-  }
-
-  // Also include budgeted major categories with $0 spent so far this month
-  // so their hollow dashed budget containers appear cleanly in the Sankey.
-  for (const bg of budgetGroups) {
-    if (bg.selectedMonthExpectedMinor <= 0n) continue;
-    const cleanName = stripCategoryIcon(bg.parentName);
-    if (seenCleanNames.has(cleanName)) continue;
-    seenCleanNames.add(cleanName);
-    rawGroups.push({
-      parentName: cleanName,
-      originalParentName: bg.parentName,
-      targetCategoryId: bg.parentId,
-      items: [],
-    });
-  }
-
-  // Spent categories first (desc by actual spend) to avoid ribbon crossings,
-  // followed by unspent budgeted categories (desc by monthly budget).
-  rawGroups.sort((a, b) => {
-    const sumA = a.items.reduce((s, i) => s + i.numVal, 0);
-    const sumB = b.items.reduce((s, i) => s + i.numVal, 0);
-    if ((sumA > 0) !== (sumB > 0)) return sumB > 0 ? 1 : -1;
-    if (sumA !== sumB) return sumB - sumA;
-    const bgtA = Number(budgetMapByName[a.originalParentName] || budgetMapByName[a.parentName] || "0");
-    const bgtB = Number(budgetMapByName[b.originalParentName] || budgetMapByName[b.parentName] || "0");
-    return bgtB - bgtA;
-  });
-
-  const grandTotal = rawGroups.reduce(
-    (sum, g) => sum + g.items.reduce((s, i) => s + i.numVal, 0),
-    0
-  );
-
-  const groups: UnifiedGroup[] = rawGroups.map((g, gIdx) => {
-    const parentTotal = g.items.reduce((s, i) => s + i.numVal, 0);
-    const pct = grandTotal > 0 ? (parentTotal / grandTotal) * 100 : 0;
-    const color = g.color || CATEGORY_PALETTE[gIdx % CATEGORY_PALETTE.length] || "#4DABF7";
-
-    const items: UnifiedSubItem[] = g.items.map((item, sIdx) => {
-      const subBudgetMinorStr =
-        budgetMapByName[`${g.originalParentName}_${item.rawName}`] ||
-        budgetMapByName[item.rawName] ||
-        budgetMapByName[item.name] ||
-        "0";
-      const subBudgetMajor = Number(subBudgetMinorStr) / divisor;
-
-      return {
-        ...item,
-        budgetMajor: subBudgetMajor,
-        subPctOfParent: parentTotal > 0 ? (item.numVal / parentTotal) * 100 : 0,
-        subPctOfGrand: grandTotal > 0 ? (item.numVal / grandTotal) * 100 : 0,
-        color: adjustColorLightness(color, (sIdx % 4) * 0.35 - 0.25),
-        key: `${g.parentName}_${item.name}`,
-      };
-    });
-
-    const directBudgetMinorStr =
-      budgetMapByName[g.originalParentName] ||
-      budgetMapByName[g.parentName] ||
-      "0";
-    const directBudgetMajor = Number(directBudgetMinorStr) / divisor;
-    const sumSubBudgets = items.reduce((s, i) => s + i.budgetMajor, 0);
-    const budgetMajor = Math.max(directBudgetMajor, sumSubBudgets);
-
-    return {
-      parentName: g.parentName,
-      originalParentName: g.originalParentName,
-      targetCategoryId: g.targetCategoryId,
-      parentTotal,
-      budgetMajor,
-      pct,
-      color,
-      gIdx,
-      items,
-    };
-  });
-
-  return { groups, grandTotal };
-}
-
-function sankeyRibbonPath(
-  x0: number,
-  y0Top: number,
-  y0Bot: number,
-  x1: number,
-  y1Top: number,
-  y1Bot: number
-): string {
-  const mx = (x0 + x1) / 2;
-  return [
-    `M ${x0} ${y0Top}`,
-    `C ${mx} ${y0Top}, ${mx} ${y1Top}, ${x1} ${y1Top}`,
-    `L ${x1} ${y1Bot}`,
-    `C ${mx} ${y1Bot}, ${mx} ${y0Bot}, ${x0} ${y0Bot}`,
-    "Z",
-  ].join(" ");
-}
+export type { SubCategoryItem, ParentCategoryGroup, HierarchyPieChartProps };
 
 export function HierarchyPieChart({
   data,
@@ -271,32 +34,12 @@ export function HierarchyPieChart({
   const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
   const [hoveredGroupIdx, setHoveredGroupIdx] = useState<number | null>(null);
   const [hoveredSubKey, setHoveredSubKey] = useState<string | null>(null);
-  const [editingBudgetCatId, setEditingBudgetCatId] = useState<string | null>(null);
-  const [budgetDraft, setBudgetDraft] = useState<string>("");
+  const [hoveredFlow, setHoveredFlow] = useState<HoveredFlowTooltip | null>(null);
 
-  const [hoveredFlow, setHoveredFlow] = useState<{
-    title: string;
-    amountMajor: number;
-    budgetMajor?: number;
-    pct?: number;
-    salaryPct?: number;
-    subtitle?: string;
-    x: number;
-    y: number;
-  } | null>(null);
-
-  const utils = trpc.useUtils();
   const budgetsQuery = trpc.budgets.list.useQuery(
     { month: selectedMonth, baseCurrency: currency },
     { staleTime: 20_000 }
   );
-
-  const setBudgetMutation = trpc.budgets.set.useMutation({
-    onSuccess: async () => {
-      await utils.budgets.list.invalidate();
-      setEditingBudgetCatId(null);
-    },
-  });
 
   const exp = currencyExponent(currency);
   const divisor = 10 ** exp;
@@ -374,65 +117,141 @@ export function HierarchyPieChart({
     );
   }
 
-  // ==================== SANKEY LAYOUT GEOMETRY (OPTION 1: BUDGET CONTAINER WATER-FILL) ====================
-  // Col 0: 實領月薪 (Net Pay)
-  // Col 1: 當月總支出 (外圈虛線框 = 各大類總預算) + 當月結餘
-  // Col 2: 各大類預算容器 (虛線/空心外框 = 每月預算上限，內部實心填滿 = 已發生實支水位)
-  // Col 3: 僅「其他」往右再多切分一層細項 (孝親、稅費、醫療、保險...)
-  const W = 1140;
+  // ==================== SANKEY LAYOUT GEOMETRY (FORMAT 1: DUAL-SOURCE MONTHLY SALARY + PER-CATEGORY ANNUAL ROLLOVER) ====================
+  // Col 0:
+  //   - Top: 實領月薪 (Net Pay) -> funds 本月預期花費 + 預估餘額 (true unexpected only)
+  //   - Bottom (when > 0): 各類年度預算 (sum of per-category own annual remaining budget drawn this month)
+  // Col 1:
+  //   - Top: 預期花費（月預算池，實心＝預算內實支 / 虛線＝預留未花）
+  //   - Middle: 預估餘額（橘色段＝真非預期 / 綠色段＝淨剩餘）
+  //   - Bottom (when > 0): 各類年預算動用（青色，由左下各類年度預算匯入 → 拉青線到各自大類）
+  // Col 2: 各大類容器
+  // Col 3: 僅「其他」往右再多切分一層細項
+  const useBudgetSplit = totalBudgetMajor > 0;
+  const expectedSpentMajor = useBudgetSplit
+    ? groups.reduce((s, g) => s + (g.budgetMajor > 0 ? Math.min(g.parentTotal, g.budgetMajor) : 0), 0)
+    : grandTotal;
+  const expectedUnspentMajor = useBudgetSplit
+    ? Math.max(0, totalBudgetMajor - expectedSpentMajor)
+    : 0;
+  // Each category's excess over monthly budget first draws from THAT category's OWN annual remaining budget
+  const annualRolloverByGroup = groups.map((g) => {
+    if (!useBudgetSplit || g.budgetMajor <= 0) return 0;
+    const overMonthly = Math.max(0, g.parentTotal - g.budgetMajor);
+    return Math.min(overMonthly, g.ownAnnualHeadroomMajor);
+  });
+  const annualRolloverSpentMajor = annualRolloverByGroup.reduce((s, v) => s + v, 0);
+  const annualRolloverBreakdown = groups
+    .map((g, idx) => ({ name: g.parentName, amount: annualRolloverByGroup[idx]!, remain: g.annualRemainingAfterMajor }))
+    .filter((x) => x.amount > 0);
+  const unexpectedSpentMajor = useBudgetSplit
+    ? groups.reduce((s, g, idx) => {
+        const overMonthly = g.budgetMajor > 0 ? Math.max(0, g.parentTotal - g.budgetMajor) : g.parentTotal;
+        return s + Math.max(0, overMonthly - annualRolloverByGroup[idx]!);
+      }, 0)
+    : 0;
+  const plannedSurplusMajor = useBudgetSplit
+    ? Math.max(0, effectiveIncomeMajor - totalBudgetMajor)
+    : Math.max(0, surplusMajor);
+  const netFreeSurplusMajor = useBudgetSplit
+    ? effectiveIncomeMajor - totalBudgetMajor - unexpectedSpentMajor
+    : surplusMajor;
+  const surplusBucketMajor = useBudgetSplit
+    ? Math.max(plannedSurplusMajor, unexpectedSpentMajor)
+    : Math.max(0, surplusMajor);
+  const effectiveDeficitMajor = useBudgetSplit
+    ? Math.max(0, totalBudgetMajor + unexpectedSpentMajor - effectiveIncomeMajor)
+    : deficitMajor;
+  const hasAnnualRollover = useBudgetSplit && annualRolloverSpentMajor > 0;
+
+  const W = 1160;
   const majorCount = groups.length;
-  const H = Math.max(300, Math.min(480, 128 + majorCount * 35));
-  const topPad = 34;
-  const botPad = 30;
+  const H = Math.max(340, Math.min(540, 148 + majorCount * 37));
+  const topPad = 38;
+  const botPad = 38;
   const availH = H - topPad - botPad;
 
   const hasCol3 = groups.some((g) => isOtherCategory(g.originalParentName) && g.items.length > 0);
   const nodeW = 16;
   const col2NodeW = 18;
-  const col0X = 135; // Left: Income
-  const col1X = hasCol3 ? 355 : 405; // Middle: Total Expense (+ Budget Ghost Frame) + Surplus
-  const col2X = hasCol3 ? 580 : 655; // Right: Major Category Budget Containers (room for actual / budget labels)
-  const col3X = 835; // Extra Layer ONLY for "其他" sub-items (when present)
+  const col0X = 148; // Left: Income + Per-Category Annual Rollover Pool
+  const col1X = hasCol3 ? 360 : 410; // Middle: Expected Budget Pool + Surplus Pool + Annual Rollover Node
+  const col2X = hasCol3 ? 580 : 650; // Right: Major Category Containers
+  const col3X = 835; // Extra Layer ONLY for "其他" sub-items
 
-  const totalSystemFlow = Math.max(effectiveIncomeMajor, grandTotal, 1);
+  const col1TopVal = useBudgetSplit ? totalBudgetMajor : grandTotal;
+  const col1BotVal = surplusBucketMajor;
+  const hasCol1Bot = col1BotVal > 0;
+  const totalSystemFlow = Math.max(
+    effectiveIncomeMajor + effectiveDeficitMajor + annualRolloverSpentMajor,
+    col1TopVal + col1BotVal + annualRolloverSpentMajor,
+    1,
+  );
 
-  const subIntraGap = 11; // vertical gap between sub-items of "其他"
-  const col2Gap = 9;      // vertical gap between major category budget containers
-  const col0Gap = deficitMajor > 0 ? 16 : 0;
-  const col1Gap = hasSurplus ? 22 : 0;
+  const subIntraGap = 11;
+  const col2Gap = 9;
+  const col0DeficitGap = effectiveDeficitMajor > 0 ? 14 : 0;
+  const col0AnnualGap = hasAnnualRollover ? 22 : 0;
+  const col1SurGap = hasCol1Bot ? 22 : 0;
+  const col1AnnualGap = hasAnnualRollover ? 22 : 0;
 
   const totalCol2Gaps = Math.max(0, majorCount - 1) * col2Gap;
 
   // Col 0 & Col 1 linear scale (pxPerMajor)
-  const maxFlowBarH = Math.max(150, availH - Math.max(col0Gap, col1Gap));
+  const maxFlowBarH = Math.max(
+    150,
+    availH - Math.max(col0DeficitGap + col0AnnualGap, col1SurGap + col1AnnualGap),
+  );
   const pxPerMajor = maxFlowBarH / totalSystemFlow;
 
-  // Col 0: Income & Deficit
+  // Col 0: Income, optional Deficit, optional bottom Per-Category Annual Rollover Pool
   const incomeNodeH = Math.max(4, effectiveIncomeMajor * pxPerMajor);
-  const deficitNodeH = deficitMajor > 0 ? Math.max(3, deficitMajor * pxPerMajor) : 0;
-  const col0TotalH = incomeNodeH + col0Gap + deficitNodeH;
+  const deficitNodeH = effectiveDeficitMajor > 0 ? Math.max(3, effectiveDeficitMajor * pxPerMajor) : 0;
+  const annualCol0H = hasAnnualRollover ? Math.max(22, annualRolloverSpentMajor * pxPerMajor) : 0;
+  const col0TotalH = incomeNodeH + col0DeficitGap + deficitNodeH + col0AnnualGap + annualCol0H;
   const incomeNodeY = topPad + (availH - col0TotalH) / 2;
-  const deficitNodeY = incomeNodeY + incomeNodeH + col0Gap;
+  const deficitNodeY = incomeNodeY + incomeNodeH + col0DeficitGap;
+  const annualCol0Y = deficitNodeY + deficitNodeH + col0AnnualGap;
 
-  // Col 1: Total Expense & Monthly Surplus
-  const expNodeH = Math.max(4, grandTotal * pxPerMajor);
-  const surNodeH = hasSurplus ? Math.max(3, surplusMajor * pxPerMajor) : 0;
-  const col1TotalH = expNodeH + col1Gap + surNodeH;
+  // Col 1: Top = Expected Budget Pool, Middle = Surplus Pool, Bottom = Annual Rollover Drawdown
+  const expNodeH = Math.max(6, col1TopVal * pxPerMajor);
+  const expSpentH =
+    useBudgetSplit && col1TopVal > 0
+      ? Math.min(expNodeH, expectedSpentMajor > 0 ? Math.max(4, (expectedSpentMajor / col1TopVal) * expNodeH) : 0)
+      : expNodeH;
+  const expUnspentH = Math.max(0, expNodeH - expSpentH);
+
+  const surNodeH = hasCol1Bot ? Math.max(6, col1BotVal * pxPerMajor) : 0;
+  const surUnexpectedH =
+    useBudgetSplit && hasCol1Bot && col1BotVal > 0 && unexpectedSpentMajor > 0
+      ? Math.min(surNodeH, Math.max(4, (unexpectedSpentMajor / col1BotVal) * surNodeH))
+      : 0;
+  const surNetH = Math.max(0, surNodeH - surUnexpectedH);
+
+  const annualCol1H = annualCol0H;
+  const col1TotalH = expNodeH + col1SurGap + surNodeH + col1AnnualGap + annualCol1H;
   const expNodeY = topPad + (availH - col1TotalH) / 2;
-  const surNodeY = expNodeY + expNodeH + col1Gap;
+  const surNodeY = expNodeY + expNodeH + col1SurGap;
+  const annualCol1Y = surNodeY + surNodeH + col1AnnualGap;
 
-  // Col 1 Outer Budget Ghost Frame height (proportional to totalBudgetMajor at the same pxPerMajor scale)
-  const midBudgetRawH = totalBudgetMajor > 0 ? totalBudgetMajor * pxPerMajor : 0;
-  const midBudgetH = totalBudgetMajor > 0 ? Math.min(H - botPad - expNodeY, Math.max(8, midBudgetRawH)) : 0;
   const isTotalOverBudget = totalBudgetMajor > 0 && grandTotal > totalBudgetMajor;
 
-  const incomeToExpRatio =
-    effectiveIncomeMajor > 0 ? Math.min(1, grandTotal / effectiveIncomeMajor) : 1;
-  const incomeToExpH = incomeNodeH * incomeToExpRatio;
-  const expFromIncomeH =
-    deficitMajor > 0 ? expNodeH * (effectiveIncomeMajor / grandTotal) : expNodeH;
+  // Col 0 -> Col 1 ribbon split heights
+  const incomeToExpectedVal = Math.min(effectiveIncomeMajor, col1TopVal);
+  const incomeToExpectedSpentVal = Math.min(incomeToExpectedVal, expectedSpentMajor);
+  const incomeToExpectedUnspentVal = Math.max(0, incomeToExpectedVal - incomeToExpectedSpentVal);
+  const incomeToSurplusVal = Math.max(0, effectiveIncomeMajor - incomeToExpectedVal);
 
-  // Col 2: Major Category Budget Containers — sized by max(actual, budget) with readable min height
+  const incomeToExpSpentH =
+    effectiveIncomeMajor > 0 ? (incomeToExpectedSpentVal / effectiveIncomeMajor) * incomeNodeH : 0;
+  const incomeToExpUnspentH =
+    effectiveIncomeMajor > 0 ? (incomeToExpectedUnspentVal / effectiveIncomeMajor) * incomeNodeH : 0;
+  const incomeToExpH = incomeToExpSpentH + incomeToExpUnspentH;
+  const expFromIncomeH = col1TopVal > 0 ? (incomeToExpectedVal / col1TopVal) * expNodeH : expNodeH;
+  const surFromIncomeH =
+    col1BotVal > 0 ? Math.min(surNodeH, (incomeToSurplusVal / col1BotVal) * surNodeH) : 0;
+
+  // Col 2: Major Category Containers — sized by max(actual, budget) with readable min height
   const minContainerH = 18;
   const capacities = groups.map((g) => Math.max(g.parentTotal, g.budgetMajor, 1));
   const totalCapacity = capacities.reduce((s, v) => s + v, 0);
@@ -440,7 +259,6 @@ export function HierarchyPieChart({
   const rawMajorHeights = capacities.map((cap) =>
     totalCapacity > 0 ? Math.max(minContainerH, (cap / totalCapacity) * usableCol2H) : minContainerH
   );
-  // Normalize gently if minContainerH clamping caused sum > usableCol2H
   const rawMajorSum = rawMajorHeights.reduce((a, b) => a + b, 0);
   const heightScale = rawMajorSum > usableCol2H ? usableCol2H / rawMajorSum : 1;
   const majorHeights = rawMajorHeights.map((h) => Math.max(14, h * heightScale));
@@ -449,7 +267,10 @@ export function HierarchyPieChart({
   const col2StartY = topPad + (availH - col2TotalH) / 2;
 
   let curMajorY = col2StartY;
-  let curExpOutY = expNodeY;
+  let curExpSpentOutY = expNodeY;
+  let curExpUnspentOutY = expNodeY + expSpentH;
+  let curSurUnexpectedOutY = surNodeY;
+  let curAnnualOutY = annualCol1Y;
 
   const catLayout = groups.map((g, gIdx) => {
     const containerH = majorHeights[gIdx]!;
@@ -466,10 +287,73 @@ export function HierarchyPieChart({
         : 0;
     const budgetLineY = hasBgt ? majorY + Math.min(containerH, (g.budgetMajor / cap) * containerH) : majorY;
 
-    const expOutH = grandTotal > 0 && g.parentTotal > 0 ? (g.parentTotal / grandTotal) * expNodeH : 0;
-    const expOutYTop = curExpOutY;
-    const expOutYBot = curExpOutY + expOutH;
-    curExpOutY = expOutYBot;
+    // Split this category's flows into:
+    // 1. Expected-Spent (within monthly budget -> from Monthly Salary)
+    // 2. Annual-Rollover (over monthly budget, absorbed by THIS category's OWN annual remaining budget -> from Bottom-Left Cyan Pool)
+    // 3. True Unexpected (over even THIS category's annual budget, or unbudgeted -> from Monthly Surplus)
+    const expectedPart = useBudgetSplit
+      ? hasBgt
+        ? Math.min(g.parentTotal, g.budgetMajor)
+        : 0
+      : g.parentTotal;
+    const unspentPart = useBudgetSplit && hasBgt ? Math.max(0, g.budgetMajor - g.parentTotal) : 0;
+    const annualRolloverPart = annualRolloverByGroup[gIdx]!;
+    const overMonthly = useBudgetSplit
+      ? hasBgt
+        ? Math.max(0, g.parentTotal - g.budgetMajor)
+        : g.parentTotal
+      : 0;
+    const unexpectedPart = Math.max(0, overMonthly - annualRolloverPart);
+
+    // Target vertical bands on Col 2 node
+    const expectedFillH =
+      expectedPart > 0 ? (hasBgt ? Math.min(fillH, (expectedPart / cap) * containerH) : fillH) : 0;
+    const remFillAfterExpected = Math.max(0, fillH - expectedFillH);
+    const totalOverPart = annualRolloverPart + unexpectedPart;
+    const annualRolloverFillH =
+      annualRolloverPart > 0 && totalOverPart > 0
+        ? Math.max(2, (annualRolloverPart / totalOverPart) * remFillAfterExpected)
+        : 0;
+    const unexpectedFillH =
+      unexpectedPart > 0
+        ? hasBgt
+          ? Math.max(2, remFillAfterExpected - annualRolloverFillH)
+          : fillH
+        : 0;
+    const unspentBoxH = unspentPart > 0 ? Math.max(0, containerH - fillH) : 0;
+
+    // Source vertical bands on Col 1
+    const expSpentOutH =
+      expectedSpentMajor > 0 && expectedPart > 0
+        ? (expectedPart / expectedSpentMajor) * expSpentH
+        : 0;
+    const expSpentOutYTop = curExpSpentOutY;
+    const expSpentOutYBot = Math.min(expNodeY + expSpentH, curExpSpentOutY + expSpentOutH);
+    curExpSpentOutY = expSpentOutYBot;
+
+    const expUnspentOutH =
+      expectedUnspentMajor > 0 && unspentPart > 0
+        ? (unspentPart / expectedUnspentMajor) * expUnspentH
+        : 0;
+    const expUnspentOutYTop = curExpUnspentOutY;
+    const expUnspentOutYBot = Math.min(expNodeY + expNodeH, curExpUnspentOutY + expUnspentOutH);
+    curExpUnspentOutY = expUnspentOutYBot;
+
+    const surUnexpOutH =
+      unexpectedSpentMajor > 0 && unexpectedPart > 0
+        ? (unexpectedPart / unexpectedSpentMajor) * surUnexpectedH
+        : 0;
+    const surUnexpOutYTop = curSurUnexpectedOutY;
+    const surUnexpOutYBot = Math.min(surNodeY + surUnexpectedH, curSurUnexpectedOutY + surUnexpOutH);
+    curSurUnexpectedOutY = surUnexpOutYBot;
+
+    const annualOutH =
+      annualRolloverSpentMajor > 0 && annualRolloverPart > 0
+        ? (annualRolloverPart / annualRolloverSpentMajor) * annualCol1H
+        : 0;
+    const annualOutYTop = curAnnualOutY;
+    const annualOutYBot = Math.min(annualCol1Y + annualCol1H, curAnnualOutY + annualOutH);
+    curAnnualOutY = annualOutYBot;
 
     const expandToCol3 = isOtherCategory(g.originalParentName) && g.items.length > 0;
     let subLayouts: {
@@ -514,9 +398,23 @@ export function HierarchyPieChart({
       nodeY: majorY,
       nodeH: containerH,
       fillH,
+      expectedFillH,
+      annualRolloverFillH,
+      unexpectedFillH,
+      unspentBoxH,
+      expectedPart,
+      annualRolloverPart,
+      unspentPart,
+      unexpectedPart,
       budgetLineY,
-      outYTop: expOutYTop,
-      outYBot: expOutYBot,
+      expSpentOutYTop,
+      expSpentOutYBot,
+      expUnspentOutYTop,
+      expUnspentOutYBot,
+      surUnexpOutYTop,
+      surUnexpOutYBot,
+      annualOutYTop,
+      annualOutYBot,
       expandToCol3,
       subLayouts,
     };
@@ -553,108 +451,18 @@ export function HierarchyPieChart({
           padding: "20px 24px 18px",
         }}
       >
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: totalBudgetMajor > 0 ? "repeat(4, 1fr)" : "repeat(3, 1fr)",
-            alignItems: "center",
-            textAlign: "center",
-            paddingBottom: 18,
-            borderBottom: "1px solid rgba(255, 255, 255, 0.06)",
-            gap: 8,
-          }}
-        >
-          {/* Metric 1: Total Expense */}
-          <div style={{ padding: "0 8px" }}>
-            <div
-              style={{
-                fontSize: "clamp(18px, 2.2vw, 25px)",
-                fontWeight: 700,
-                color: "#f8fafc",
-                fontFamily: "var(--font-mono, monospace)",
-                letterSpacing: "-0.5px",
-              }}
-            >
-              {fmt(toMinor(grandTotal, currency), currency)}
-            </div>
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
-              {centerTitle || "當月總支出"}
-              {subtitle ? ` (${subtitle})` : ""}
-            </div>
-          </div>
-
-          {/* Metric 2: Monthly Budget vs Actual Execution */}
-          {totalBudgetMajor > 0 && (
-            <div
-              style={{
-                padding: "0 8px",
-                borderLeft: "1px solid rgba(255, 255, 255, 0.1)",
-              }}
-            >
-              <div
-                style={{
-                  fontSize: "clamp(18px, 2.2vw, 25px)",
-                  fontWeight: 700,
-                  color: budgetUsagePct > 100 ? "#f87171" : "#a5b4fc",
-                  fontFamily: "var(--font-mono, monospace)",
-                  letterSpacing: "-0.5px",
-                }}
-              >
-                {fmt(toMinor(totalBudgetMajor, currency), currency)}
-              </div>
-              <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
-                各大類總預算 (已用{" "}
-                <strong style={{ color: budgetUsagePct > 100 ? "#f87171" : "#34d399" }}>
-                  {budgetUsagePct.toFixed(0)}%
-                </strong>
-                )
-              </div>
-            </div>
-          )}
-
-          {/* Metric 3: Monthly Surplus / Net Balance */}
-          <div
-            style={{
-              padding: "0 8px",
-              borderLeft: "1px solid rgba(255, 255, 255, 0.1)",
-              borderRight: "1px solid rgba(255, 255, 255, 0.1)",
-            }}
-          >
-            <div
-              style={{
-                fontSize: "clamp(20px, 2.5vw, 28px)",
-                fontWeight: 800,
-                color: hasSurplus ? "#22c55e" : "#f43f5e",
-                fontFamily: "var(--font-mono, monospace)",
-                letterSpacing: "-0.5px",
-              }}
-            >
-              {hasSurplus ? "" : "-"}
-              {fmt(toMinor(Math.abs(surplusMajor), currency), currency)}
-            </div>
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
-              {hasSurplus ? "當月結餘" : "當月超支"}
-              {isFallbackIncome ? " (依常態月薪 $170,200)" : ""}
-            </div>
-          </div>
-
-          {/* Metric 4: Savings Rate */}
-          <div style={{ padding: "0 8px" }}>
-            <div
-              style={{
-                fontSize: "clamp(18px, 2.2vw, 24px)",
-                fontWeight: 700,
-                color: savingsRate >= 0 ? "#22c55e" : "#f43f5e",
-                fontFamily: "var(--font-mono, monospace)",
-              }}
-            >
-              {savingsRate.toFixed(0)}%
-            </div>
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
-              Savings rate (儲蓄率)
-            </div>
-          </div>
-        </div>
+        <PieChartMetricsHeader
+          currency={currency}
+          grandTotal={grandTotal}
+          totalBudgetMajor={totalBudgetMajor}
+          budgetUsagePct={budgetUsagePct}
+          surplusMajor={surplusMajor}
+          hasSurplus={hasSurplus}
+          isFallbackIncome={isFallbackIncome}
+          savingsRate={savingsRate}
+          centerTitle={centerTitle}
+          subtitle={subtitle}
+        />
 
         {/* 4-Stage Sankey Cashflow SVG (收入 -> 總支出 -> 各大類 -> 右側切分細項) */}
         <div style={{ position: "relative", width: "100%", marginTop: 12 }}>
@@ -669,61 +477,107 @@ export function HierarchyPieChart({
               setHoveredFlow(null);
             }}
           >
-            {/* Stage 1 Ribbon: Income -> Total Expense */}
-            <path
-              d={sankeyRibbonPath(
-                col0X + nodeW,
-                incomeNodeY,
-                incomeNodeY + incomeToExpH,
-                col1X,
-                expNodeY,
-                expNodeY + expFromIncomeH
-              )}
-              fill="#a86464"
-              opacity={hoveredGroupIdx !== null || hoveredSubKey !== null ? 0.25 : 0.55}
-              style={{ transition: "opacity 0.2s ease", cursor: "pointer" }}
-              onMouseEnter={() => {
-                setHoveredGroupIdx(null);
-                setHoveredSubKey(null);
-                setHoveredFlow({
-                  title: "當月總支出",
-                  amountMajor: grandTotal,
-                  budgetMajor: totalBudgetMajor > 0 ? totalBudgetMajor : undefined,
-                  pct: effectiveIncomeMajor > 0 ? (grandTotal / effectiveIncomeMajor) * 100 : 100,
-                  subtitle:
-                    totalBudgetMajor > 0
-                      ? `總預算 ${fmt(toMinor(totalBudgetMajor, currency), currency)} (執行率 ${budgetUsagePct.toFixed(1)}%)`
-                      : undefined,
-                  x: (col0X + col1X) / 2,
-                  y: expNodeY + expNodeH / 2,
-                });
-              }}
-            />
-            {effectiveIncomeMajor > 0 && expNodeH >= 24 && (
+            {/* Stage 1a Ribbon: Income -> Expected Budget Pool (Spent solid + Reserved translucent) */}
+            {incomeToExpSpentH > 0 && (
+              <path
+                d={sankeyRibbonPath(
+                  col0X + nodeW,
+                  incomeNodeY,
+                  incomeNodeY + incomeToExpSpentH,
+                  col1X,
+                  expNodeY,
+                  expNodeY + Math.min(expFromIncomeH, expSpentH)
+                )}
+                fill="#a86464"
+                opacity={hoveredGroupIdx !== null || hoveredSubKey !== null ? 0.22 : 0.56}
+                style={{ transition: "opacity 0.2s ease", cursor: "pointer" }}
+                onMouseEnter={() => {
+                  setHoveredGroupIdx(null);
+                  setHoveredSubKey(null);
+                  setHoveredFlow({
+                    title: useBudgetSplit ? "預期花費（已發生實支）" : "當月總支出",
+                    amountMajor: expectedSpentMajor,
+                    budgetMajor: totalBudgetMajor > 0 ? totalBudgetMajor : undefined,
+                    pct: effectiveIncomeMajor > 0 ? (expectedSpentMajor / effectiveIncomeMajor) * 100 : 100,
+                    subtitle:
+                      totalBudgetMajor > 0
+                        ? `預算池 ${fmt(toMinor(totalBudgetMajor, currency), currency)} · 尚餘預留 ${fmt(toMinor(expectedUnspentMajor, currency), currency)}`
+                        : undefined,
+                    x: (col0X + col1X) / 2,
+                    y: expNodeY + expSpentH / 2,
+                  });
+                }}
+              />
+            )}
+            {useBudgetSplit && incomeToExpUnspentH > 0 && (
+              <path
+                d={sankeyRibbonPath(
+                  col0X + nodeW,
+                  incomeNodeY + incomeToExpSpentH,
+                  incomeNodeY + incomeToExpH,
+                  col1X,
+                  expNodeY + Math.min(expFromIncomeH, expSpentH),
+                  expNodeY + expFromIncomeH
+                )}
+                fill="#6366f1"
+                opacity={hoveredGroupIdx !== null || hoveredSubKey !== null ? 0.1 : 0.22}
+                style={{ transition: "opacity 0.2s ease", cursor: "pointer" }}
+                onMouseEnter={() => {
+                  setHoveredGroupIdx(null);
+                  setHoveredSubKey(null);
+                  setHoveredFlow({
+                    title: "預期花費（預留未花預算）",
+                    amountMajor: expectedUnspentMajor,
+                    budgetMajor: totalBudgetMajor,
+                    pct: effectiveIncomeMajor > 0 ? (expectedUnspentMajor / effectiveIncomeMajor) * 100 : 0,
+                    subtitle: `已預留給本月尚未扣款之預算項目（如貸款、行等）`,
+                    x: (col0X + col1X) / 2,
+                    y: expNodeY + expSpentH + expUnspentH / 2,
+                  });
+                }}
+              />
+            )}
+            {effectiveIncomeMajor > 0 && expSpentH >= 20 && (
               <text
                 x={(col0X + nodeW + col1X) / 2}
-                y={(incomeNodeY + incomeToExpH / 2 + expNodeY + expFromIncomeH / 2) / 2 + 4}
+                y={(incomeNodeY + incomeToExpSpentH / 2 + expNodeY + Math.min(expFromIncomeH, expSpentH) / 2) / 2 + 4}
                 textAnchor="middle"
                 fill="rgba(255, 255, 255, 0.9)"
-                fontSize={12}
+                fontSize={11.5}
                 fontWeight={700}
                 fontFamily="monospace"
                 style={{ pointerEvents: "none", textShadow: "0 1px 4px rgba(0,0,0,0.85)" }}
               >
-                {`${((grandTotal / effectiveIncomeMajor) * 100).toFixed(1)}%`}
+                {useBudgetSplit
+                  ? `實支 ${((expectedSpentMajor / effectiveIncomeMajor) * 100).toFixed(1)}%`
+                  : `${((grandTotal / effectiveIncomeMajor) * 100).toFixed(1)}%`}
+              </text>
+            )}
+            {useBudgetSplit && effectiveIncomeMajor > 0 && expUnspentH >= 24 && (
+              <text
+                x={(col0X + nodeW + col1X) / 2}
+                y={(incomeNodeY + incomeToExpSpentH + incomeToExpUnspentH / 2 + expNodeY + expSpentH + expUnspentH / 2) / 2 + 4}
+                textAnchor="middle"
+                fill="rgba(199, 210, 254, 0.85)"
+                fontSize={11}
+                fontWeight={600}
+                fontFamily="monospace"
+                style={{ pointerEvents: "none", textShadow: "0 1px 4px rgba(0,0,0,0.85)" }}
+              >
+                {`預留 ${((expectedUnspentMajor / effectiveIncomeMajor) * 100).toFixed(1)}%`}
               </text>
             )}
 
-            {/* Stage 1b Ribbon: Deficit -> Total Expense */}
-            {deficitMajor > 0 && (
+            {/* Stage 1b Ribbon: Deficit -> Budget / Unexpected Overflow */}
+            {effectiveDeficitMajor > 0 && (
               <path
                 d={sankeyRibbonPath(
                   col0X + nodeW,
                   deficitNodeY,
                   deficitNodeY + deficitNodeH,
                   col1X,
-                  expNodeY + expFromIncomeH,
-                  expNodeY + expNodeH
+                  expFromIncomeH < expNodeH ? expNodeY + expFromIncomeH : surNodeY + surFromIncomeH,
+                  expFromIncomeH < expNodeH ? expNodeY + expNodeH : surNodeY + surNodeH
                 )}
                 fill="#f97316"
                 opacity={hoveredGroupIdx !== null || hoveredSubKey !== null ? 0.22 : 0.5}
@@ -733,8 +587,8 @@ export function HierarchyPieChart({
                   setHoveredSubKey(null);
                   setHoveredFlow({
                     title: "當月超支 (動用既有資金)",
-                    amountMajor: deficitMajor,
-                    subtitle: "支出超過當月收入部分",
+                    amountMajor: effectiveDeficitMajor,
+                    subtitle: "預算與非預期支出合計超過當月實領月薪部分",
                     x: (col0X + col1X) / 2,
                     y: deficitNodeY + deficitNodeH / 2,
                   });
@@ -742,8 +596,8 @@ export function HierarchyPieChart({
               />
             )}
 
-            {/* Stage 1c Ribbon: Income -> Monthly Surplus */}
-            {hasSurplus && (
+            {/* Stage 1c Ribbon: Income -> Surplus Pool */}
+            {hasCol1Bot && incomeToSurplusVal > 0 && (
               <>
                 <path
                   d={sankeyRibbonPath(
@@ -752,7 +606,7 @@ export function HierarchyPieChart({
                     incomeNodeY + incomeNodeH,
                     col1X,
                     surNodeY,
-                    surNodeY + surNodeH
+                    surNodeY + surFromIncomeH
                   )}
                   fill="#15803d"
                   opacity={hoveredGroupIdx !== null || hoveredSubKey !== null ? 0.22 : 0.6}
@@ -761,73 +615,241 @@ export function HierarchyPieChart({
                     setHoveredGroupIdx(null);
                     setHoveredSubKey(null);
                     setHoveredFlow({
-                      title: "當月結餘",
-                      amountMajor: surplusMajor,
-                      pct: savingsRate,
-                      subtitle: `儲蓄率 ${savingsRate.toFixed(1)}%`,
+                      title: useBudgetSplit ? "預估餘額（預算外可動用）" : "當月結餘",
+                      amountMajor: plannedSurplusMajor,
+                      pct: effectiveIncomeMajor > 0 ? (plannedSurplusMajor / effectiveIncomeMajor) * 100 : 0,
+                      subtitle: useBudgetSplit
+                        ? `已被非預期支出動用 ${fmt(toMinor(unexpectedSpentMajor, currency), currency)} · 淨剩餘 ${fmt(toMinor(Math.max(0, netFreeSurplusMajor), currency), currency)}`
+                        : `儲蓄率 ${savingsRate.toFixed(1)}%`,
                       x: (col0X + col1X) / 2,
                       y: surNodeY + surNodeH / 2,
                     });
                   }}
                 />
-                {surNodeH >= 20 && (
+                {surFromIncomeH >= 18 && (
                   <text
                     x={(col0X + nodeW + col1X) / 2}
-                    y={(incomeNodeY + incomeToExpH + (incomeNodeH - incomeToExpH) / 2 + surNodeY + surNodeH / 2) / 2 + 4}
+                    y={(incomeNodeY + incomeToExpH + (incomeNodeH - incomeToExpH) / 2 + surNodeY + surFromIncomeH / 2) / 2 + 4}
                     textAnchor="middle"
                     fill="rgba(255, 255, 255, 0.9)"
-                    fontSize={12}
+                    fontSize={11.5}
                     fontWeight={700}
                     fontFamily="monospace"
                     style={{ pointerEvents: "none", textShadow: "0 1px 4px rgba(0,0,0,0.85)" }}
                   >
-                    {`${savingsRate.toFixed(1)}%`}
+                    {`${((incomeToSurplusVal / effectiveIncomeMajor) * 100).toFixed(1)}%`}
                   </text>
                 )}
               </>
             )}
 
-            {/* Stage 2 Ribbons: Total Expense (Col 1) -> Major Categories Water-Fill Portion (Col 2) */}
-            {catLayout.map(({ group, nodeY, fillH, outYTop, outYBot }) => {
-              if (group.parentTotal <= 0 || fillH <= 0) return null;
+            {/* Stage 2 Ribbons: Col 1 (Expected Pool & Surplus Pool) -> Col 2 Categories */}
+            {/* Stage 1d: Per-Category Annual Budget Rollover (Col 0 Bottom) -> Col 1 Annual Rollover Pool */}
+            {hasAnnualRollover && (
+              <g>
+                <path
+                  d={sankeyRibbonPath(
+                    col0X + nodeW,
+                    annualCol0Y,
+                    annualCol0Y + annualCol0H,
+                    col1X,
+                    annualCol1Y,
+                    annualCol1Y + annualCol1H,
+                  )}
+                  fill="#06b6d4"
+                  opacity={hoveredGroupIdx !== null ? 0.16 : 0.34}
+                  style={{ transition: "opacity 0.2s ease", cursor: "pointer" }}
+                  onMouseEnter={() => {
+                    setHoveredGroupIdx(null);
+                    setHoveredSubKey(null);
+                    setHoveredFlow({
+                      title: "各大類自身年度預算動用",
+                      amountMajor: annualRolloverSpentMajor,
+                      subtitle: annualRolloverBreakdown
+                        .map((b) => `${b.name} ${fmt(toMinor(b.amount, currency), currency)}（該類年餘 ${fmt(toMinor(b.remain, currency), currency)}）`)
+                        .join(" · "),
+                      x: (col0X + col1X) / 2,
+                      y: (annualCol0Y + annualCol1Y + annualCol1H / 2) / 2,
+                    });
+                  }}
+                />
+                {annualCol1H >= 20 && (
+                  <text
+                    x={(col0X + nodeW + col1X) / 2}
+                    y={(annualCol0Y + annualCol0H / 2 + annualCol1Y + annualCol1H / 2) / 2 + 4}
+                    textAnchor="middle"
+                    fill="#cffafe"
+                    fontSize={11}
+                    fontWeight={700}
+                    style={{ pointerEvents: "none", textShadow: "0 1px 4px rgba(0,0,0,0.85)" }}
+                  >
+                    {`動用各類年預算 ${fmt(toMinor(annualRolloverSpentMajor, currency), currency)}`}
+                  </text>
+                )}
+              </g>
+            )}
+
+            {/* Stage 2 Ribbons: Col 1 (Expected Pool / Surplus Pool / Annual Rollover) -> Major Categories (Col 2) */}
+            {catLayout.map(({
+              group,
+              nodeY,
+              fillH,
+              expectedFillH,
+              annualRolloverFillH,
+              unexpectedFillH,
+              unspentBoxH,
+              expectedPart,
+              annualRolloverPart,
+              unspentPart,
+              unexpectedPart,
+              expSpentOutYTop,
+              expSpentOutYBot,
+              expUnspentOutYTop,
+              expUnspentOutYBot,
+              surUnexpOutYTop,
+              surUnexpOutYBot,
+              annualOutYTop,
+              annualOutYBot,
+            }) => {
               const isHovered = hoveredGroupIdx === group.gIdx;
               const isDimmed = hoveredGroupIdx !== null && !isHovered;
               const isOverBgt = group.budgetMajor > 0 && group.parentTotal > group.budgetMajor;
               const salaryPct = effectiveIncomeMajor > 0 ? (group.parentTotal / effectiveIncomeMajor) * 100 : 0;
 
               return (
-                <path
-                  key={`ribbon_major_${group.gIdx}`}
-                  d={sankeyRibbonPath(
-                    col1X + nodeW,
-                    outYTop,
-                    outYBot,
-                    col2X,
-                    nodeY,
-                    nodeY + fillH
+                <g key={`ribbon_major_${group.gIdx}`}>
+                  {/* 2a: Expected Pool (Spent) -> Budgeted Category Water-Fill */}
+                  {expectedPart > 0 && expectedFillH > 0 && (
+                    <path
+                      d={sankeyRibbonPath(
+                        col1X + nodeW,
+                        expSpentOutYTop,
+                        expSpentOutYBot,
+                        col2X,
+                        nodeY,
+                        nodeY + expectedFillH
+                      )}
+                      fill={group.color}
+                      opacity={isHovered ? 0.76 : isDimmed ? 0.1 : 0.46}
+                      style={{ transition: "opacity 0.18s ease", cursor: onSelectCategory ? "pointer" : "default" }}
+                      onClick={() => handleCategoryClick(group)}
+                      onMouseEnter={() => {
+                        setHoveredGroupIdx(group.gIdx);
+                        setHoveredSubKey(null);
+                        setHoveredFlow({
+                          title: `${group.parentName}（預期預算內實支）`,
+                          amountMajor: expectedPart,
+                          budgetMajor: group.budgetMajor > 0 ? group.budgetMajor : undefined,
+                          pct: group.pct,
+                          salaryPct,
+                          subtitle: group.items
+                            .slice(0, 4)
+                            .map((i) => `${i.name} ${fmt(toMinor(i.numVal, currency), currency)}`)
+                            .join(" · "),
+                          x: (col1X + col2X) / 2,
+                          y: (expSpentOutYTop + nodeY + expectedFillH / 2) / 2,
+                        });
+                      }}
+                    />
                   )}
-                  fill={isOverBgt ? "#ef4444" : group.color}
-                  opacity={isHovered ? 0.72 : isDimmed ? 0.12 : 0.42}
-                  style={{ transition: "opacity 0.18s ease", cursor: onSelectCategory ? "pointer" : "default" }}
-                  onClick={() => handleCategoryClick(group)}
-                  onMouseEnter={() => {
-                    setHoveredGroupIdx(group.gIdx);
-                    setHoveredSubKey(null);
-                    setHoveredFlow({
-                      title: `${group.parentName} (大類)`,
-                      amountMajor: group.parentTotal,
-                      budgetMajor: group.budgetMajor > 0 ? group.budgetMajor : undefined,
-                      pct: group.pct,
-                      salaryPct,
-                      subtitle: group.items
-                        .slice(0, 4)
-                        .map((i) => `${i.name} ${fmt(toMinor(i.numVal, currency), currency)}`)
-                        .join(" · "),
-                      x: (col1X + col2X) / 2,
-                      y: (outYTop + nodeY + fillH / 2) / 2,
-                    });
-                  }}
-                />
+
+                  {/* 2b: Expected Pool (Reserved Unspent) -> Budgeted Category Remaining Container (subtle ghost ribbon) */}
+                  {useBudgetSplit && unspentPart > 0 && unspentBoxH > 0 && (
+                    <path
+                      d={sankeyRibbonPath(
+                        col1X + nodeW,
+                        expUnspentOutYTop,
+                        expUnspentOutYBot,
+                        col2X,
+                        nodeY + fillH,
+                        nodeY + fillH + unspentBoxH
+                      )}
+                      fill={group.color}
+                      opacity={isHovered ? 0.26 : isDimmed ? 0.03 : 0.09}
+                      style={{ transition: "opacity 0.18s ease", cursor: "pointer" }}
+                      onMouseEnter={() => {
+                        setHoveredGroupIdx(group.gIdx);
+                        setHoveredSubKey(null);
+                        setHoveredFlow({
+                          title: `${group.parentName}（預留未花預算）`,
+                          amountMajor: unspentPart,
+                          budgetMajor: group.budgetMajor,
+                          subtitle: `已支 ${fmt(toMinor(group.parentTotal, currency), currency)} / 預算 ${fmt(toMinor(group.budgetMajor, currency), currency)}`,
+                          x: (col1X + col2X) / 2,
+                          y: (expUnspentOutYTop + nodeY + fillH + unspentBoxH / 2) / 2,
+                        });
+                      }}
+                    />
+                  )}
+
+                  {/* 2b-annual: Per-Category Annual Rollover Pool (Cyan) -> Category Over-Monthly Segment */}
+                  {useBudgetSplit && annualRolloverPart > 0 && annualRolloverFillH > 0 && (
+                    <path
+                      d={sankeyRibbonPath(
+                        col1X + nodeW,
+                        annualOutYTop,
+                        annualOutYBot,
+                        col2X,
+                        nodeY + expectedFillH,
+                        nodeY + expectedFillH + annualRolloverFillH
+                      )}
+                      fill="#06b6d4"
+                      opacity={isHovered ? 0.84 : isDimmed ? 0.1 : 0.56}
+                      style={{ transition: "opacity 0.18s ease", cursor: onSelectCategory ? "pointer" : "default" }}
+                      onClick={() => handleCategoryClick(group)}
+                      onMouseEnter={() => {
+                        setHoveredGroupIdx(group.gIdx);
+                        setHoveredSubKey(null);
+                        setHoveredFlow({
+                          title: `${group.parentName}（動用該大類自身年度預算）`,
+                          amountMajor: annualRolloverPart,
+                          budgetMajor: group.annualBudgetMajor > 0 ? group.annualBudgetMajor : undefined,
+                          pct: group.pct,
+                          salaryPct,
+                          subtitle: `不扣本月薪資餘額 · 「${group.parentName}」今年累計已支 ${fmt(toMinor(group.ytdActualMajor, currency), currency)} / 年預算 ${fmt(toMinor(group.annualBudgetMajor, currency), currency)}（剩餘 ${fmt(toMinor(group.annualRemainingAfterMajor, currency), currency)}）`,
+                          x: (col1X + col2X) / 2,
+                          y: (annualOutYTop + nodeY + expectedFillH + annualRolloverFillH / 2) / 2,
+                        });
+                      }}
+                    />
+                  )}
+
+                  {/* 2c: Surplus Pool (Amber slice) -> True Unexpected / Over-Annual-Budget Expense */}
+                  {useBudgetSplit && unexpectedPart > 0 && unexpectedFillH > 0 && (
+                    <path
+                      d={sankeyRibbonPath(
+                        col1X + nodeW,
+                        surUnexpOutYTop,
+                        surUnexpOutYBot,
+                        col2X,
+                        nodeY + expectedFillH + annualRolloverFillH,
+                        nodeY + expectedFillH + annualRolloverFillH + unexpectedFillH
+                      )}
+                      fill={isOverBgt ? "#ef4444" : "#fb923c"}
+                      opacity={isHovered ? 0.84 : isDimmed ? 0.1 : 0.56}
+                      style={{ transition: "opacity 0.18s ease", cursor: onSelectCategory ? "pointer" : "default" }}
+                      onClick={() => handleCategoryClick(group)}
+                      onMouseEnter={() => {
+                        setHoveredGroupIdx(group.gIdx);
+                        setHoveredSubKey(null);
+                        setHoveredFlow({
+                          title: `${group.parentName}（${isOverBgt ? "超出該大類年度預算 · 由月薪餘額支應" : "非預期支出 · 由月薪餘額支應"}）`,
+                          amountMajor: unexpectedPart,
+                          budgetMajor: group.budgetMajor > 0 ? group.budgetMajor : undefined,
+                          pct: group.pct,
+                          salaryPct,
+                          subtitle: `直接消耗當月預估餘額 ${
+                            plannedSurplusMajor > 0
+                              ? `(${((unexpectedPart / plannedSurplusMajor) * 100).toFixed(1)}%)`
+                              : ""
+                          }`,
+                          x: (col1X + col2X) / 2,
+                          y: (surUnexpOutYTop + nodeY + expectedFillH + annualRolloverFillH + unexpectedFillH / 2) / 2,
+                        });
+                      }}
+                    />
+                  )}
+                </g>
               );
             })}
 
@@ -904,7 +926,7 @@ export function HierarchyPieChart({
             </g>
 
             {/* Col 0 Node: Deficit */}
-            {deficitMajor > 0 && (
+            {effectiveDeficitMajor > 0 && (
               <g
                 style={{ cursor: "pointer" }}
                 onMouseEnter={() => {
@@ -912,7 +934,7 @@ export function HierarchyPieChart({
                   setHoveredSubKey(null);
                   setHoveredFlow({
                     title: "當月超支差額",
-                    amountMajor: deficitMajor,
+                    amountMajor: effectiveDeficitMajor,
                     x: col0X + nodeW + 40,
                     y: deficitNodeY + deficitNodeH / 2,
                   });
@@ -923,81 +945,179 @@ export function HierarchyPieChart({
                   超支差額
                 </text>
                 <text x={col0X - 12} y={deficitNodeY + deficitNodeH / 2 + 13} textAnchor="end" fill="#fdba74" fontSize={10.5} fontFamily="monospace">
-                  {fmt(toMinor(deficitMajor, currency), currency)}
+                  {fmt(toMinor(effectiveDeficitMajor, currency), currency)}
                 </text>
               </g>
             )}
 
-            {/* Col 1 Top Node: Total Expense + Outer Dashed Total Budget Ghost Frame */}
-            <g
-              style={{ cursor: "pointer" }}
-              onMouseEnter={() => {
-                setHoveredGroupIdx(null);
-                setHoveredSubKey(null);
-                setHoveredFlow({
-                  title: "當月總支出",
-                  amountMajor: grandTotal,
-                  budgetMajor: totalBudgetMajor > 0 ? totalBudgetMajor : undefined,
-                  x: col1X + nodeW / 2,
-                  y: expNodeY + expNodeH / 2,
-                });
-              }}
-            >
-              {totalBudgetMajor > 0 && midBudgetH > 0 && (
-                <rect
-                  x={col1X - 3.5}
-                  y={expNodeY - 3.5}
-                  width={nodeW + 7}
-                  height={midBudgetH + 7}
-                  rx={6}
-                  fill="rgba(129, 140, 248, 0.06)"
-                  stroke={isTotalOverBudget ? "#ef4444" : "#818cf8"}
-                  strokeOpacity={0.75}
-                  strokeWidth={1.5}
-                  strokeDasharray="4 3"
-                />
-              )}
-              <rect x={col1X} y={expNodeY} width={nodeW} height={expNodeH} rx={4} fill={isTotalOverBudget ? "#ef4444" : "#f08c8c"} />
-              {isTotalOverBudget && midBudgetH > 0 && (
-                <line
-                  x1={col1X - 5}
-                  x2={col1X + nodeW + 5}
-                  y1={expNodeY + midBudgetH}
-                  y2={expNodeY + midBudgetH}
-                  stroke="#ffffff"
-                  strokeWidth={2}
-                />
-              )}
-              <text x={col1X + nodeW / 2} y={expNodeY - 12} textAnchor="middle" fill="#e2e8f0" fontSize={12.5} fontWeight={700}>
-                當月總支出{totalBudgetMajor > 0 ? "（虛線＝總預算）" : ""}
-              </text>
-            </g>
-
-            {/* Col 1 Bottom Node: Monthly Surplus */}
-            {hasSurplus && (
+            {/* Col 0 Node: Per-Category Annual Budget Rollover Pool (Cyan) */}
+            {hasAnnualRollover && (
               <g
                 style={{ cursor: "pointer" }}
                 onMouseEnter={() => {
                   setHoveredGroupIdx(null);
                   setHoveredSubKey(null);
                   setHoveredFlow({
-                    title: "當月結餘",
-                    amountMajor: surplusMajor,
-                    pct: savingsRate,
+                    title: "各類年度累積預算（依大類各自年餘額扣抵）",
+                    amountMajor: annualRolloverSpentMajor,
+                    subtitle: annualRolloverBreakdown
+                      .map((b) => `${b.name} ${fmt(toMinor(b.amount, currency), currency)}（年餘 ${fmt(toMinor(b.remain, currency), currency)}）`)
+                      .join(" · "),
+                    x: col0X + nodeW + 40,
+                    y: annualCol0Y + annualCol0H / 2,
+                  });
+                }}
+              >
+                <rect x={col0X} y={annualCol0Y} width={nodeW} height={annualCol0H} rx={4} fill="#06b6d4" />
+                <text x={col0X - 12} y={annualCol0Y + annualCol0H / 2 - 2} textAnchor="end" fill="#67e8f9" fontSize={11.5} fontWeight={700}>
+                  各類年度預算
+                </text>
+                <text x={col0X - 12} y={annualCol0Y + annualCol0H / 2 + 13} textAnchor="end" fill="#22d3ee" fontSize={10.5} fontFamily="monospace" fontWeight={600}>
+                  {fmt(toMinor(annualRolloverSpentMajor, currency), currency)}
+                </text>
+              </g>
+            )}
+
+            {/* Col 1 Top Node: Expected Expense Budget Pool (Solid = Spent, Dashed = Reserved) */}
+            <g
+              style={{ cursor: "pointer" }}
+              onMouseEnter={() => {
+                setHoveredGroupIdx(null);
+                setHoveredSubKey(null);
+                setHoveredFlow({
+                  title: useBudgetSplit ? "預期花費（月預算池）" : "當月總支出",
+                  amountMajor: expectedSpentMajor,
+                  budgetMajor: totalBudgetMajor > 0 ? totalBudgetMajor : undefined,
+                  subtitle: useBudgetSplit
+                    ? `已實支 ${fmt(toMinor(expectedSpentMajor, currency), currency)} · 預留未花 ${fmt(toMinor(expectedUnspentMajor, currency), currency)}`
+                    : undefined,
+                  x: col1X + nodeW / 2,
+                  y: expNodeY + expNodeH / 2,
+                });
+              }}
+            >
+              {useBudgetSplit ? (
+                <>
+                  {/* Outer Budget Pool Container */}
+                  <rect
+                    x={col1X}
+                    y={expNodeY}
+                    width={nodeW}
+                    height={expNodeH}
+                    rx={4}
+                    fill="rgba(129, 140, 248, 0.14)"
+                    stroke="#818cf8"
+                    strokeOpacity={0.85}
+                    strokeWidth={1.5}
+                    strokeDasharray="4 3"
+                  />
+                  {/* Inner Solid Spent Portion */}
+                  {expSpentH > 0 && (
+                    <rect
+                      x={col1X + 1.5}
+                      y={expNodeY + 1.5}
+                      width={nodeW - 3}
+                      height={Math.max(3, expSpentH - 3)}
+                      rx={2.5}
+                      fill={isTotalOverBudget ? "#ef4444" : "#f08c8c"}
+                    />
+                  )}
+                </>
+              ) : (
+                <rect x={col1X} y={expNodeY} width={nodeW} height={expNodeH} rx={4} fill="#f08c8c" />
+              )}
+              <text x={col1X + nodeW / 2} y={expNodeY - 12} textAnchor="middle" fill="#e2e8f0" fontSize={12.5} fontWeight={700}>
+                {useBudgetSplit
+                  ? `預期花費 ${fmt(toMinor(totalBudgetMajor, currency), currency)}`
+                  : "當月總支出"}
+              </text>
+            </g>
+
+            {/* Col 1 Bottom Node: Surplus Pool (Amber = Eaten by Unexpected, Green = Net Free Surplus) */}
+            {hasCol1Bot && (
+              <g
+                style={{ cursor: "pointer" }}
+                onMouseEnter={() => {
+                  setHoveredGroupIdx(null);
+                  setHoveredSubKey(null);
+                  setHoveredFlow({
+                    title: useBudgetSplit ? "預估餘額（預算外可動用）" : "當月結餘",
+                    amountMajor: useBudgetSplit ? plannedSurplusMajor : surplusMajor,
+                    pct: useBudgetSplit
+                      ? effectiveIncomeMajor > 0
+                        ? (plannedSurplusMajor / effectiveIncomeMajor) * 100
+                        : 0
+                      : savingsRate,
+                    subtitle: useBudgetSplit
+                      ? `非預期花費 −${fmt(toMinor(unexpectedSpentMajor, currency), currency)} → 淨剩餘 ${fmt(toMinor(netFreeSurplusMajor, currency), currency)}`
+                      : undefined,
                     x: col1X + nodeW / 2,
                     y: surNodeY + surNodeH / 2,
                   });
                 }}
               >
+                {/* Green Net Surplus Base */}
                 <rect x={col1X} y={surNodeY} width={nodeW} height={surNodeH} rx={4} fill="#10b981" />
-                <text x={col1X + nodeW / 2} y={surNodeY + surNodeH + 18} textAnchor="middle" fill="#e2e8f0" fontSize={12.5} fontWeight={700}>
-                  當月結餘
+                {/* Top Amber Slice = Eaten by Unexpected Expenses */}
+                {useBudgetSplit && surUnexpectedH > 0 && (
+                  <rect
+                    x={col1X}
+                    y={surNodeY}
+                    width={nodeW}
+                    height={surUnexpectedH}
+                    rx={surNetH > 0 ? 2 : 4}
+                    fill="#fb923c"
+                  />
+                )}
+                <text x={col1X + nodeW / 2} y={surNodeY + surNodeH + 17} textAnchor="middle" fill="#e2e8f0" fontSize={12} fontWeight={700}>
+                  {useBudgetSplit
+                    ? unexpectedSpentMajor > 0
+                      ? `餘額（非預期 −${fmt(toMinor(unexpectedSpentMajor, currency), currency)} · 淨剩 ${fmt(toMinor(Math.max(0, netFreeSurplusMajor), currency), currency)}）`
+                      : `預估餘額 ${fmt(toMinor(plannedSurplusMajor, currency), currency)}`
+                    : "當月結餘"}
+                </text>
+              </g>
+            )}
+
+            {/* Col 1 Bottom Node: Per-Category Annual Rollover Pool */}
+            {hasAnnualRollover && (
+              <g
+                style={{ cursor: "pointer" }}
+                onMouseEnter={() => {
+                  setHoveredGroupIdx(null);
+                  setHoveredSubKey(null);
+                  setHoveredFlow({
+                    title: "本月動用各類自身年度預算",
+                    amountMajor: annualRolloverSpentMajor,
+                    subtitle: annualRolloverBreakdown
+                      .map((b) => `${b.name} ${fmt(toMinor(b.amount, currency), currency)}`)
+                      .join(" · "),
+                    x: col1X + nodeW / 2,
+                    y: annualCol1Y + annualCol1H / 2,
+                  });
+                }}
+              >
+                <rect x={col1X} y={annualCol1Y} width={nodeW} height={annualCol1H} rx={4} fill="#06b6d4" />
+                <text x={col1X + nodeW / 2} y={annualCol1Y + annualCol1H + 16} textAnchor="middle" fill="#67e8f9" fontSize={11.5} fontWeight={700}>
+                  {`各類年預算動用 ${fmt(toMinor(annualRolloverSpentMajor, currency), currency)}`}
                 </text>
               </g>
             )}
 
             {/* Col 2 Nodes: Major Category Budget Ghost Containers with Water-Fill Actual Bar */}
-            {catLayout.map(({ group, nodeY, nodeH, fillH, budgetLineY, expandToCol3 }) => {
+            {catLayout.map(({
+              group,
+              nodeY,
+              nodeH,
+              fillH,
+              expectedFillH,
+              annualRolloverFillH,
+              unexpectedFillH,
+              annualRolloverPart,
+              unexpectedPart,
+              budgetLineY,
+              expandToCol3,
+            }) => {
               const isHovered = hoveredGroupIdx === group.gIdx;
               const isDimmed = hoveredGroupIdx !== null && !isHovered;
               const midY = nodeY + nodeH / 2;
@@ -1005,8 +1125,10 @@ export function HierarchyPieChart({
               const isUnspent = group.parentTotal <= 0;
               const bgtPct = hasBgt ? (group.parentTotal / group.budgetMajor) * 100 : 0;
               const isOverBgt = hasBgt && group.parentTotal > group.budgetMajor;
+              const isTrueOverAnnual = hasBgt && unexpectedPart > 0;
+              const isAnnualCovered = hasBgt && annualRolloverPart > 0 && !isTrueOverAnnual;
               const salaryPct = effectiveIncomeMajor > 0 ? (group.parentTotal / effectiveIncomeMajor) * 100 : 0;
-              const barColor = isOverBgt ? "#ef4444" : group.color;
+              const barColor = isTrueOverAnnual ? "#ef4444" : isAnnualCovered ? "#06b6d4" : group.color;
 
               return (
                 <g
@@ -1055,16 +1177,38 @@ export function HierarchyPieChart({
                         strokeWidth={1.5}
                         strokeDasharray={isUnspent ? "3 2" : "none"}
                       />
-                      {/* Inner Water-Fill Bar (Actual Spent) */}
-                      {fillH > 0 && (
+                      {/* Inner Water-Fill Bar (Actual Spent: Monthly + Cyan Annual Rollover + Red True Over) */}
+                      {expectedFillH > 0 && (
                         <rect
                           x={col2X + 1.5}
                           y={nodeY + 1.5}
                           width={col2NodeW - 3}
-                          height={Math.max(2, fillH - 3)}
+                          height={Math.max(2, expectedFillH - (annualRolloverFillH > 0 || unexpectedFillH > 0 ? 1.5 : 3))}
                           rx={2.5}
-                          fill={barColor}
+                          fill={group.color}
                           fillOpacity={0.92}
+                        />
+                      )}
+                      {annualRolloverFillH > 0 && (
+                        <rect
+                          x={col2X + 1.5}
+                          y={nodeY + expectedFillH}
+                          width={col2NodeW - 3}
+                          height={Math.max(2, annualRolloverFillH - (unexpectedFillH > 0 ? 0 : 1.5))}
+                          rx={2}
+                          fill="#06b6d4"
+                          fillOpacity={0.95}
+                        />
+                      )}
+                      {unexpectedFillH > 0 && (
+                        <rect
+                          x={col2X + 1.5}
+                          y={nodeY + expectedFillH + annualRolloverFillH}
+                          width={col2NodeW - 3}
+                          height={Math.max(2, unexpectedFillH - 1.5)}
+                          rx={2}
+                          fill="#ef4444"
+                          fillOpacity={0.95}
                         />
                       )}
                       {/* 100% Budget Threshold Line when Overspent */}
@@ -1131,8 +1275,10 @@ export function HierarchyPieChart({
                           fill={
                             isUnspent
                               ? "none"
-                              : isOverBgt
+                              : isTrueOverAnnual
                               ? "#ef4444"
+                              : isAnnualCovered
+                              ? "#06b6d4"
                               : bgtPct >= 85
                               ? "#f59e0b"
                               : "#10b981"
@@ -1151,16 +1297,34 @@ export function HierarchyPieChart({
                         <tspan fill={isUnspent ? "#94a3b8" : "#f8fafc"} fontWeight={700}>
                           {group.parentName}
                         </tspan>
-                        <tspan fill={isOverBgt ? "#fca5a5" : isUnspent ? "#64748b" : "#cbd5e1"} fontFamily="monospace" fontWeight={600}>
+                        <tspan
+                          fill={
+                            isTrueOverAnnual
+                              ? "#fca5a5"
+                              : isAnnualCovered
+                              ? "#67e8f9"
+                              : isUnspent
+                              ? "#64748b"
+                              : "#cbd5e1"
+                          }
+                          fontFamily="monospace"
+                          fontWeight={600}
+                        >
                           {` · ${fmt(toMinor(group.parentTotal, currency), currency)}`}
                         </tspan>
                         {hasBgt ? (
-                          <tspan fill={isOverBgt ? "#f87171" : "#94a3b8"} fontFamily="monospace" fontWeight={500}>
-                            {` / ${fmt(toMinor(group.budgetMajor, currency), currency)} (${bgtPct.toFixed(0)}%)`}
-                          </tspan>
+                          isAnnualCovered ? (
+                            <tspan fill="#22d3ee" fontFamily="monospace" fontWeight={500}>
+                              {` / 月 ${fmt(toMinor(group.budgetMajor, currency), currency)} (+年預算 ${fmt(toMinor(annualRolloverPart, currency), currency)} · 年餘 ${fmt(toMinor(group.annualRemainingAfterMajor, currency), currency)})`}
+                            </tspan>
+                          ) : (
+                            <tspan fill={isTrueOverAnnual ? "#f87171" : "#94a3b8"} fontFamily="monospace" fontWeight={500}>
+                              {` / ${fmt(toMinor(group.budgetMajor, currency), currency)} (${bgtPct.toFixed(0)}%)`}
+                            </tspan>
+                          )
                         ) : (
-                          <tspan fill="#94a3b8" fontFamily="monospace" fontWeight={500}>
-                            {` (${group.pct.toFixed(1)}%)`}
+                          <tspan fill="#fdba74" fontFamily="monospace" fontWeight={600}>
+                            {useBudgetSplit ? ` [非預期 · 占薪 ${salaryPct.toFixed(1)}%]` : ` (${group.pct.toFixed(1)}%)`}
                           </tspan>
                         )}
                       </text>
@@ -1254,394 +1418,32 @@ export function HierarchyPieChart({
             )}
           </svg>
 
-          {/* Compact Option-1 Legend */}
-          {totalBudgetMajor > 0 && (
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "flex-end",
-                alignItems: "center",
-                gap: 14,
-                marginTop: 6,
-                fontSize: 11.5,
-                color: "var(--muted)",
-              }}
-            >
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                <span style={{ width: 10, height: 10, borderRadius: 2.5, background: "#22c55e", display: "inline-block" }} />
-                實心水位 ＝ 已發生實支
-              </span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                <span style={{ width: 10, height: 10, borderRadius: 2.5, border: "1.5px dashed #818cf8", display: "inline-block" }} />
-                外框容器 ＝ 每月預算上限
-              </span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                <span style={{ width: 12, height: 2, background: "#ffffff", display: "inline-block" }} />
-                白線 ＝ 100% 超支警戒線
-              </span>
-            </div>
-          )}
-
-          {/* Floating Pill Tooltip */}
-          {hoveredFlow && (
-            <div
-              style={{
-                position: "absolute",
-                left: `${Math.min(78, Math.max(22, (hoveredFlow.x / W) * 100))}%`,
-                top: `${Math.min(85, Math.max(12, (hoveredFlow.y / H) * 100))}%`,
-                transform: "translate(-50%, -50%)",
-                background: "rgba(24, 28, 38, 0.96)",
-                backdropFilter: "blur(8px)",
-                border: "1px solid rgba(255, 255, 255, 0.16)",
-                boxShadow: "0 10px 28px rgba(0, 0, 0, 0.65)",
-                borderRadius: 12,
-                padding: "10px 16px",
-                pointerEvents: "none",
-                zIndex: 20,
-                whiteSpace: "nowrap",
-              }}
-            >
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#f8fafc", display: "flex", alignItems: "center", gap: 8 }}>
-                <span>{hoveredFlow.title}:</span>
-                <span style={{ fontFamily: "monospace", fontSize: 14 }}>
-                  {fmt(toMinor(hoveredFlow.amountMajor, currency), currency)}
-                </span>
-                {hoveredFlow.pct !== undefined && (
-                  <span style={{ fontSize: 12, color: "#34d399" }}>
-                    (占支出 {hoveredFlow.pct.toFixed(1)}%
-                    {hoveredFlow.salaryPct !== undefined ? ` · 占薪資 ${hoveredFlow.salaryPct.toFixed(1)}%` : ""})
-                  </span>
-                )}
-              </div>
-
-              {hoveredFlow.budgetMajor !== undefined && hoveredFlow.budgetMajor > 0 && (
-                <div
-                  style={{
-                    fontSize: 12,
-                    fontFamily: "monospace",
-                    marginTop: 4,
-                    paddingTop: 4,
-                    borderTop: "1px dashed rgba(255,255,255,0.12)",
-                    color: hoveredFlow.amountMajor > hoveredFlow.budgetMajor ? "#fca5a5" : "#6ee7b7",
-                  }}
-                >
-                  每月預算: {fmt(toMinor(hoveredFlow.budgetMajor, currency), currency)} ·{" "}
-                  {hoveredFlow.amountMajor > hoveredFlow.budgetMajor
-                    ? `● 超支 ${fmt(toMinor(hoveredFlow.amountMajor - hoveredFlow.budgetMajor, currency), currency)} (${((hoveredFlow.amountMajor / hoveredFlow.budgetMajor) * 100).toFixed(0)}%)`
-                    : `● 尚餘 ${fmt(toMinor(hoveredFlow.budgetMajor - hoveredFlow.amountMajor, currency), currency)} (${((hoveredFlow.amountMajor / hoveredFlow.budgetMajor) * 100).toFixed(0)}%)`}
-                </div>
-              )}
-
-              {hoveredFlow.subtitle && (
-                <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 4 }}>
-                  {hoveredFlow.subtitle}
-                </div>
-              )}
-            </div>
-          )}
+          <PieChartSankeyLegendAndTooltip
+            totalBudgetMajor={totalBudgetMajor}
+            hoveredFlow={hoveredFlow}
+            currency={currency}
+            svgWidth={W}
+            svgHeight={H}
+          />
         </div>
       </div>
 
       {/* Unified Major Category Breakdown Cards Grid */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
-          gap: 12,
-          alignContent: "start",
-        }}
-      >
-        {groups.map((g) => {
-          const isParentHovered = hoveredGroupIdx === g.gIdx;
-          const isExpanded = expandedParents[g.parentName] ?? false;
-          const hasBgt = g.budgetMajor > 0;
-          const bgtUsagePct = hasBgt ? (g.parentTotal / g.budgetMajor) * 100 : 0;
-          const isOver = hasBgt && g.parentTotal > g.budgetMajor;
-          const isEditingThis = editingBudgetCatId && editingBudgetCatId === g.targetCategoryId;
-
-          return (
-            <div
-              key={g.parentName}
-              style={{
-                border: isParentHovered
-                  ? `1px solid ${g.color}`
-                  : isOver
-                  ? "1px solid rgba(239, 68, 68, 0.35)"
-                  : "1px solid var(--border)",
-                borderRadius: 10,
-                background: isParentHovered ? "rgba(255,255,255,0.05)" : "var(--surface)",
-                transition: "all 0.15s ease",
-                display: "flex",
-                flexDirection: "column",
-                overflow: "hidden",
-              }}
-              onMouseEnter={() => setHoveredGroupIdx(g.gIdx)}
-              onMouseLeave={() => setHoveredGroupIdx(null)}
-            >
-              {/* Card Header */}
-              <div
-                style={{
-                  padding: "10px 14px",
-                  cursor: "pointer",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                }}
-                onClick={() => {
-                  if (g.items.length > 1) {
-                    toggleExpand(g.parentName);
-                  } else {
-                    handleCategoryClick(g);
-                  }
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      minWidth: 0,
-                      overflow: "hidden",
-                    }}
-                    onClick={(e) => {
-                      if (onSelectCategory) {
-                        e.stopPropagation();
-                        handleCategoryClick(g);
-                      }
-                    }}
-                    title={onSelectCategory ? `點擊查看「${g.parentName}」交易明細` : undefined}
-                  >
-                    <span style={{ width: 10, height: 10, borderRadius: 3, background: g.color, flexShrink: 0 }} />
-                    <strong style={{ fontSize: 13.5, color: "var(--fg)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      <span style={{ color: "#38bdf8", fontFamily: "monospace", marginRight: 5 }}>
-                        {effectiveIncomeMajor > 0 ? ((g.parentTotal / effectiveIncomeMajor) * 100).toFixed(1) : "0.0"}%
-                      </span>
-                      {g.parentName}
-                    </strong>
-                  </div>
-
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-                    <strong style={{ fontSize: 13, color: isOver ? "#f87171" : "var(--expense)", fontFamily: "monospace", whiteSpace: "nowrap" }}>
-                      {fmt(toMinor(g.parentTotal, currency), currency)}
-                    </strong>
-                    <span
-                      style={{ fontSize: 11.5, fontWeight: 700, color: g.color, minWidth: 38, textAlign: "right", whiteSpace: "nowrap" }}
-                      title={`占當月總支出 ${g.pct.toFixed(1)}%`}
-                    >
-                      {g.pct.toFixed(1)}%
-                    </span>
-                    {g.items.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleExpand(g.parentName);
-                        }}
-                        style={{
-                          background: "none",
-                          border: "none",
-                          padding: "2px 4px",
-                          cursor: "pointer",
-                          color: "var(--muted)",
-                          fontSize: 10,
-                        }}
-                        title={isExpanded ? "收合細項" : "展開細項"}
-                      >
-                        {isExpanded ? "▲" : "▼"}
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Budget Comparison Row & Inline Quick Editor */}
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    fontSize: 11,
-                    color: "var(--muted)",
-                  }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {isEditingThis ? (
-                    <div style={{ display: "flex", alignItems: "center", gap: 4, width: "100%" }}>
-                      <span>預算 $</span>
-                      <input
-                        type="number"
-                        value={budgetDraft}
-                        onChange={(e) => setBudgetDraft(e.target.value)}
-                        onKeyDown={async (e) => {
-                          if (e.key === "Enter" && g.targetCategoryId) {
-                            await setBudgetMutation.mutateAsync({
-                              categoryId: g.targetCategoryId,
-                              amount: String(Math.max(0, Math.round(Number(budgetDraft) || 0))),
-                            });
-                          } else if (e.key === "Escape") {
-                            setEditingBudgetCatId(null);
-                          }
-                        }}
-                        autoFocus
-                        style={{
-                          flex: 1,
-                          padding: "2px 6px",
-                          fontSize: 11.5,
-                          fontFamily: "monospace",
-                          borderRadius: 4,
-                          background: "rgba(0,0,0,0.5)",
-                          border: "1px solid var(--accent)",
-                          color: "var(--fg)",
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="btn"
-                        style={{ padding: "2px 6px", fontSize: 10.5 }}
-                        onClick={async () => {
-                          if (g.targetCategoryId) {
-                            await setBudgetMutation.mutateAsync({
-                              categoryId: g.targetCategoryId,
-                              amount: String(Math.max(0, Math.round(Number(budgetDraft) || 0))),
-                            });
-                          }
-                        }}
-                      >
-                        存
-                      </button>
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        style={{ padding: "2px 5px", fontSize: 10.5 }}
-                        onClick={() => setEditingBudgetCatId(null)}
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <span style={{ fontFamily: "monospace" }}>
-                        預算:{" "}
-                        {hasBgt ? (
-                          <strong style={{ color: isOver ? "#fca5a5" : "#cbd5e1" }}>
-                            {fmt(toMinor(g.budgetMajor, currency), currency)} ({bgtUsagePct.toFixed(0)}%)
-                          </strong>
-                        ) : (
-                          "未設定"
-                        )}
-                      </span>
-                      {g.targetCategoryId && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingBudgetCatId(g.targetCategoryId!);
-                            setBudgetDraft(String(Math.round(g.budgetMajor)));
-                          }}
-                          style={{
-                            background: "none",
-                            border: "none",
-                            color: "#a5b4fc",
-                            cursor: "pointer",
-                            fontSize: 11,
-                            padding: "1px 4px",
-                          }}
-                          title="快速修改此大類每月預算"
-                        >
-                          改預算
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-
-                {/* Progress Bar */}
-                <div style={{ height: 4, width: "100%", background: "rgba(255,255,255,0.06)", borderRadius: 2, overflow: "hidden" }}>
-                  <div
-                    style={{
-                      height: "100%",
-                      width: `${Math.min(100, hasBgt ? bgtUsagePct : g.pct)}%`,
-                      background: hasBgt
-                        ? isOver
-                          ? "#ef4444"
-                          : bgtUsagePct >= 85
-                          ? "#f59e0b"
-                          : "#10b981"
-                        : g.color,
-                      transition: "width 0.3s ease",
-                    }}
-                  />
-                </div>
-              </div>
-
-              {/* Sub-items List */}
-              {isExpanded && g.items.length > 0 && (
-                <div
-                  style={{
-                    padding: "8px 12px 10px",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 4,
-                    background: "rgba(0,0,0,0.2)",
-                    borderTop: "1px solid rgba(255,255,255,0.04)",
-                  }}
-                >
-                  {g.items.map((sub) => {
-                    const isSubHovered = hoveredSubKey === sub.key;
-                    const subHasBgt = sub.budgetMajor > 0;
-                    const subBgtPct = subHasBgt ? (sub.numVal / sub.budgetMajor) * 100 : 0;
-                    const subOver = subHasBgt && sub.numVal > sub.budgetMajor;
-
-                    return (
-                      <div
-                        key={sub.name}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          padding: "5px 8px",
-                          borderRadius: 6,
-                          background: isSubHovered ? "rgba(255,255,255,0.08)" : "transparent",
-                          cursor: onSelectCategory ? "pointer" : "default",
-                        }}
-                        onClick={(e) => {
-                          if (onSelectCategory) {
-                            e.stopPropagation();
-                            handleSubCategoryClick(g, sub);
-                          }
-                        }}
-                        onMouseEnter={() => {
-                          setHoveredGroupIdx(g.gIdx);
-                          setHoveredSubKey(sub.key);
-                        }}
-                        onMouseLeave={() => {
-                          setHoveredGroupIdx(null);
-                          setHoveredSubKey(null);
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: 7, overflow: "hidden" }}>
-                          <span style={{ width: 6, height: 6, borderRadius: "50%", background: sub.color, flexShrink: 0 }} />
-                          <span style={{ fontSize: 12, color: isSubHovered ? "var(--fg)" : "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {sub.name}
-                          </span>
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0, fontFamily: "monospace" }}>
-                          <span style={{ fontSize: 12, color: subOver ? "#fca5a5" : "var(--fg)" }}>
-                            {fmt(toMinor(sub.numVal, currency), currency)}
-                          </span>
-                          <span style={{ fontSize: 11, color: subHasBgt ? (subOver ? "#f87171" : "#6ee7b7") : "var(--muted)", minWidth: 38, textAlign: "right" }}>
-                            ({subHasBgt ? `${subBgtPct.toFixed(0)}%` : `${sub.subPctOfParent.toFixed(0)}%`})
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+      <PieChartBreakdownGrid
+        groups={groups}
+        currency={currency}
+        selectedMonth={selectedMonth}
+        effectiveIncomeMajor={effectiveIncomeMajor}
+        expandedParents={expandedParents}
+        hoveredGroupIdx={hoveredGroupIdx}
+        hoveredSubKey={hoveredSubKey}
+        hasOnSelectCategory={Boolean(onSelectCategory)}
+        onToggleExpand={toggleExpand}
+        onHoverGroup={setHoveredGroupIdx}
+        onHoverSub={setHoveredSubKey}
+        onSelectCategoryGroup={handleCategoryClick}
+        onSelectSubCategory={handleSubCategoryClick}
+      />
     </div>
   );
 }

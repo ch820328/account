@@ -5,7 +5,7 @@ import { AccountOptions } from "@/components/AccountOptions";
 import { CategoryOptions } from "@/components/CategoryOptions";
 import { QuickButtonsBar } from "@/components/QuickButtonsBar";
 import { useAuthGuard } from "@/lib/use-auth-guard";
-import { todayIso } from "@/lib/labels";
+import { offsetMonthKey, todayAccountingYearMonth, todayIso } from "@/lib/labels";
 import { trpc } from "@/lib/trpc";
 import { useSearchParams } from "next/navigation";
 import { fmt } from "@/lib/format";
@@ -17,6 +17,10 @@ import { BulkActionBar, ExportDataButtons } from "@/components/transactions/Bulk
 
 const ImportCsvModal = dynamic(
   () => import("@/components/ImportCsvModal").then((m) => m.ImportCsvModal),
+  { ssr: false },
+);
+const EinvoiceImportModal = dynamic(
+  () => import("@/components/EinvoiceImportModal").then((m) => m.EinvoiceImportModal),
   { ssr: false },
 );
 const CreditTransactionModal = dynamic(
@@ -61,6 +65,7 @@ function TransactionsInner() {
   const [month, setMonth] = useState(initialMonth);
   const [search, setSearch] = useState("");
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [einvoiceModalOpen, setEinvoiceModalOpen] = useState(false);
   const [creditModalOpen, setCreditModalOpen] = useState(false);
   const [bulkMode, setBulkMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -88,6 +93,9 @@ function TransactionsInner() {
 
   const accounts = trpc.accounts.list.useQuery(undefined, { enabled: ready });
   const categories = trpc.categories.list.useQuery(undefined, { enabled: ready });
+  const assumptionsQuery = trpc.budgets.getCompensationAssumptions.useQuery(undefined, { enabled: ready });
+  const paydayDay = assumptionsQuery.data?.paydayDay ?? 25;
+  const currentAcctMonth = useMemo(() => todayAccountingYearMonth(paydayDay), [paydayDay]);
   const tagsQuery = trpc.tags.list.useQuery(undefined, { enabled: ready });
   const upcoming = trpc.transactions.upcoming.useQuery(undefined, { enabled: ready });
   const utils = trpc.useUtils();
@@ -154,18 +162,18 @@ function TransactionsInner() {
     enabled: ready && viewMode === "split",
   });
 
-  // Default to first credit card if none selected
+  // Default to first credit card if none selected (unless caller explicitly requested multi-card filter via `?account=id1,id2`)
+  const hasMultiCardParam = initialAccount.includes(",");
   useEffect(() => {
-    if (!creditCardId && creditAccounts.length > 0 && creditAccounts[0]?.id) {
+    if (!hasMultiCardParam && !creditCardId && creditAccounts.length > 0 && creditAccounts[0]?.id) {
       setCreditCardId(creditAccounts[0].id);
     }
-  }, [creditAccounts, creditCardId]);
+  }, [hasMultiCardParam, creditAccounts, creditCardId]);
 
   // Query 3: Split view - Right Panel (Credit Card Expenses) - Show all without pagination
   const creditFilters = useMemo(
     () => ({
       limit: 1000,
-      type: "expense" as const,
       accountIds: creditCardId ? [creditCardId] : undefined,
       accountTypes: creditCardId ? undefined : (["credit"] as Array<"credit">),
       categoryId: categoryId || undefined,
@@ -179,11 +187,10 @@ function TransactionsInner() {
     enabled: ready && viewMode === "split",
   });
 
-  // Query 4: All credit cards expenses across the month (for grand total 加總 and per-card amounts)
+  // Query 4: All credit cards expenses & refunds across the month (for grand total 加總 and per-card amounts)
   const allCreditList = trpc.transactions.list.useQuery(
     {
       limit: 1000,
-      type: "expense",
       accountTypes: ["credit"],
       categoryId: categoryId || undefined,
       month: month || undefined,
@@ -218,13 +225,12 @@ function TransactionsInner() {
     });
   }, [upcoming.data, creditAccounts, month]);
 
-  // Selected card expense calculations (actual + upcoming)
+  // Selected card net expense calculations (charges minus refunds)
   const actualCreditExpenseMinor = useMemo(() => {
     if (!creditList.data?.items) return 0n;
     return creditList.data.items.reduce((acc, t) => {
-      if (t.type === "expense") {
-        return acc + BigInt(t.amountMinor);
-      }
+      if (t.type === "expense") return acc + BigInt(t.amountMinor);
+      if (t.type === "income") return acc - BigInt(t.amountMinor);
       return acc;
     }, 0n);
   }, [creditList.data?.items]);
@@ -240,13 +246,12 @@ function TransactionsInner() {
 
   const totalCreditExposureMinor = actualCreditExpenseMinor + upcomingCreditExpenseMinor;
 
-  // Grand total calculations for ALL credit cards (信用卡支出加總)
+  // Grand total calculations for ALL credit cards (信用卡淨支出加總，自動扣除退刷)
   const allCardsActualExpenseMinor = useMemo(() => {
     if (!allCreditList.data?.items) return 0n;
     return allCreditList.data.items.reduce((acc, t) => {
-      if (t.type === "expense") {
-        return acc + BigInt(t.amountMinor);
-      }
+      if (t.type === "expense") return acc + BigInt(t.amountMinor);
+      if (t.type === "income") return acc - BigInt(t.amountMinor);
       return acc;
     }, 0n);
   }, [allCreditList.data?.items]);
@@ -262,13 +267,16 @@ function TransactionsInner() {
 
   const allCardsTotalExposureMinor = allCardsActualExpenseMinor + allCardsUpcomingExpenseMinor;
 
-  // Map of cardId -> total actual expense
+  // Map of cardId -> net actual expense (charges minus refunds)
   const cardTotalsMap = useMemo(() => {
     const map: Record<string, bigint> = {};
     if (allCreditList.data?.items) {
       for (const t of allCreditList.data.items) {
-        if (t.type === "expense" && t.accountId) {
+        if (!t.accountId) continue;
+        if (t.type === "expense") {
           map[t.accountId] = (map[t.accountId] || 0n) + BigInt(t.amountMinor);
+        } else if (t.type === "income") {
+          map[t.accountId] = (map[t.accountId] || 0n) - BigInt(t.amountMinor);
         }
       }
     }
@@ -285,19 +293,17 @@ function TransactionsInner() {
 
   const monthOptions = useMemo(() => {
     const options: { value: string; label: string }[] = [];
-    const now = new Date();
-    for (let i = 0; i < 36; i++) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, "0");
-      const val = `${y}-${m}`;
-      let label = `${y} 年 ${m} 月`;
+    for (let i = -3; i < 36; i++) {
+      const val = offsetMonthKey(currentAcctMonth, -i);
+      const [yStr, mStr] = val.split("-");
+      let label = `${yStr} 年 ${mStr} 月`;
       if (i === 0) label += " (本月)";
       else if (i === 1) label += " (上月)";
+      else if (i < 0) label += " (未來/預排)";
       options.push({ value: val, label });
     }
     return options;
-  }, []);
+  }, [currentAcctMonth]);
 
   const resetAllPages = () => {
     setSingleCursorStack([null]);
@@ -341,6 +347,20 @@ function TransactionsInner() {
           </div>
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
             <ExportDataButtons month={month || undefined} type={type || undefined} />
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => setEinvoiceModalOpen(true)}
+              style={{
+                fontSize: 13,
+                padding: "8px 14px",
+                border: "1px solid rgba(16, 185, 129, 0.4)",
+                color: "#6ee7b7",
+                background: "rgba(16, 185, 129, 0.08)",
+              }}
+            >
+              🧾 載具發票匯入 / 配對
+            </button>
             <button
               type="button"
               className="btn"
@@ -970,6 +990,17 @@ function TransactionsInner() {
             await invalidateAll();
           }}
           accounts={allAccounts}
+        />
+
+        {/* E-Invoice Carrier Import & Mapping Modal */}
+        <EinvoiceImportModal
+          open={einvoiceModalOpen}
+          onClose={() => setEinvoiceModalOpen(false)}
+          accounts={allAccounts}
+          categories={categories.data ?? []}
+          onUpdated={async () => {
+            await invalidateAll();
+          }}
         />
 
         {/* Manual Credit Transaction & Installment Modal */}

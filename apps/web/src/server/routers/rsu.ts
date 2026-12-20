@@ -6,7 +6,7 @@ import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 
 const quantity = z.string().regex(/^\d+(\.\d+)?$/, "數量格式不正確");
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+import { isoDateSchema as isoDate } from "./shared";
 
 export const rsuRouter = router({
   list: protectedProcedure.query(async ({ ctx }) => {
@@ -257,6 +257,15 @@ export const rsuRouter = router({
         .limit(1);
       if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 GSU" });
 
+      if (input.brokerAccountId) {
+        const [acct] = await ctx.db
+          .select({ id: accounts.id })
+          .from(accounts)
+          .where(and(eq(accounts.id, input.brokerAccountId), eq(accounts.userId, ctx.user.id)))
+          .limit(1);
+        if (!acct) throw new TRPCError({ code: "NOT_FOUND", message: "找不到證券帳戶" });
+      }
+
       const vests = await ctx.db
         .select()
         .from(rsuVests)
@@ -385,7 +394,7 @@ export const rsuRouter = router({
       const [grant] = await ctx.db
         .select()
         .from(rsuGrants)
-        .where(eq(rsuGrants.id, vest.grantId))
+        .where(and(eq(rsuGrants.id, vest.grantId), eq(rsuGrants.userId, ctx.user.id)))
         .limit(1);
       if (!grant) throw new TRPCError({ code: "NOT_FOUND", message: "找不到授與紀錄" });
 
@@ -407,6 +416,17 @@ export const rsuRouter = router({
 
       const proceeds = input.receivedAmount ? Number(input.receivedAmount) : (Number(input.soldPrice) * sellQty - Number(input.soldFee || 0));
       const cashAcctId = input.receivedAccountId || grant.brokerAccountId;
+      if (!cashAcctId) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "請指定賣出入帳帳戶" });
+      }
+      const [recvAcct] = await ctx.db
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(and(eq(accounts.id, cashAcctId), eq(accounts.userId, ctx.user.id)))
+        .limit(1);
+      if (!recvAcct) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "找不到入帳帳戶" });
+      }
 
       return ctx.db.transaction(async (tx) => {
         await tx.insert(rsuSells).values({
@@ -417,7 +437,7 @@ export const rsuRouter = router({
           soldPrice: input.soldPrice,
           soldFee: input.soldFee || "0",
           receivedAmount: String(proceeds),
-          receivedAccountId: cashAcctId || vest.id, // Fallback if no account
+          receivedAccountId: cashAcctId,
         });
 
         const isFullySold = (totalSold + sellQty) >= (netQty - 0.0001);
@@ -471,6 +491,13 @@ export const rsuRouter = router({
         .where(eq(rsuVests.id, input.vestId))
         .limit(1);
       if (!vest) throw new TRPCError({ code: "NOT_FOUND", message: "找不到 GSU 領取紀錄" });
+
+      const [grant] = await ctx.db
+        .select({ id: rsuGrants.id })
+        .from(rsuGrants)
+        .where(and(eq(rsuGrants.id, vest.grantId), eq(rsuGrants.userId, ctx.user.id)))
+        .limit(1);
+      if (!grant) throw new TRPCError({ code: "NOT_FOUND", message: "找不到授與紀錄" });
 
       await ctx.db.transaction(async (tx) => {
         const nextStatus = input.status ?? (input.vestPrice ? "vested" : vest.status);
@@ -528,7 +555,7 @@ export const rsuRouter = router({
 
       await ctx.db.transaction(async (tx) => {
         for (const v of input.vests) {
-          const updateData: any = {};
+          const updateData: Partial<typeof rsuVests.$inferInsert> = {};
           if (v.vestDate !== undefined) updateData.vestDate = v.vestDate;
           if (v.quantity !== undefined) updateData.quantity = v.quantity;
           if (v.vestPrice !== undefined) updateData.vestPrice = v.vestPrice;
@@ -570,8 +597,21 @@ export const rsuRouter = router({
           headers: { "User-Agent": "Mozilla/5.0" },
         });
         if (!res.ok) return { symbol: rawSym, price: null };
-        const data = (await res.json()) as any;
-        const price = data.chart?.result?.[0]?.meta?.regularMarketPrice;
+        const yahooChartSchema = z.object({
+          chart: z
+            .object({
+              result: z
+                .array(
+                  z.object({
+                    meta: z.object({ regularMarketPrice: z.number().optional() }).optional(),
+                  }),
+                )
+                .optional(),
+            })
+            .optional(),
+        });
+        const parsed = yahooChartSchema.safeParse(await res.json());
+        const price = parsed.success ? parsed.data.chart?.result?.[0]?.meta?.regularMarketPrice : undefined;
         return { symbol: rawSym, price: price != null ? Number(price) : null };
       } catch {
         return { symbol: rawSym, price: null };

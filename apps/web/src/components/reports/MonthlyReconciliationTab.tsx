@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { fmt } from "@/lib/format";
 import { currencyExponent } from "@acc/money";
@@ -10,8 +10,8 @@ import { SkeletonList } from "@/components/Skeleton";
 import { CategoryPickerModal } from "@/components/CategoryPickerModal";
 import { EditTransactionModal } from "@/components/credit/EditCreditTransactionModal";
 import type { TransactionRow } from "@/components/TransactionList";
-import { getCategoryFullName } from "@/lib/categories";
-import { transactionSourceLabel } from "@/lib/labels";
+import { getCategoryFullName, getParentCategoryName } from "@/lib/categories";
+import { formatAccountingMonthRange, transactionSourceLabel } from "@/lib/labels";
 import { niceConfirm } from "@/lib/confirm";
 import { partitionRefundedCreditPairs } from "@/lib/credit-refunds";
 import {
@@ -27,6 +27,7 @@ interface MonthlyReconciliationTabProps {
   selectedMonth: string; // YYYY-MM
   onChangeMonth: (month: string) => void;
   baseCurrency?: string;
+  paydayDay?: number;
 }
 
 type TypeFilter = ReconTypeFilter;
@@ -35,6 +36,7 @@ export function MonthlyReconciliationTab({
   selectedMonth,
   onChangeMonth,
   baseCurrency = "TWD",
+  paydayDay = 25,
 }: MonthlyReconciliationTabProps) {
   const utils = trpc.useUtils();
 
@@ -108,7 +110,7 @@ export function MonthlyReconciliationTab({
     },
   });
 
-  const allCategories = categoriesQuery.data ?? [];
+  const allCategories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
   const base = breakdownQuery.data?.baseCurrency ?? baseCurrency;
 
   const fxRatesMap = useMemo(() => {
@@ -119,21 +121,25 @@ export function MonthlyReconciliationTab({
     return map;
   }, [fxRatesQuery.data?.rates]);
 
-  const toBaseMinor = (minor: bigint, currency: string): bigint => {
-    const cur = (currency || base).toUpperCase();
-    if (cur === base.toUpperCase()) return minor;
-    const rate = fxRatesMap.get(cur);
-    if (!rate) return minor;
-    return BigInt(Math.round(Number(minor) * rate));
-  };
+  const toBaseMinor = useCallback(
+    (minor: bigint, currency: string): bigint => {
+      const cur = (currency || base).toUpperCase();
+      if (cur === base.toUpperCase()) return minor;
+      const rate = fxRatesMap.get(cur);
+      if (!rate) return minor;
+      const srcExp = currencyExponent(cur);
+      const dstExp = currencyExponent(base);
+      const major = Number(minor) / 10 ** srcExp;
+      return BigInt(Math.round(major * rate * 10 ** dstExp));
+    },
+    [base, fxRatesMap],
+  );
 
-  // Map categoryId -> root parent category name
+  // Map categoryId -> top-level root parent category name (supports arbitrary nesting depth)
   const rootParentNameByCatId = useMemo(() => {
-    const byId = new Map(allCategories.map((c) => [c.id, c]));
     const out = new Map<string, string>();
     for (const c of allCategories) {
-      const parent = c.parentId ? byId.get(c.parentId) : c;
-      out.set(c.id, parent?.name ?? c.name);
+      out.set(c.id, getParentCategoryName(c.id, allCategories));
     }
     return out;
   }, [allCategories]);
@@ -148,7 +154,7 @@ export function MonthlyReconciliationTab({
   }, [confirmationsQuery.data]);
   const isCurrentMonthConfirmed = confirmedMonthsSet.has(selectedMonth);
 
-  const rawItems = txsQuery.data?.items ?? [];
+  const rawItems = useMemo(() => txsQuery.data?.items ?? [], [txsQuery.data?.items]);
 
   // Identify refunded credit card pairs so reconciliation clearly flags them ($0 net)
   const { refundedExpenseIds, matchedRefundIds, refundedPairs } = useMemo(
@@ -275,7 +281,7 @@ export function MonthlyReconciliationTab({
       if (a.accountType !== "credit" && b.accountType === "credit") return 1;
       return b.txCount - a.txCount;
     });
-  }, [rawItems, refundedExpenseIds, fxRatesMap, base]);
+  }, [rawItems, refundedExpenseIds, toBaseMinor]);
 
   // Monthly budget vs actual by parent category
   const categoryComparison = useMemo(() => {
@@ -352,8 +358,7 @@ export function MonthlyReconciliationTab({
     pairedLoanTransferIds,
     loanPairByExpenseId,
     allCategories,
-    fxRatesMap,
-    base,
+    toBaseMinor,
   ]);
 
   // Net subtotal of currently filtered ledger rows
@@ -374,7 +379,7 @@ export function MonthlyReconciliationTab({
       }
     }
     return { income, expense: expense > 0n ? expense : 0n, transfer };
-  }, [filteredItems, refundedExpenseIds, matchedRefundIds, fxRatesMap, base]);
+  }, [filteredItems, refundedExpenseIds, matchedRefundIds, toBaseMinor]);
 
   const incomeMinor = breakdownQuery.data?.incomeMinor ?? 0n;
   const expenseMinor = breakdownQuery.data?.expenseMinor ?? 0n;
@@ -479,6 +484,9 @@ export function MonthlyReconciliationTab({
                 }}
               >
                 {selectedYear} 年 {selectedMonthNum} 月
+                <span style={{ fontSize: 12, fontWeight: 600, color: "#94a3b8", marginLeft: 8 }}>
+                  ({formatAccountingMonthRange(selectedMonth, paydayDay)})
+                </span>
               </span>
               <button
                 type="button"

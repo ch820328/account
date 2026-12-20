@@ -1,4 +1,4 @@
-import { LOAN_LEDGER_KINDS, forecastSettings, loanLedgerEntries, transactions } from "@acc/db";
+import { accounts, LOAN_LEDGER_KINDS, forecastSettings, loanLedgerEntries, transactions } from "@acc/db";
 import { signedLedgerAmount } from "@acc/core";
 import { fromDecimal } from "@acc/money";
 import { TRPCError } from "@trpc/server";
@@ -6,8 +6,7 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 
-const decimal = z.string().regex(/^\d+(\.\d+)?$/, "金額格式不正確");
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+import { decimalSchema as decimal, isoDateSchema as isoDate } from "./shared";
 
 export const personalLoansRouter = router({
   /** Summary grouped by counterparty with net running balance. */
@@ -84,6 +83,13 @@ export const personalLoansRouter = router({
       let transactionId: string | undefined = undefined;
 
       if (input.accountId) {
+        const [acct] = await ctx.db
+          .select({ id: accounts.id })
+          .from(accounts)
+          .where(and(eq(accounts.id, input.accountId), eq(accounts.userId, ctx.user.id)))
+          .limit(1);
+        if (!acct) throw new TRPCError({ code: "NOT_FOUND", message: "找不到帳戶" });
+
         // Create transaction linked to the account
         const type = (input.kind === "lend" || input.kind === "repay") ? "expense" : "income";
         

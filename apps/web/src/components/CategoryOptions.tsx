@@ -1,11 +1,18 @@
 import React, { useMemo } from "react";
 
+export interface CategoryOptionItem {
+  id: string;
+  name: string;
+  kind?: string;
+  parentId?: string | null;
+}
+
 export function CategoryOptions({
   categories,
   kind,
   omitNone = false,
 }: {
-  categories: any[];
+  categories: CategoryOptionItem[];
   kind: string;
   omitNone?: boolean;
 }) {

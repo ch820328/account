@@ -1,6 +1,6 @@
 import { db } from "@acc/db";
 import { jobRuns } from "@acc/db";
-import { sql, desc, eq } from "drizzle-orm";
+import { sql, desc } from "drizzle-orm";
 
 /**
  * GET /api/health
@@ -31,15 +31,15 @@ export async function GET() {
         ranAt: jobRuns.ranAt,
       })
       .from(jobRuns)
-      .orderBy(desc(jobRuns.ranAt));
+      .orderBy(desc(jobRuns.ranAt))
+      .limit(50);
 
-    // Deduplicate: keep only the latest run per job name
-    const jobStatus: Record<string, { status: string; message: string | null; ranAt: string }> = {};
+    // Deduplicate: keep only the latest run per job name (omit raw error details from unauthenticated output)
+    const jobStatus: Record<string, { status: string; ranAt: string }> = {};
     for (const row of rows) {
       if (!jobStatus[row.name]) {
         jobStatus[row.name] = {
           status: row.status,
-          message: row.message ?? null,
           ranAt: row.ranAt instanceof Date ? row.ranAt.toISOString() : String(row.ranAt),
         };
       }
@@ -57,12 +57,11 @@ export async function GET() {
       },
       { status: 200 },
     );
-  } catch (err) {
+  } catch {
     return Response.json(
       {
         status: "error",
         db: "unreachable",
-        error: (err as Error).message,
         ts: new Date().toISOString(),
       },
       { status: 503 },

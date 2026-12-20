@@ -46,9 +46,14 @@ export function advanceRecurringDate(from: string, schedule: RecurringSchedule):
       d.setDate(Math.min(dom, lastDay));
       break;
     }
-    case "yearly":
+    case "yearly": {
+      const dom = d.getDate();
+      d.setDate(1);
       d.setFullYear(d.getFullYear() + interval);
+      const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+      d.setDate(Math.min(dom, lastDay));
       break;
+    }
   }
 
   return formatIsoDate(d);
@@ -61,10 +66,15 @@ export function initialNextRunDate(
 ): string {
   const anchor = parseIsoDate(anchorDate);
   if (schedule.frequency === "monthly" && schedule.dayOfMonth) {
-    const d = new Date(anchor.getFullYear(), anchor.getMonth(), schedule.dayOfMonth);
-    if (d < anchor) d.setMonth(d.getMonth() + 1);
-    const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-    d.setDate(Math.min(schedule.dayOfMonth, lastDay));
+    let targetYear = anchor.getFullYear();
+    let targetMonth = anchor.getMonth();
+    let lastDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+    let d = new Date(targetYear, targetMonth, Math.min(schedule.dayOfMonth, lastDay));
+    if (d < anchor) {
+      targetMonth += 1;
+      lastDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+      d = new Date(targetYear, targetMonth, Math.min(schedule.dayOfMonth, lastDay));
+    }
     return formatIsoDate(d);
   }
   if (schedule.frequency === "weekly" && schedule.weekday != null) {

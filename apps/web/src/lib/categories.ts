@@ -1,3 +1,11 @@
+import {
+  getPillarSortIndex as coreGetPillarSortIndex,
+  isOtherCategory,
+  stripCategoryIcon,
+} from "@acc/core/pillars";
+
+export { stripCategoryIcon, isOtherCategory };
+
 export type CategoryItem = {
   id: string;
   name: string;
@@ -123,18 +131,13 @@ export const FIXED_EXPENSE_PILLARS = [
 ];
 
 export function getPillarSortIndex(name: string): number {
-  if (name === "其他" || name.includes("其他")) return 900;
-  const idx = FIXED_EXPENSE_PILLARS.findIndex(
-    (p) => p === name || name.includes(p.replace(/^[^\s]+\s*/, ""))
-  );
-  return idx === -1 ? 999 : idx;
+  return coreGetPillarSortIndex(name);
 }
 
 export function isFixedPillar(c: { name: string; kind?: string; parentId?: string | null }): boolean {
   if (c.kind !== "expense" || c.parentId) return false;
-  return FIXED_EXPENSE_PILLARS.some(
-    (p) => p === c.name || c.name.includes(p.replace(/^[^\s]+\s*/, "")) || c.name === "其他" || c.name === "📦 其他"
-  );
+  const idx = coreGetPillarSortIndex(c.name);
+  return idx !== 500;
 }
 
 const RECENT_CATEGORIES_KEY = "acc_recent_category_ids";

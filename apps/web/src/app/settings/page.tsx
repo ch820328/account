@@ -5,6 +5,7 @@ import { niceConfirm } from "@/lib/confirm";
 import { fmt } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
 import { SkeletonList, SkeletonSettingsPage } from "@/components/Skeleton";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -21,14 +22,36 @@ export default function SettingsPage() {
 
   const [tokenName, setTokenName] = useState("");
   const [newlyCreatedToken, setNewlyCreatedToken] = useState<string | null>(null);
+  const [paydayNotice, setPaydayNotice] = useState<string | null>(null);
+  const [paydayError, setPaydayError] = useState<string | null>(null);
 
   const utils = trpc.useUtils();
   const enabled = !!session?.user;
+  const assumptions = trpc.budgets.getCompensationAssumptions.useQuery(undefined, { enabled });
   const jobs = trpc.security.jobRuns.useQuery(undefined, { enabled });
   const audit = trpc.security.auditLog.useQuery(undefined, { enabled });
   const radar = trpc.security.radarPreview.useQuery(undefined, { enabled });
   const tokens = trpc.security.listTokens.useQuery(undefined, { enabled });
   const trash = trpc.transactions.listTrash.useQuery(undefined, { enabled });
+
+  const setPaydayMutation = trpc.budgets.setPaydayDay.useMutation({
+    onSuccess: async (_data, vars) => {
+      setPaydayError(null);
+      await Promise.all([
+        utils.budgets.invalidate(),
+        utils.annualBudgets.invalidate(),
+        utils.transactions.invalidate(),
+        utils.accounts.invalidate(),
+        utils.netWorth.invalidate(),
+        utils.payroll.invalidate(),
+      ]);
+      setPaydayNotice(`已儲存發薪日為每月 ${vars.paydayDay} 號，所有月度／年度預算已同步切換`);
+      setTimeout(() => setPaydayNotice(null), 4000);
+    },
+    onError: (err) => {
+      setPaydayError(err.message || "更新發薪日失敗，請稍後再試");
+    },
+  });
 
   const markChanged = trpc.security.markPasswordChanged.useMutation({
     onSuccess: () => utils.security.status.invalidate(),
@@ -88,21 +111,26 @@ export default function SettingsPage() {
       return;
     }
     setSaving(true);
-    const res = await authClient.changePassword({
-      currentPassword: current,
-      newPassword: next,
-      revokeOtherSessions: true,
-    });
-    setSaving(false);
-    if (res.error) {
-      setError(res.error.message ?? "變更失敗，請確認目前密碼");
-      return;
+    try {
+      const res = await authClient.changePassword({
+        currentPassword: current,
+        newPassword: next,
+        revokeOtherSessions: true,
+      });
+      if (res.error) {
+        setError(res.error.message ?? "變更失敗，請確認目前密碼");
+        return;
+      }
+      setOk(true);
+      setCurrent("");
+      setNext("");
+      setConfirm("");
+      markChanged.mutate();
+    } catch {
+      setError("變更密碼失敗，請稍後再試");
+    } finally {
+      setSaving(false);
     }
-    setOk(true);
-    setCurrent("");
-    setNext("");
-    setConfirm("");
-    markChanged.mutate();
   }
 
   return (
@@ -111,6 +139,103 @@ export default function SettingsPage() {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
           <h2 style={{ marginTop: 0, marginBottom: 0 }}>設定與系統安全</h2>
           <ExportDataButtons />
+        </div>
+
+        {/* Consolidated Tool & Secondary Pages Hub */}
+        <div className="section-title">進階功能與管理工具</div>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))",
+            gap: 10,
+            marginBottom: 18,
+          }}
+        >
+          {[
+            { href: "/categories", icon: "🏷️", label: "分類與自動規則", desc: "管理大類、子分類與關鍵字自動分類" },
+            { href: "/accounts?tab=networth", icon: "📈", label: "資產組合與淨值", desc: "淨資產走勢圖與資產負債配置" },
+            { href: "/accounts?tab=lending", icon: "🤝", label: "借貸管理", desc: "追蹤房貸與親友個人借貸紀錄" },
+            { href: "/reports?tab=audit", icon: "🔎", label: "查帳稽核", desc: "進階篩選、檢查異常與重複交易" },
+            { href: "/einvoices?tab=attachments", icon: "📎", label: "單據管理", desc: "集中瀏覽所有上傳的發票與單據附件" },
+          ].map((tool) => (
+            <Link
+              key={tool.href}
+              href={tool.href}
+              className="card"
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+                padding: "12px 14px",
+                textDecoration: "none",
+                color: "var(--fg)",
+                margin: 0,
+              }}
+            >
+              <div style={{ fontSize: 13.5, fontWeight: 700 }}>
+                {tool.icon} {tool.label}
+              </div>
+              <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.4 }}>
+                {tool.desc}
+              </div>
+            </Link>
+          ))}
+        </div>
+
+        {/* Payday / Accounting Cycle Setting */}
+        <div className="section-title">帳務週期與發薪結算日</div>
+        <div className="card">
+          <div className="row" style={{ padding: 0, border: "none", background: "none", flexWrap: "wrap", gap: 12 }}>
+            <div className="meta" style={{ flex: "1 1 320px" }}>
+              <span className="primary">每月發薪／預算結算日：每月 {assumptions.data?.paydayDay ?? 25} 號</span>
+              <span className="secondary" style={{ lineHeight: 1.5 }}>
+                自 2027 年起（2026-12-25 起算），所有於發薪日當天及之後發生的消費、信用卡帳單、水電扣款與分攤週期皆歸入下一個預算月份
+                {assumptions.data?.paydayDay === 1
+                  ? "（設定為 1 號時等同曆月 1 日～月底）。"
+                  : `（目前設定為前月 ${assumptions.data?.paydayDay ?? 25} 日～當月 ${(assumptions.data?.paydayDay ?? 25) - 1} 日）。`}
+              </span>
+            </div>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <select
+                aria-label="每月發薪結算日"
+                value={assumptions.data?.paydayDay ?? 25}
+                disabled={assumptions.isLoading || setPaydayMutation.isPending}
+                onChange={(e) => {
+                  const nextDay = Number(e.target.value);
+                  if (!Number.isInteger(nextDay) || nextDay < 1 || nextDay > 31) return;
+                  setPaydayError(null);
+                  setPaydayMutation.mutate({ paydayDay: nextDay });
+                }}
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: 8,
+                  border: "1px solid var(--border)",
+                  background: "var(--surface)",
+                  color: "var(--fg)",
+                  fontWeight: 700,
+                }}
+              >
+                {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                  <option key={d} value={d}>
+                    每月 {d} 號
+                  </option>
+                ))}
+              </select>
+              {setPaydayMutation.isPending && (
+                <span className="muted" style={{ fontSize: 12 }}>更新中…</span>
+              )}
+            </div>
+          </div>
+          {paydayNotice && (
+            <div style={{ marginTop: 10, fontSize: 12, fontWeight: 700, color: "#34d399" }}>
+              ✓ {paydayNotice}
+            </div>
+          )}
+          {paydayError && (
+            <div style={{ marginTop: 10, fontSize: 12, fontWeight: 700, color: "#fca5a5" }}>
+              ⚠ {paydayError}
+            </div>
+          )}
         </div>
 
         {/* Account info */}

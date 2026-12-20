@@ -26,6 +26,7 @@ const VALID_JOB_TABS = ["google_swe"] as const;
 const VALID_SUB_TABS = ["payroll", "rsu"] as const;
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+const PAYDAY_DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
 
 const SUB_TABS: { id: SubTab; label: string }[] = [
   { id: "payroll", label: "薪資單" },
@@ -36,6 +37,7 @@ type SettingsDraft = {
   hireDate: string;
   cutoffMonth: number;
   cutoffDay: number;
+  paydayDay: number;
   bonusRatePct: string;
   bonusMonth: number;
   annualRaisePct: string;
@@ -64,19 +66,26 @@ export default function PayrollPage() {
 
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const saveSettingsMutation = trpc.budgets.setCompensationAssumptions.useMutation({
     onSuccess: async () => {
+      setSaveError(null);
       await Promise.all([
-        utils.budgets.getCompensationAssumptions.invalidate(),
-        utils.budgets.list.invalidate(),
-        utils.annualBudgets.list.invalidate(),
+        utils.budgets.invalidate(),
+        utils.annualBudgets.invalidate(),
+        utils.transactions.invalidate(),
+        utils.accounts.invalidate(),
+        utils.netWorth.invalidate(),
         utils.payroll.list.invalidate(),
         utils.rsu.list.invalidate(),
       ]);
       setDraft(null);
-      setSavedNotice("已儲存 Google SWE 職位設定，薪資單、GSU、預算管理與多年期所得稅已同步重算");
+      setSavedNotice("已儲存 Google SWE 職位設定與發薪結算日，薪資單、GSU、月度／年度預算已同步重算");
       setTimeout(() => setSavedNotice(null), 4000);
+    },
+    onError: (err) => {
+      setSaveError(err.message || "儲存職位設定失敗，請稍後再試");
     },
   });
 
@@ -102,6 +111,7 @@ export default function PayrollPage() {
       hireDate: d?.hireDate ?? "",
       cutoffMonth: cutoff.month,
       cutoffDay: cutoff.day,
+      paydayDay: d?.paydayDay ?? 25,
       bonusRatePct: String(d?.bonusRatePct ?? 15),
       bonusMonth: d?.bonusMonth ?? 3,
       annualRaisePct: String(d?.annualRaisePct ?? 0),
@@ -137,6 +147,7 @@ export default function PayrollPage() {
       draft.hireDate !== saved.hireDate ||
       draft.cutoffMonth !== saved.cutoffMonth ||
       draft.cutoffDay !== saved.cutoffDay ||
+      draft.paydayDay !== saved.paydayDay ||
       draft.bonusRatePct !== saved.bonusRatePct ||
       draft.bonusMonth !== saved.bonusMonth ||
       draft.annualRaisePct !== saved.annualRaisePct ||
@@ -181,6 +192,7 @@ export default function PayrollPage() {
     saveSettingsMutation.mutate({
       hireDate: hireDateVal,
       perfCutoffMmdd: cutoffMmdd,
+      paydayDay: Math.max(1, Math.min(31, Math.round(form.paydayDay) || 25)),
       bonusRatePct: Math.max(0, Math.min(100, Number(form.bonusRatePct) || 0)),
       bonusMonth: form.bonusMonth,
       annualRaisePct: Math.max(0, Math.min(50, Number(form.annualRaisePct) || 0)),
@@ -314,7 +326,7 @@ export default function PayrollPage() {
                 >
                   <span>Google SWE 薪酬規則設定</span>
                   <span className="muted" style={{ fontSize: 12, fontWeight: 500 }}>
-                    考績結算 {form.cutoffMonth}/{form.cutoffDay} · {form.bonusMonth}月獎金 {form.bonusRatePct}% ·{" "}
+                    每月 {form.paydayDay} 號發薪結算 · 考績結算 {form.cutoffMonth}/{form.cutoffDay} · {form.bonusMonth}月獎金 {form.bonusRatePct}% ·{" "}
                     {form.raiseMonth}月調薪 {form.annualRaisePct}% ·{" "}
                     {refreshUsdNum > 0
                       ? `${form.refreshRsuFirstVestMonth}月 Refresh US$${refreshUsdNum.toLocaleString()}`
@@ -414,6 +426,27 @@ export default function PayrollPage() {
                         }
                       }}
                     />
+                  </div>
+
+                  <div style={{ borderTop: "1px solid rgba(255, 255, 255, 0.08)" }} />
+
+                  {/* Payday Cutoff Day (Accounting/Budget Cycle Boundary from 2027) */}
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div style={{ ...labelStyle, color: "#7dd3fc" }}>
+                      <span>每月發薪／預算結算日</span>
+                    </div>
+                    <select
+                      aria-label="每月發薪結算日"
+                      value={form.paydayDay}
+                      onChange={(e) => updateForm({ paydayDay: Number(e.target.value) || 25 })}
+                      style={{ ...selectStyle, width: "100%" }}
+                    >
+                      {PAYDAY_DAYS.map((day) => (
+                        <option key={day} value={day}>
+                          每月 {day} 號（{day === 1 ? "同曆月 1～月底" : `${day} 日～隔月 ${day - 1} 日`}）
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
@@ -595,6 +628,12 @@ export default function PayrollPage() {
                     ? `入職日 ${form.hireDate} · 考績結算 ${form.cutoffMonth}/${form.cutoffDay}（已滿完整考核週期，100% 全額計算）`
                     : "尚未設定入職日期（設定後系統會依考績結算日自動折算首次獎金、調薪與 Refresh GSU）"}
               </div>
+
+              {saveError && (
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#fca5a5" }}>
+                  ⚠ {saveError}
+                </div>
+              )}
 
               {savedNotice && (
                 <div style={{ fontSize: 12, fontWeight: 700, color: "#34d399" }}>

@@ -24,6 +24,10 @@ describe("credit-billing shared engine", () => {
     expect(resolveTxStatementMonth("2026-11-25T15:00:00+08:00", null, 25)).toBe("2026-11");
     expect(resolveTxStatementMonth("2026-11-26T09:00:00+08:00", null, 25)).toBe("2026-12");
     expect(resolveTxStatementMonth("2026-11-26T09:00:00+08:00", "2026-11", 25)).toBe("2026-11");
+    // Starting 2026-12-25, transactions on or after payday (inclusive) roll to next cycle
+    expect(resolveTxStatementMonth("2026-12-24T15:00:00+08:00", null, 25)).toBe("2026-12");
+    expect(resolveTxStatementMonth("2026-12-25T09:00:00+08:00", null, 25)).toBe("2027-01");
+    expect(resolveTxStatementMonth("2027-01-25T09:00:00+08:00", null, 26)).toBe("2027-02");
   });
 
   it("calculates active outstanding excluding paid historical cycles and deducting post-close repayments", () => {
@@ -71,5 +75,36 @@ describe("credit-billing shared engine", () => {
     expect(breakdown.statementDueMinor).toBe(3250700n);
     expect(breakdown.unbilledExpenses).toBe(150700n);
     expect(breakdown.currentOutstandingMinor).toBe(3401400n);
+  });
+
+  it("counts same-day repayments made on billingDay (e.g. 2026-12-25) and clamps day 31 in Feb", () => {
+    const dec25 = new Date("2026-12-25T10:00:00+08:00");
+    const sameDaySettled = computeCreditCardBillingBreakdown({
+      billingDay: 25,
+      repaymentDay: 25,
+      now: dec25,
+      txs: [
+        {
+          type: "expense",
+          amountMinor: 2097700n,
+          occurredAt: "2026-12-10T12:00:00+08:00",
+          statementMonth: "2026-12",
+          isPaid: false,
+        },
+      ],
+      incomingTransfers: [
+        {
+          occurredAt: "2026-12-25T12:00:00+08:00",
+          amountMinor: 2097700n,
+          transferAmountMinor: null,
+        },
+      ],
+    });
+    expect(sameDaySettled.repaidForCurrentCycle).toBe(2097700n);
+    expect(sameDaySettled.statementDueMinor).toBe(0n);
+
+    const febCycles = getCardBillingCycles(31, 31, new Date("2027-02-28T12:00:00+08:00"));
+    expect(febCycles.currentStatementMonthKey).toBe("2027-02");
+    expect(getTaipeiDateIso(febCycles.latestBillingDate)).toBe("2027-02-28");
   });
 });

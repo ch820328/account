@@ -9,6 +9,7 @@ import { usePersistentTab } from "@/lib/use-persistent-tab";
 import { trpc } from "@/lib/trpc";
 import { Amount } from "@/components/Amount";
 import type { BudgetItem, ForecastAccount } from "@/components/forecast/types";
+import { AnnualTransitionChecklist } from "@/components/forecast/AnnualTransitionChecklist";
 
 const BudgetModal = dynamic(
   () => import("@/components/forecast/BudgetModal").then((m) => m.BudgetModal),
@@ -42,7 +43,7 @@ export default function BudgetsPage() {
   const { ready } = useAuthGuard();
   const utils = trpc.useUtils();
 
-  const [targetYear, setTargetYear] = useState<number>(() => new Date().getFullYear());
+  const [targetYear, setTargetYear] = useState<number>(() => Math.max(2027, new Date().getFullYear()));
   const [activeTab, setActiveTab] = usePersistentTab<BudgetTab>(
     "tab:budgets_view_v4",
     VALID_BUDGET_TABS,
@@ -53,17 +54,40 @@ export default function BudgetsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<BudgetItem | null>(null);
   const [dailyModalOpen, setDailyModalOpen] = useState(false);
+  const [paydayError, setPaydayError] = useState<string | null>(null);
+  const [paydaySavedNotice, setPaydaySavedNotice] = useState<string | null>(null);
 
   // Queries
   const budgetsQuery = trpc.annualBudgets.list.useQuery(
     { year: targetYear },
     { enabled: ready, placeholderData: keepPreviousData }
   );
+  const assumptionsQuery = trpc.budgets.getCompensationAssumptions.useQuery(undefined, {
+    enabled: ready,
+  });
 
   const accountsQuery = trpc.accounts.list.useQuery(undefined, { enabled: ready });
   const categoriesQuery = trpc.categories.list.useQuery(undefined, { enabled: ready });
 
   // Mutations
+  const setPaydayMutation = trpc.budgets.setPaydayDay.useMutation({
+    onSuccess: async (_data, vars) => {
+      setPaydayError(null);
+      await Promise.all([
+        utils.budgets.invalidate(),
+        utils.annualBudgets.invalidate(),
+        utils.transactions.invalidate(),
+        utils.accounts.invalidate(),
+        utils.netWorth.invalidate(),
+        utils.payroll.invalidate(),
+      ]);
+      setPaydaySavedNotice(`已更新為每月 ${vars.paydayDay} 號結算`);
+      setTimeout(() => setPaydaySavedNotice(null), 3500);
+    },
+    onError: (err) => {
+      setPaydayError(err.message || "更新發薪日失敗，請稍後再試");
+    },
+  });
   const createMutation = trpc.annualBudgets.create.useMutation({
     onSuccess: async () => {
       await Promise.all([
@@ -113,6 +137,7 @@ export default function BudgetsPage() {
 
   const safeToSpend = budgetsQuery.data?.safeToSpendSummary;
   const majorCategoryEnvelopes = budgetsQuery.data?.majorCategoryEnvelopes ?? [];
+  const paydayDay = assumptionsQuery.data?.paydayDay ?? 25;
 
   const remainingMonths = safeToSpend?.remainingMonths ?? Math.max(1, 12 - currentMonthIdx + 1);
 
@@ -147,11 +172,11 @@ export default function BudgetsPage() {
     currency?: string;
     allocationType: "rolling" | "fixed_months";
     fundingSource: "salary" | "bonus" | "stock";
-    targetMonths?: string;
+    targetMonths?: string | null;
     accountId?: string | null;
     categoryId?: string | null;
-    matchPattern?: string;
-    note?: string;
+    matchPattern?: string | null;
+    note?: string | null;
   }) {
     if (data.id) {
       await updateMutation.mutateAsync({
@@ -178,11 +203,11 @@ export default function BudgetsPage() {
         currency: data.currency,
         allocationType: data.allocationType,
         fundingSource: data.fundingSource,
-        targetMonths: data.targetMonths,
+        targetMonths: data.targetMonths ?? undefined,
         accountId: data.accountId,
         categoryId: data.categoryId,
-        matchPattern: data.matchPattern,
-        note: data.note,
+        matchPattern: data.matchPattern ?? undefined,
+        note: data.note ?? undefined,
       });
     }
   }
@@ -226,7 +251,8 @@ export default function BudgetsPage() {
                   type="button"
                   className="btn ghost"
                   style={{ padding: "2px 8px", fontSize: 13 }}
-                  onClick={() => setTargetYear((y) => y - 1)}
+                  disabled={targetYear <= 2024}
+                  onClick={() => setTargetYear((y) => Math.max(2024, y - 1))}
                   aria-label="上一年"
                 >
                   ◀
@@ -243,6 +269,67 @@ export default function BudgetsPage() {
                 >
                   ▶
                 </button>
+              </div>
+              {/* Payday Cutoff Setting */}
+              <div
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  background: "rgba(0, 0, 0, 0.35)",
+                  border: "1px solid rgba(56, 189, 248, 0.25)",
+                  borderRadius: 8,
+                  padding: "4px 10px",
+                  flexShrink: 0,
+                }}
+                title="自 2027 年起（2026-12-25 起算），所有年度預算、月度大類預算與固定開銷皆以此發薪日（含當日）切分月度週期"
+              >
+                <span className="muted" style={{ fontSize: 12.5, whiteSpace: "nowrap" }}>
+                  發薪結算日：
+                </span>
+                <select
+                  aria-label="每月發薪結算日"
+                  value={paydayDay}
+                  disabled={setPaydayMutation.isPending}
+                  onChange={(e) => {
+                    const nextDay = Number(e.target.value);
+                    if (!Number.isInteger(nextDay) || nextDay < 1 || nextDay > 31 || nextDay === paydayDay) return;
+                    setPaydayError(null);
+                    setPaydayMutation.mutate({ paydayDay: nextDay });
+                  }}
+                  style={{
+                    padding: "2px 6px",
+                    borderRadius: 6,
+                    border: "1px solid rgba(56, 189, 248, 0.35)",
+                    background: "rgba(15, 23, 42, 0.8)",
+                    color: "#7dd3fc",
+                    fontFamily: "monospace",
+                    fontWeight: 700,
+                    fontSize: 13,
+                    cursor: setPaydayMutation.isPending ? "wait" : "pointer",
+                  }}
+                >
+                  {Array.from({ length: 31 }, (_, idx) => idx + 1).map((day) => (
+                    <option key={day} value={day}>
+                      每月 {day} 號
+                    </option>
+                  ))}
+                </select>
+                <span className="muted" style={{ fontSize: 11.5, whiteSpace: "nowrap" }}>
+                  {paydayDay === 1
+                    ? "曆月 1～月底"
+                    : `前月 ${paydayDay} 日～當月 ${paydayDay - 1} 日`}
+                </span>
+                {paydaySavedNotice && (
+                  <span style={{ fontSize: 11.5, color: "#34d399", fontWeight: 700, whiteSpace: "nowrap" }}>
+                    ✓ {paydaySavedNotice}
+                  </span>
+                )}
+                {paydayError && (
+                  <span style={{ fontSize: 11.5, color: "#fca5a5", fontWeight: 700, whiteSpace: "nowrap" }}>
+                    {paydayError}
+                  </span>
+                )}
               </div>
             </div>
             <p style={{ color: "var(--muted)", margin: "6px 0 0", fontSize: 13, maxWidth: 1080 }}>
@@ -408,6 +495,14 @@ export default function BudgetsPage() {
             </div>
           </div>
         </div>
+
+        <AnnualTransitionChecklist
+          targetYear={targetYear}
+          paydayDay={paydayDay}
+          onSelectYear={setTargetYear}
+          onSelectTab={setActiveTab}
+          onOpenAddModal={handleStartAdd}
+        />
 
         {/* View Switcher Tabs (4 Equal-Width Annual Tabs) */}
         <div

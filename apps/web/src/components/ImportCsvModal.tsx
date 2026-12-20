@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { parseCreditCardStatementText, type ParsedStatementRow } from "@acc/core/credit-parsers";
 import { trpc } from "@/lib/trpc";
+import { todayAccountingYearMonth } from "@/lib/labels";
 import { AccountOptions } from "@/components/AccountOptions";
 
 interface ImportCsvModalProps {
@@ -17,21 +18,44 @@ interface ImportCsvModalProps {
     cardNumber?: string | null;
   }[];
   defaultMonth?: string;
+  defaultAccountId?: string;
 }
 
 type ParsedRow = ParsedStatementRow;
 
-export function ImportCsvModal({ isOpen, onClose, onSuccess, accounts, defaultMonth }: ImportCsvModalProps) {
-  // Pre-select CTBC credit card or first credit card
+export function ImportCsvModal({
+  isOpen,
+  onClose,
+  onSuccess,
+  accounts,
+  defaultMonth,
+  defaultAccountId,
+}: ImportCsvModalProps) {
+  // Pre-select specified account, CTBC credit card, or first credit card
   const ctbcCard = accounts.find((a) => a.type === "credit" && a.name.includes("中國信託"));
-  const defaultAccId = ctbcCard?.id || accounts.find((a) => a.type === "credit")?.id || accounts[0]?.id || "";
+  const fallbackAccId =
+    defaultAccountId || ctbcCard?.id || accounts.find((a) => a.type === "credit")?.id || accounts[0]?.id || "";
 
-  const [accountId, setAccountId] = useState(defaultAccId);
+  const assumptionsQuery = trpc.budgets.getCompensationAssumptions.useQuery();
+  const paydayDay = assumptionsQuery.data?.paydayDay ?? 25;
+  const [accountId, setAccountId] = useState(fallbackAccId);
   const [fileName, setFileName] = useState<string>("");
   const [parsedRows, setParsedRows] = useState<ParsedRow[]>([]);
   const [skipPayments, setSkipPayments] = useState(true);
   const [isStatement, setIsStatement] = useState(false);
-  const [statementMonth, setStatementMonth] = useState(defaultMonth || new Date().toISOString().slice(0, 7));
+  const [statementMonth, setStatementMonth] = useState(defaultMonth || todayAccountingYearMonth(paydayDay));
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (defaultAccountId) setAccountId(defaultAccountId);
+    if (defaultMonth) setStatementMonth(defaultMonth);
+  }, [isOpen, defaultAccountId, defaultMonth]);
+
+  useEffect(() => {
+    if (!defaultMonth && !fileName && !isStatement && assumptionsQuery.data?.paydayDay !== undefined) {
+      setStatementMonth(todayAccountingYearMonth(assumptionsQuery.data.paydayDay));
+    }
+  }, [defaultMonth, fileName, isStatement, assumptionsQuery.data?.paydayDay]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [resultMsg, setResultMsg] = useState<{
     imported: number;

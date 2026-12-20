@@ -6,7 +6,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 
-const decimal = z.string().regex(/^\d+(\.\d+)?$/, "數字格式不正確");
+import { decimalSchema as decimal } from "./shared";
 
 function todayIso(): string {
   return getTaipeiDateIso();

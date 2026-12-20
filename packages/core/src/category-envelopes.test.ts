@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { computeCategoryAnnualEnvelope } from "./category-envelopes";
+import {
+  computeCategoryAnnualEnvelope,
+  resolveCategoryPoolMonthlyAllocation,
+} from "./category-envelopes";
 
 describe("category-envelopes (top-down annual budget + known schedule deduction)", () => {
   it("deducts known annual bills, divides remainder across 12 months, and adds known bills to their specific months", () => {
@@ -108,5 +111,36 @@ describe("category-envelopes (top-down annual budget + known schedule deduction)
     expect(res.annualFlexMinor).toBe(-6000000n);
     expect(res.monthlyFlexBaselineMinor).toBe(0n);
     expect(res.annualRemainingMinor).toBe(-6000000n);
+  });
+
+  it("allocates bonus-funded tax and salary-pool taxes by item schedule without letting stale overrides move tax to salary", () => {
+    // 2029 Taxes scenario: salary taxes ($7,120 in Apr, $12,000 in May, $4,800 in Jul, $1,000 in Oct = $24,920)
+    // plus bonus-funded income tax ($172,672 split across Jun..Nov).
+    const monthlySchedule = Array.from({ length: 12 }, (_, idx) => {
+      const m = idx + 1;
+      const amt =
+        m === 4 ? 712000n : m === 5 ? 1200000n : m === 7 ? 480000n : m === 10 ? 100000n : 0n;
+      return { month: m, knownScheduledMinor: amt };
+    });
+
+    const alloc = resolveCategoryPoolMonthlyAllocation({
+      isAutoCalculatedBudget: true,
+      liveTotalBudgetMinor: 19759200n,
+      monthlySchedule,
+      bonusFundedItems: [{ annualBaseMinor: 17267200n, targetMonths: "6,7,8,9,10,11" }],
+      stockFundedItems: [],
+      fallbackBonusMonth: 3,
+      fallbackStockMonth: 4,
+      // Simulate stale inherited manual override from prior year trying to force month 3 to salary $0
+      effectiveOverrides: { 3: { source: "salary", amountMinor: 0n } },
+    });
+
+    expect(alloc.salarySumMinor).toBe(2492000n);
+    expect(alloc.bonusSumMinor).toBe(17267200n);
+    expect(alloc.stockSumMinor).toBe(0n);
+    // June..Nov each deduct ~28,778.67 from bonus pool; March stays 0 bonus allocation
+    expect(alloc.bonusMonths[2]).toBe(0n);
+    expect(alloc.bonusMonths[5]).toBe(2877866n);
+    expect(alloc.bonusMonths[10]).toBe(2877870n); // remainder in last target month
   });
 });

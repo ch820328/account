@@ -38,7 +38,7 @@ export default function AppError({
           <h2 style={{ margin: 0, fontSize: 18 }}>頁面發生未預期錯誤</h2>
         </div>
         <p className="muted" style={{ fontSize: 13, lineHeight: 1.6, marginTop: 0 }}>
-          系統在渲染此頁面時發生異常，您的資料庫與帳務資料未受影響。請嘗試重新載入此區塊，或返回儀表板。
+          系統在渲染此頁面時發生異常，您的資料庫與帳務資料未受影響。請嘗試重新載入此區塊，或返回收支看板。
         </p>
         {error?.message && (
           <pre
@@ -65,7 +65,7 @@ export default function AppError({
               window.location.href = "/";
             }}
           >
-            返回儀表板
+            返回收支看板
           </button>
           <button type="button" className="btn" onClick={() => reset()}>
             重試

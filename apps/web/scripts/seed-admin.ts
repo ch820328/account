@@ -10,6 +10,7 @@ async function main() {
     getDefaultAdminUsername,
     usernameToInternalEmail,
   } = await import("../src/lib/auth-credentials.js");
+  process.env.ALLOW_SIGNUP = "true";
   const { auth } = await import("../src/server/auth.js");
 
   const adminUsername = getDefaultAdminUsername();
@@ -39,7 +40,10 @@ async function main() {
   }
 
   console.log(`Creating default admin (${adminUsername})…`);
-  const result = await (auth.api.signUpEmail as any)({
+  type SignUpEmailFn = (opts: {
+    body: { email: string; username: string; password: string; name: string };
+  }) => Promise<unknown>;
+  const result = await (auth.api.signUpEmail as unknown as SignUpEmailFn)({
     body: {
       email: internalEmail,
       username: adminUsername,

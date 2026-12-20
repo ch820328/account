@@ -1,27 +1,10 @@
 import { quickButtons, transactions, categories, accounts } from "@acc/db";
+import { buildMonthTxFilter, getAccountingMonthKey, getUserPaydayDay } from "@acc/core";
 import { TRPCError } from "@trpc/server";
-import { and, eq, asc, gte, lt } from "drizzle-orm";
+import { and, eq, asc } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 import { fromDecimal } from "@acc/money";
-
-function getMonthBounds(monthStr?: string): { start: Date; end: Date; monthKey: string } {
-  let y: number;
-  let m: number;
-  if (monthStr && /^\d{4}-\d{2}$/.test(monthStr)) {
-    const parts = monthStr.split("-");
-    y = parseInt(parts[0]!, 10);
-    m = parseInt(parts[1]!, 10);
-  } else {
-    const now = new Date();
-    y = now.getFullYear();
-    m = now.getMonth() + 1;
-  }
-  const start = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
-  const end = new Date(Date.UTC(m === 12 ? y + 1 : y, m === 12 ? 0 : m, 1, 0, 0, 0));
-  const monthKey = `${y}-${String(m).padStart(2, "0")}`;
-  return { start, end, monthKey };
-}
 
 export const quickButtonsRouter = router({
   list: protectedProcedure
@@ -33,7 +16,8 @@ export const quickButtonsRouter = router({
         .optional()
     )
     .query(async ({ ctx, input }) => {
-      const { start, end, monthKey } = getMonthBounds(input?.month);
+      const paydayDay = await getUserPaydayDay(ctx.db, ctx.user.id);
+      const monthKey = input?.month ?? getAccountingMonthKey(new Date(), paydayDay);
 
       // 1. Fetch user's quick buttons
       const buttons = await ctx.db
@@ -73,8 +57,7 @@ export const quickButtonsRouter = router({
         .where(
           and(
             eq(transactions.userId, ctx.user.id),
-            gte(transactions.occurredAt, start),
-            lt(transactions.occurredAt, end)
+            buildMonthTxFilter(monthKey, paydayDay),
           )
         );
 

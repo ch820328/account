@@ -16,6 +16,7 @@ interface CreditTransactionRowItemProps {
   t: TransactionRow;
   categories: CategoryLike[];
   isInstallment: boolean;
+  isRefunded?: boolean;
   isLastItem?: boolean;
   onOpenPicker: (target: {
     id: string;
@@ -31,6 +32,7 @@ export function CreditTransactionRowItem({
   t,
   categories,
   isInstallment,
+  isRefunded = false,
   isLastItem = false,
   onOpenPicker,
   onEdit,
@@ -218,6 +220,60 @@ export function CreditTransactionRowItem({
                 {t.statementMonth.slice(5)}月帳單
               </span>
             )}
+
+            {/* Refunded pair indicator */}
+            {isRefunded && (
+              <span
+                style={{
+                  fontSize: 10.5,
+                  padding: "1px 6px",
+                  borderRadius: 4,
+                  background: "rgba(148, 163, 184, 0.16)",
+                  color: "#cbd5e1",
+                  border: "1px solid rgba(148, 163, 184, 0.35)",
+                  fontWeight: 600,
+                }}
+                title="此筆刷卡與退刷已互相沖銷（淨額 $0）"
+              >
+                ↩ 已退刷沖銷
+              </span>
+            )}
+
+            {/* Custom funding sub-account badge */}
+            {t.fundingAccountName && (
+              <span
+                style={{
+                  fontSize: 10.5,
+                  padding: "1px 6px",
+                  borderRadius: 4,
+                  background: "rgba(245, 158, 11, 0.15)",
+                  color: "#fcd34d",
+                  border: "1px solid rgba(245, 158, 11, 0.35)",
+                  fontWeight: 600,
+                }}
+                title={`資金來源覆寫：由「${t.fundingAccountName}」支應（不影響信用卡帳單對帳）`}
+              >
+                💰 {t.fundingAccountName}
+              </span>
+            )}
+
+            {/* Linked e-invoice badge */}
+            {t.einvoice && (
+              <span
+                style={{
+                  fontSize: 10.5,
+                  padding: "1px 6px",
+                  borderRadius: 4,
+                  background: "rgba(16, 185, 129, 0.14)",
+                  color: "#34d399",
+                  border: "1px solid rgba(16, 185, 129, 0.3)",
+                  fontWeight: 600,
+                }}
+                title={`${t.einvoice.sellerName}（${t.einvoice.invoiceNumber}）：${t.einvoice.items.map((it) => `${it.name} $${it.amountTwd}`).join("、")}`}
+              >
+                🧾 發票 {t.einvoice.items.length} 項
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -237,6 +293,8 @@ export function CreditTransactionRowItem({
             fontWeight: 700,
             whiteSpace: "nowrap",
             textAlign: "right",
+            textDecoration: isRefunded ? "line-through" : "none",
+            opacity: isRefunded ? 0.55 : 1,
           }}
         >
           <Amount

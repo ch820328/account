@@ -34,6 +34,10 @@ type Account = {
   statementBillMinor?: bigint;
   unbilledNextMinor?: bigint;
   cardBreakdown?: CardBreakdownItem[];
+  vestedRsuShares?: number;
+  vestedRsuSymbol?: string | null;
+  vestedRsuValueBaseMinor?: bigint;
+  baseCurrency?: string;
 };
 
 type DashboardAccountOverviewProps = {
@@ -161,7 +165,7 @@ export function DashboardAccountOverview({
   }
 
   const standaloneAssets = validAccounts.filter(
-    (a) => ["cash", "wallet", "bank"].includes(a.type) && !assignedAccountIds.has(getAccId(a))
+    (a) => ["cash", "wallet", "bank", "broker"].includes(a.type) && !assignedAccountIds.has(getAccId(a))
   );
   const standaloneLoans = validAccounts.filter(
     (a) => ["loan", "mortgage"].includes(a.type) && !assignedAccountIds.has(getAccId(a))
@@ -332,10 +336,8 @@ export function DashboardAccountOverview({
           </div>
         </div>
 
-        {/* Grid of Bank Institutions & Standalone Accounts */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: 20 }}>
-          {/* Left Column: Bank Institution Trees */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        {/* 2-Column Grid: Bank Institution Cards followed by Cash & Stock Card */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(460px, 1fr))", gap: 16, alignItems: "start" }}>
             {bankGroups.map((group) => {
               const parentTwdId = group.twdBank ? getAccId(group.twdBank) : "";
 
@@ -674,38 +676,48 @@ export function DashboardAccountOverview({
                 </div>
               );
             })}
-          </div>
 
-          {/* Right Column: Cash & Standalone Mortgages */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            <div className="ff3-card">
+          {/* Cash & Stock Accounts Card */}
+          <div className="ff3-card" style={{ margin: 0 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, paddingBottom: 8, borderBottom: "1px solid var(--border)" }}>
                 <h3 style={{ margin: 0, fontSize: 15, fontWeight: "bold", display: "flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ color: "#10b981", fontSize: 11 }}>●</span> 現金帳戶 ({standaloneAssets.length})
+                  <span style={{ color: "#10b981", fontSize: 11 }}>●</span> 現金與股票帳戶 ({standaloneAssets.length})
                 </h3>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {standaloneAssets.map((acc) => (
-                  <div
-                    key={getAccId(acc)}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      padding: "8px 12px",
-                      background: "rgba(255,255,255,0.03)",
-                      borderRadius: 6,
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 14 }}>{acc.name}</div>
-                      <div style={{ fontSize: 11, color: "var(--muted)" }}>
-                        {acc.type.toUpperCase()} • {acc.currency}（確認餘額）
+                {standaloneAssets.map((acc) => {
+                  const isGsuBroker = acc.type === "broker" && (acc.vestedRsuShares ?? 0) > 0;
+                  return (
+                    <div
+                      key={getAccId(acc)}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        padding: "8px 12px",
+                        background: isGsuBroker ? "rgba(168, 85, 247, 0.08)" : "rgba(255,255,255,0.03)",
+                        borderLeft: isGsuBroker ? "3px solid #a855f7" : undefined,
+                        borderRadius: isGsuBroker ? "0 6px 6px 0" : 6,
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 14 }}>{acc.name}</div>
+                        <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                          {isGsuBroker
+                            ? `已解鎖持股 ${acc.vestedRsuShares} 股${acc.vestedRsuSymbol ? ` (${acc.vestedRsuSymbol})` : ""}`
+                            : `${acc.type.toUpperCase()} • ${acc.currency}（確認餘額）`}
+                        </div>
                       </div>
+                      {isGsuBroker ? (
+                        <div style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 14, color: "#c084fc" }}>
+                          <Amount value={acc.vestedRsuValueBaseMinor ?? 0n} currency={acc.baseCurrency ?? "TWD"} />
+                        </div>
+                      ) : (
+                        renderBalanceEditor(acc)
+                      )}
                     </div>
-                    {renderBalanceEditor(acc)}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -744,7 +756,6 @@ export function DashboardAccountOverview({
                 </div>
               </div>
             )}
-          </div>
         </div>
       </div>
 

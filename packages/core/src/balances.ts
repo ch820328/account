@@ -2,7 +2,7 @@ import { type Database, accounts, transactions } from "@acc/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { isLiabilityAccount } from "./accounts";
 import { getCreditCardsLiveSummary } from "./credit-billing";
-import { buildMonthTxFilter } from "./dates";
+import { buildMonthTxFilter, getUserPaydayDay } from "./dates";
 import { getLoanCurrentOwedMap } from "./loan-payments";
 
 export interface AccountBalance {
@@ -51,6 +51,7 @@ export async function getAccountBalances(
   db: Database,
   userId: string,
   targetMonth?: string,
+  paydayDay?: number,
 ): Promise<AccountBalance[]> {
   const userAccounts = await db
     .select()
@@ -72,6 +73,7 @@ export async function getAccountBalances(
       if (creditIds.length === 0) return;
 
       if (targetMonth) {
+        const effPayday = paydayDay ?? (await getUserPaydayDay(db, userId));
         const creditTxs = await db
           .select({
             accountId: transactions.accountId,
@@ -83,7 +85,7 @@ export async function getAccountBalances(
             and(
               eq(transactions.userId, userId),
               inArray(transactions.accountId, creditIds),
-              buildMonthTxFilter(targetMonth),
+              buildMonthTxFilter(targetMonth, effPayday),
             ),
           );
 

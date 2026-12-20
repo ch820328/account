@@ -5,7 +5,7 @@ import { trpc } from "@/lib/trpc";
 import { AccountOptions } from "@/components/AccountOptions";
 import { CategoryOptions } from "@/components/CategoryOptions";
 import { AmountInput } from "@/components/AmountInput";
-import { todayIso } from "@/lib/labels";
+import { parseTaipeiDateNoon, todayIso } from "@/lib/labels";
 
 export type QuickButtonData = {
   id: string;
@@ -84,10 +84,14 @@ export function QuickButtonEntryModal({
           const formData = new FormData();
           formData.append("file", attachmentFile);
           formData.append("transactionId", created.id);
-          await fetch("/api/attachments", {
+          const uploadRes = await fetch("/api/attachments", {
             method: "POST",
             body: formData,
           });
+          if (!uploadRes.ok) {
+            setError("交易已建立，但附件上傳失敗，請於附件管理頁重新上傳。");
+            return;
+          }
         } catch (err) {
           console.warn("Attachment upload failed:", err);
         }
@@ -172,7 +176,7 @@ export function QuickButtonEntryModal({
               amount,
               accountId,
               categoryId: categoryId || undefined,
-              occurredAt: new Date(`${date}T00:00:00`),
+              occurredAt: parseTaipeiDateNoon(date),
               note: note || button.name,
             });
           }}

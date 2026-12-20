@@ -2,12 +2,11 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
-import { fmt } from "@/lib/format";
-import { CategoryOptions } from "@/components/CategoryOptions";
+import { fmt, toMajor } from "@/lib/format";
+import { CategoryOptions, type CategoryOptionItem } from "@/components/CategoryOptions";
 import { CategoryPickerModal } from "@/components/CategoryPickerModal";
-import { EditTransactionModal } from "@/components/credit/EditCreditTransactionModal";
+import { EditTransactionModal, type EditableTransaction } from "@/components/credit/EditCreditTransactionModal";
 import { partitionRefundedCreditPairs } from "@/lib/credit-refunds";
-import type { TransactionRow } from "@/components/TransactionList";
 import { niceConfirm } from "@/lib/confirm";
 
 interface CategoryTransactionsModalProps {
@@ -19,7 +18,7 @@ interface CategoryTransactionsModalProps {
   categoryIds?: string[];
   totalAmountMinor?: bigint;
   currency?: string;
-  categories?: any[];
+  categories?: CategoryOptionItem[];
   onChanged?: () => void;
 }
 
@@ -41,7 +40,7 @@ export function CategoryTransactionsModal({
     categoryId: string | null;
     note: string;
   } | null>(null);
-  const [editingTx, setEditingTx] = useState<TransactionRow | null>(null);
+  const [editingTx, setEditingTx] = useState<EditableTransaction | null>(null);
 
   const categoriesQuery = trpc.categories.list.useQuery(undefined, {
     enabled: isOpen && (!categories || categories.length === 0),
@@ -108,7 +107,7 @@ export function CategoryTransactionsModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, editingTx, pickerTarget, onClose]);
 
-  const rawItems = data?.items || [];
+  const rawItems = useMemo(() => data?.items || [], [data?.items]);
   const { items, refundedPairs } = useMemo(() => {
     const { refundedExpenseIds, refundedPairs: pairs } = partitionRefundedCreditPairs(rawItems);
     const active = rawItems.filter((t) => t.type === "expense" && !refundedExpenseIds.has(t.id));
@@ -303,7 +302,7 @@ export function CategoryTransactionsModal({
                           alignItems: "center",
                           gap: 5,
                         }}
-                        onClick={() => setEditingTx(t as unknown as TransactionRow)}
+                        onClick={() => setEditingTx(t)}
                         onMouseEnter={(e) => (e.currentTarget.style.color = "#38bdf8")}
                         onMouseLeave={(e) => (e.currentTarget.style.color = "#f8fafc")}
                         title={`點擊快速編輯備註：${t.note || t.statementSummary || "無摘要"}`}
@@ -428,7 +427,7 @@ export function CategoryTransactionsModal({
                       {t.currency && t.currency.toUpperCase() !== currency.toUpperCase() && (() => {
                         const rate = fxRatesMap?.get(t.currency.toUpperCase());
                         if (!rate) return null;
-                        const twdVal = Math.round((Number(t.amountMinor) / 100) * rate);
+                        const twdVal = Math.round(toMajor(BigInt(t.amountMinor), t.currency) * rate);
                         return (
                           <div style={{ fontSize: 11, color: "var(--muted)", fontFamily: "monospace", marginTop: 2 }}>
                             ≈ NT$ {twdVal.toLocaleString()}
@@ -439,7 +438,7 @@ export function CategoryTransactionsModal({
 
                     <button
                       type="button"
-                      onClick={() => setEditingTx(t as unknown as TransactionRow)}
+                      onClick={() => setEditingTx(t)}
                       style={{
                         background: "rgba(255, 255, 255, 0.04)",
                         border: "1px solid rgba(255, 255, 255, 0.1)",

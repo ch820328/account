@@ -90,8 +90,8 @@ export function LoanPrepaymentModal({
       await niceToast("提前還本沖銷成功！已更新負債本金與排程", "success");
       onSuccess();
       onClose();
-    } catch (err: any) {
-      await niceToast(err?.message || "提前還本執行失敗", "error");
+    } catch (err: unknown) {
+      await niceToast(err instanceof Error && err.message ? err.message : "提前還本執行失敗", "error");
     } finally {
       setIsExecuting(false);
     }

@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveAnnualBudgetBaseAmounts } from "@acc/core/category-envelopes";
 import type { BudgetItem } from "../types";
 import { parseMonthsList, getSmartFrequencyLabel } from "../MonthSelector";
 import { getAccountIcon } from "./MatrixTypes";
@@ -313,9 +314,9 @@ export function MatrixFixedSection({
               {b.currency && b.currency !== "TWD" && b.baseAnnualAmountMinor ? (
                 <div
                   style={{ fontSize: 9.5, color: "var(--muted)", marginTop: 1 }}
-                  title={`動態即時匯率換算約 NT$ ${Math.round(Number(b.baseAnnualAmountMinor) / 100).toLocaleString()} (動態匯率 ${b.fxRate ? Math.round(b.fxRate * 1000) / 1000 : "—"})`}
+                  title={`動態即時匯率換算約 NT$ ${resolveAnnualBudgetBaseAmounts(b).annualBaseMajor.toLocaleString()} (動態匯率 ${b.fxRate ? Math.round(b.fxRate * 1000) / 1000 : "—"})`}
                 >
-                  ≈ NT${Math.round(Number(b.baseAnnualAmountMinor) / 100).toLocaleString()}
+                  ≈ NT${resolveAnnualBudgetBaseAmounts(b).annualBaseMajor.toLocaleString()}
                 </div>
               ) : null}
             </td>

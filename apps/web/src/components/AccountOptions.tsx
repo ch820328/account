@@ -9,11 +9,22 @@ const TYPE_LABELS: Record<string, string> = {
   mortgage: "房貸",
 };
 
+export interface AccountOptionItem {
+  id?: string;
+  accountId?: string;
+  name: string;
+  currency: string;
+  type?: string;
+  billingDay?: number | null;
+  archived?: boolean;
+  parentId?: string | null;
+}
+
 export function AccountOptions({
   accounts,
   includeOther,
 }: {
-  accounts: { id?: string; accountId?: string; name: string; currency: string; type?: string }[];
+  accounts: AccountOptionItem[];
   includeOther?: boolean;
 }) {
   const groups = new Map<string, typeof accounts>();

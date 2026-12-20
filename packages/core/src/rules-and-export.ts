@@ -1,3 +1,5 @@
+import { money, toDecimalString } from "@acc/money";
+
 export interface UserCategorizationRule {
   id: string;
   name: string;
@@ -140,7 +142,8 @@ export function buildTransactionsCsv(rows: ExportTransactionRow[]): string {
   ];
   const lines = [headers.join(",")];
   for (const r of rows) {
-    const major = (Number(r.amountMinor) / 100).toFixed(r.currency === "TWD" ? 0 : 2);
+    const rawMajor = Number(toDecimalString(money(r.amountMinor, r.currency)));
+    const major = r.currency.toUpperCase() === "TWD" ? Math.round(rawMajor).toString() : toDecimalString(money(r.amountMinor, r.currency));
     const cells = [
       r.occurredAt.slice(0, 10),
       r.type,

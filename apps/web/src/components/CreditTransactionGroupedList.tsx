@@ -8,6 +8,7 @@ import { trpc } from "@/lib/trpc";
 import { niceConfirm, niceToast } from "@/lib/confirm";
 import { CategoryPickerModal } from "@/components/CategoryPickerModal";
 import { groupCreditTransactions } from "@acc/core/credit-grouping";
+import { partitionRefundedCreditPairs } from "@/lib/credit-refunds";
 import { CreditPeriodGroupCard } from "@/components/credit/CreditPeriodGroupCard";
 import { EditCreditTransactionModal } from "@/components/credit/EditCreditTransactionModal";
 
@@ -33,12 +34,36 @@ export function CreditTransactionGroupedList({
   onManualAdd,
   onImportCsv,
 }: CreditTransactionGroupedListProps) {
-  const rows: TransactionRow[] = Array.isArray(data)
-    ? data
-    : ((data as unknown as { items?: TransactionRow[] })?.items || []);
+  const rawRows: TransactionRow[] = useMemo(
+    () =>
+      Array.isArray(data)
+        ? data
+        : ((data as unknown as { items?: TransactionRow[] })?.items || []),
+    [data],
+  );
+  const rows = useMemo(
+    () => rawRows.filter((r) => r.type !== "transfer"),
+    [rawRows],
+  );
 
+  // Identify matched charge + refund pairs; hidden by default to keep list clean
+  const { refundedTxIds, refundedPairCount } = useMemo(() => {
+    const { refundedExpenseIds, matchedRefundIds, refundedPairs } =
+      partitionRefundedCreditPairs(rows);
+    return {
+      refundedTxIds: new Set<string>([...refundedExpenseIds, ...matchedRefundIds]),
+      refundedPairCount: refundedPairs.length,
+    };
+  }, [rows]);
+
+  const [showRefunded, setShowRefunded] = useState(false);
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [expandedPeriods, setExpandedPeriods] = useState<Record<string, boolean>>({});
+
+  const visibleRows = useMemo(
+    () => (showRefunded ? rows : rows.filter((r) => !refundedTxIds.has(r.id))),
+    [rows, refundedTxIds, showRefunded],
+  );
 
   const utils = trpc.useUtils();
   const [pickerTarget, setPickerTarget] = useState<{
@@ -96,10 +121,10 @@ export function CreditTransactionGroupedList({
     }
   };
 
-  // Group transactions into installment group and decade periods
+  // Group visible transactions into installment group and decade periods
   const { periodGroups, hasInstallments } = useMemo(() => {
-    return groupCreditTransactions(rows, sortDirection);
-  }, [rows, sortDirection]);
+    return groupCreditTransactions(visibleRows, sortDirection);
+  }, [visibleRows, sortDirection]);
 
   if (loading) return <SkeletonList rows={6} />;
 
@@ -170,6 +195,27 @@ export function CreditTransactionGroupedList({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {refundedPairCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowRefunded((prev) => !prev)}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                padding: "3px 8px",
+                borderRadius: 5,
+                background: showRefunded ? "rgba(148, 163, 184, 0.2)" : "rgba(255, 255, 255, 0.04)",
+                border: "1px solid rgba(148, 163, 184, 0.25)",
+                color: showRefunded ? "#e2e8f0" : "var(--muted)",
+                cursor: "pointer",
+                fontSize: 11,
+              }}
+              title="切換是否顯示已退刷互相沖銷的紀錄"
+            >
+              {showRefunded ? `隱藏退刷 (${refundedPairCount})` : `已隱藏 ${refundedPairCount} 組退刷`}
+            </button>
+          )}
           <button
             type="button"
             onClick={toggleAllPeriods}
@@ -224,6 +270,7 @@ export function CreditTransactionGroupedList({
           isExpanded={Boolean(expandedPeriods[period.id])}
           onToggle={() => togglePeriod(period.id)}
           categories={allCategories}
+          refundedTxIds={refundedTxIds}
           onOpenPicker={setPickerTarget}
           onEdit={setEditingTx}
           onDelete={handleDelete}

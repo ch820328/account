@@ -6,7 +6,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 
-const decimal = z.string().regex(/^\d+(\.\d+)?$/, "金額格式不正確");
+import { decimalSchema as decimal } from "./shared";
 
 export const sinkingFundsRouter = router({
   list: protectedProcedure.query(async ({ ctx }) => {
@@ -81,23 +81,26 @@ export const sinkingFundsRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const [existing] = await ctx.db
-        .select()
-        .from(sinkingFunds)
-        .where(and(eq(sinkingFunds.id, input.id), eq(sinkingFunds.userId, ctx.user.id)))
-        .limit(1);
-      if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "找不到儲蓄罐" });
+      return ctx.db.transaction(async (dbTx) => {
+        const [existing] = await dbTx
+          .select()
+          .from(sinkingFunds)
+          .where(and(eq(sinkingFunds.id, input.id), eq(sinkingFunds.userId, ctx.user.id)))
+          .for("update")
+          .limit(1);
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "找不到儲蓄罐" });
 
-      const deltaMinor = BigInt(Math.round(input.deltaAmount * 100));
-      const nextAllocated = existing.allocatedAmountMinor + deltaMinor;
-      const clamped = nextAllocated < 0n ? 0n : nextAllocated;
+        const deltaMinor = BigInt(Math.round(input.deltaAmount * 100));
+        const nextAllocated = existing.allocatedAmountMinor + deltaMinor;
+        const clamped = nextAllocated < 0n ? 0n : nextAllocated;
 
-      const [updated] = await ctx.db
-        .update(sinkingFunds)
-        .set({ allocatedAmountMinor: clamped, updatedAt: new Date() })
-        .where(eq(sinkingFunds.id, existing.id))
-        .returning();
-      return updated;
+        const [updated] = await dbTx
+          .update(sinkingFunds)
+          .set({ allocatedAmountMinor: clamped, updatedAt: new Date() })
+          .where(eq(sinkingFunds.id, existing.id))
+          .returning();
+        return updated;
+      });
     }),
 
   delete: protectedProcedure

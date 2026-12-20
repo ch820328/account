@@ -33,3 +33,4 @@ export const AmountInput = forwardRef<HTMLInputElement, AmountInputProps>(({ val
     />
   );
 });
+AmountInput.displayName = "AmountInput";

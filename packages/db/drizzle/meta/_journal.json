@@ -211,6 +211,41 @@
       "when": 1784560935883,
       "tag": "0029_add_sort_order_to_recurring_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1784600000000,
+      "tag": "0030_roadmap_rules_tags_splits_funds_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1784600001000,
+      "tag": "0031_reconcile_einvoices",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1784600002000,
+      "tag": "0032_drop_legacy_schedule_forecast_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1784600003000,
+      "tag": "0033_add_year_to_category_budgets",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1784600004000,
+      "tag": "0034_add_payday_day_to_forecast_settings",
+      "breakpoints": true
     }
   ]
 }

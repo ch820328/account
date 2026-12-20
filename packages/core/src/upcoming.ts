@@ -13,6 +13,7 @@ import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import { amountForPeriod, calculateNextLoanPaymentAmount } from "./loan-payments";
 import { getAccountBalances } from "./balances";
 import { sumPayrollLines } from "./payroll";
+import { formatIsoDate } from "./recurring";
 import { todayIsoDate } from "./sync";
 
 export type UpcomingKind = "income" | "expense" | "transfer" | "rsu";
@@ -33,13 +34,6 @@ export interface UpcomingItem {
   installmentScheduleId?: string;
   autoCommit?: boolean;
   paid?: boolean;
-}
-
-function formatIsoDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
 }
 
 function addDaysIso(iso: string, days: number): string {

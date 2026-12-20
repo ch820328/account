@@ -1,15 +1,9 @@
 "use client";
 
 import { simulateTenYearScenarios } from "@acc/core/stress-test";
+import { fmtWan } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
 import { useMemo, useState } from "react";
-
-function fmtWan(twd: number): string {
-  const sign = twd < 0 ? "-" : "";
-  const abs = Math.abs(twd);
-  if (abs >= 100_000_000) return `${sign}${(abs / 100_000_000).toFixed(2)} 億`;
-  return `${sign}${Math.round(abs / 10_000).toLocaleString()} 萬`;
-}
 
 export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
   const netWorthQuery = trpc.netWorth.summary.useQuery();

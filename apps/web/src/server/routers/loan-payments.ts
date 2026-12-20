@@ -3,6 +3,8 @@ import {
   firstLoanPaymentDate,
   getLoanCurrentOwed,
   getTaipeiDateIso,
+  getTaipeiDateParts,
+  getTaipeiYearBounds,
   simulateLoanPrepayment,
   totalAdjustmentForPeriod,
   parseIsoDate,
@@ -10,11 +12,11 @@ import {
 } from "@acc/core";
 import { fromDecimal } from "@acc/money";
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, inArray, gte, lte, or } from "drizzle-orm";
+import { and, asc, eq, inArray, gte, isNull, lte, lt, or } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 
-const decimal = z.string().regex(/^-?\d+(\.\d+)?$/, "金額格式不正確");
+import { signedDecimalSchema as decimal } from "./shared";
 
 const tierInput = z
   .object({
@@ -608,8 +610,7 @@ export const loanPaymentsRouter = router({
     .input(z.object({ year: z.number().int().min(2000).max(2100) }))
     .query(async ({ ctx, input }) => {
       const year = input.year;
-      const startOfYear = new Date(Date.UTC(year, 0, 1, 0, 0, 0, 0));
-      const endOfYear = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
+      const { start: startOfYear, end: endOfYear } = getTaipeiYearBounds(year);
 
       // Get all loan schedules to map liability accounts to loan names
       const schedules = await ctx.db
@@ -638,9 +639,10 @@ export const loanPaymentsRouter = router({
         .where(
           and(
             eq(transactions.userId, ctx.user.id),
+            isNull(transactions.deletedAt),
             eq(transactions.type, "expense"),
             gte(transactions.occurredAt, startOfYear),
-            lte(transactions.occurredAt, endOfYear),
+            lt(transactions.occurredAt, endOfYear),
           ),
         )
         .orderBy(asc(transactions.occurredAt));
@@ -666,8 +668,7 @@ export const loanPaymentsRouter = router({
 
       for (const tx of interestTxs) {
         totalInterestMinor += tx.amountMinor;
-        const d = new Date(tx.occurredAt);
-        const m = d.getUTCMonth() + 1;
+        const m = getTaipeiDateParts(tx.occurredAt).month;
         const mData = monthsMap.get(m)!;
         mData.amountMinor += tx.amountMinor;
         mData.count += 1;

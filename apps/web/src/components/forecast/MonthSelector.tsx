@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { parseTargetMonths } from "@acc/core/pillars";
 
 interface MonthSelectorProps {
   value: string; // comma-separated months, e.g. "2,5,8,11" or "5"
@@ -9,12 +10,7 @@ interface MonthSelectorProps {
 }
 
 export function parseMonthsList(str: string): number[] {
-  if (!str) return [];
-  return str
-    .split(",")
-    .map((s) => parseInt(s.trim(), 10))
-    .filter((n) => !isNaN(n) && n >= 1 && n <= 12)
-    .sort((a, b) => a - b);
+  return parseTargetMonths(str);
 }
 
 /**

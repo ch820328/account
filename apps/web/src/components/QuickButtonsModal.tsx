@@ -6,8 +6,7 @@ import { AccountOptions } from "@/components/AccountOptions";
 import { CategoryOptions } from "@/components/CategoryOptions";
 import { AmountInput } from "@/components/AmountInput";
 import { niceConfirm } from "@/lib/confirm";
-
-const COMMON_ICONS = ["⚡", "🔥", "💧", "📱", "🌐", "🏠", "🛡️", "🚗", "💳", "📺", "☕", "🛒"];
+import { COMMON_ICONS } from "@/lib/labels";
 
 export function QuickButtonsModal({
   isOpen,
@@ -76,12 +75,21 @@ export function QuickButtonsModal({
     setError(null);
   }
 
-  function startEdit(btn: any) {
+  function startEdit(btn: {
+    id: string;
+    name: string;
+    icon?: string | null;
+    type: string;
+    categoryId?: string | null;
+    accountId?: string | null;
+    defaultAmountMinor?: bigint | null;
+    matchPattern?: string | null;
+  }) {
     setEditingId(btn.id);
     setIsAdding(false);
     setName(btn.name);
     setIcon(btn.icon || "⚡");
-    setType(btn.type);
+    setType((btn.type as "expense" | "income" | "transfer") || "expense");
     setCategoryId(btn.categoryId || "");
     setAccountId(btn.accountId || "");
     setDefaultAmount(btn.defaultAmountMinor ? String(Number(btn.defaultAmountMinor) / 100) : "");
@@ -243,7 +251,10 @@ export function QuickButtonsModal({
                   <label style={{ fontSize: 12, color: "var(--muted)", display: "block", marginBottom: 4 }}>
                     收支種類
                   </label>
-                  <select value={type} onChange={(e) => setType(e.target.value as any)}>
+                  <select
+                    value={type}
+                    onChange={(e) => setType(e.target.value as "expense" | "income" | "transfer")}
+                  >
                     <option value="expense">支出</option>
                     <option value="income">收入</option>
                     <option value="transfer">轉帳</option>

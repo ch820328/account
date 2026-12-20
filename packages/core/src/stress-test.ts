@@ -1,3 +1,5 @@
+import { computeEqualPmt } from "./loan-math";
+
 export interface StressTestScenarioInput {
   startYear: number;
   years?: number;
@@ -60,10 +62,7 @@ export interface StressTestResult {
 function calcAnnualAmortizedPayment(principal: number, annualRatePct: number, years: number): number {
   if (principal <= 0 || years <= 0) return 0;
   const r = annualRatePct / 100 / 12;
-  const n = years * 12;
-  if (r <= 0) return principal / years;
-  const monthly = (principal * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
-  return monthly * 12;
+  return computeEqualPmt(principal, r, years * 12) * 12;
 }
 
 /**

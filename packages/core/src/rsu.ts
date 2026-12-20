@@ -1,5 +1,6 @@
 import {
   type Database,
+  type DbExecutor,
   holdings,
   instruments,
   priceSnapshots,
@@ -53,7 +54,7 @@ export function rsuVestRows(
 }
 
 export async function buildRsuVestSchedule(
-  db: Database,
+  db: DbExecutor,
   grantId: string,
   totalQuantity: string,
   startDate: string,
@@ -63,7 +64,7 @@ export async function buildRsuVestSchedule(
 }
 
 export async function findOrCreateInstrument(
-  db: Database,
+  db: DbExecutor,
   symbol: string,
   market: string,
 ): Promise<string> {
@@ -79,7 +80,7 @@ export async function findOrCreateInstrument(
     .limit(1);
   if (existing) return existing.id;
 
-  const [created] = await db
+  await db
     .insert(instruments)
     .values({
       symbol,
@@ -88,7 +89,13 @@ export async function findOrCreateInstrument(
       currency: market === "TW" ? "TWD" : "USD",
       type: "stock",
     })
-    .returning({ id: instruments.id });
+    .onConflictDoNothing({ target: [instruments.symbol, instruments.market] });
+
+  const [created] = await db
+    .select({ id: instruments.id })
+    .from(instruments)
+    .where(and(eq(instruments.symbol, symbol), eq(instruments.market, market as "TW" | "US")))
+    .limit(1);
   return created!.id;
 }
 
@@ -122,9 +129,6 @@ export async function processDueRsuVests(
   for (const { vest, grant } of due) {
     const instrumentId = await findOrCreateInstrument(db, grant.symbol, grant.market);
 
-    // Sell-to-cover: only the shares left after tax withholding are deposited.
-    const netQuantity = netVestQuantity(vest.quantity, grant.sellToCoverPct);
-
     // Find the stock price on/before the vestDate
     const [priceSnap] = await db
       .select({ price: priceSnapshots.price })
@@ -137,11 +141,10 @@ export async function processDueRsuVests(
       )
       .orderBy(desc(priceSnapshots.asOf))
       .limit(1);
-    const vestPrice = priceSnap?.price ?? "0";
-    const vestPriceMinor = BigInt(Math.round(Number(vestPrice) * 100));
+    const vestPrice = priceSnap?.price ?? grant.estimatedPrice ?? "0";
 
     // Atomic: lock the vest row + re-check pending status so concurrent workers
-    // can never double-deposit vested shares into holdings.
+    // can never double-vest or desynchronize total vested holdings.
     let didVest = false;
     await db.transaction(async (tx) => {
       const [freshVest] = await tx
@@ -155,47 +158,18 @@ export async function processDueRsuVests(
         return;
       }
 
-      if (grant.brokerAccountId && Number(netQuantity) > 0) {
-        const [existing] = await tx
-          .select({ id: holdings.id, quantity: holdings.quantity, avgCostMinor: holdings.avgCostMinor })
-          .from(holdings)
-          .where(
-            and(
-              eq(holdings.userId, grant.userId),
-              eq(holdings.instrumentId, instrumentId),
-              eq(holdings.accountId, grant.brokerAccountId),
-            ),
-          )
-          .for("update")
-          .limit(1);
-
-        if (existing) {
-          const newQty = String(Number(existing.quantity) + Number(netQuantity));
-          const existingQtyVal = Number(existing.quantity);
-          const existingCostMinor = existing.avgCostMinor ?? 0n;
-          const netQtyVal = Number(netQuantity);
-          const totalCostMinor = (existingCostMinor * BigInt(Math.round(existingQtyVal * 100)) + vestPriceMinor * BigInt(Math.round(netQtyVal * 100))) / BigInt(Math.round((existingQtyVal + netQtyVal) * 100));
-
-          await tx
-            .update(holdings)
-            .set({ quantity: newQty, avgCostMinor: totalCostMinor, updatedAt: new Date() })
-            .where(eq(holdings.id, existing.id));
-        } else {
-          await tx.insert(holdings).values({
-            userId: grant.userId,
-            instrumentId,
-            accountId: grant.brokerAccountId,
-            quantity: netQuantity,
-            avgCostMinor: vestPriceMinor,
-            costCurrency: grant.market === "TW" ? "TWD" : "USD",
-          });
-        }
-      }
-
       await tx
         .update(rsuVests)
-        .set({ status: "vested", vestPrice })
+        .set({
+          status: "vested",
+          vestPrice,
+          sellToCoverPct: freshVest.sellToCoverPct ?? grant.sellToCoverPct,
+        })
         .where(eq(rsuVests.id, freshVest.id));
+
+      // Recompute authoritative holdings across ALL vested-minus-sold lots of the grant
+      // so earlier vested lots are never omitted when the first holdings row is created.
+      await recalculateRsuHoldings(tx, grant.id);
       didVest = true;
     });
     if (didVest) vested += 1;
@@ -218,7 +192,7 @@ export async function previewRsuSchedule(
 }
 
 export async function recalculateRsuHoldings(
-  db: any,
+  db: DbExecutor,
   grantId: string,
 ): Promise<void> {
   const [grant] = await db
@@ -245,13 +219,13 @@ export async function recalculateRsuHoldings(
       const netQty = Number(v.quantity) * (1 - Number(pct) / 100);
       totalVestedNetShares += netQty;
 
-      const price = Number(v.vestPrice || 0);
+      const price = Number(v.vestPrice || grant.estimatedPrice || 0);
       const costBaseMinor = BigInt(Math.round(netQty * price * 100));
       totalCostMinor += costBaseMinor;
     }
   }
 
-  const vestIds = allVests.map((v: any) => v.id);
+  const vestIds = allVests.map((v) => v.id);
   let totalSoldShares = 0;
 
   if (vestIds.length > 0) {
@@ -280,7 +254,8 @@ export async function recalculateRsuHoldings(
     .limit(1);
 
   if (currentShares > 0) {
-    const avgCostMinor = totalVestedNetShares > 0 ? totalCostMinor / BigInt(Math.round(totalVestedNetShares)) : 0n;
+    const scaledShares = BigInt(Math.round(totalVestedNetShares * 10000));
+    const avgCostMinor = scaledShares > 0n ? (totalCostMinor * 10000n) / scaledShares : 0n;
     if (holding) {
       await db
         .update(holdings)
@@ -306,4 +281,188 @@ export async function recalculateRsuHoldings(
       await db.delete(holdings).where(eq(holdings.id, holding.id));
     }
   }
+}
+
+export interface VestedRsuBrokerSummary {
+  brokerAccountId: string | null;
+  symbol: string;
+  market: string;
+  currency: string;
+  heldShares: number;
+  unitPrice: number;
+  nativeMinor: bigint;
+  baseMinor: bigint;
+  monthInflowBaseMinor: bigint;
+}
+
+/**
+ * Single source of truth for valuing already-vested, unsold RSU/GSU shares per broker account.
+ * Used by net-worth, account balances, and dashboard cashflow Sankey to stay 100% consistent.
+ */
+export async function getVestedRsuValuation(
+  db: Database,
+  userId: string,
+  options?: {
+    asOfDate?: string;
+    monthStr?: string;
+    defaultBrokerAccountId?: string | null;
+    toBase?: (minor: bigint, currency: string) => bigint;
+  },
+): Promise<{
+  items: VestedRsuBrokerSummary[];
+  byBrokerAccountId: Map<string, { heldShares: number; nativeMinor: bigint; baseMinor: bigint; monthInflowBaseMinor: bigint; currency: string; symbol: string }>;
+  totalBaseMinor: bigint;
+}> {
+  const toBase = options?.toBase ?? ((m) => m);
+  const grants = await db
+    .select({
+      id: rsuGrants.id,
+      symbol: rsuGrants.symbol,
+      market: rsuGrants.market,
+      brokerAccountId: rsuGrants.brokerAccountId,
+      estimatedPrice: rsuGrants.estimatedPrice,
+      sellToCoverPct: rsuGrants.sellToCoverPct,
+    })
+    .from(rsuGrants)
+    .where(and(eq(rsuGrants.userId, userId), eq(rsuGrants.active, true), eq(rsuGrants.isDummy, false)));
+
+  if (grants.length === 0) {
+    return { items: [], byBrokerAccountId: new Map(), totalBaseMinor: 0n };
+  }
+
+  // Look up latest market quotes from instruments + priceSnapshots so valuation matches holdings
+  const latestPriceBySymbolMarket = new Map<string, number>();
+  const instRows = await db
+    .select({ id: instruments.id, symbol: instruments.symbol, market: instruments.market })
+    .from(instruments);
+  const instMap = new Map(
+    instRows.map((inst) => [inst.id, `${inst.symbol.toUpperCase()}::${inst.market}`]),
+  );
+  if (instRows.length > 0) {
+    const snaps = await db
+      .select({ instrumentId: priceSnapshots.instrumentId, price: priceSnapshots.price })
+      .from(priceSnapshots)
+      .where(inArray(priceSnapshots.instrumentId, instRows.map((i) => i.id)))
+      .orderBy(desc(priceSnapshots.asOf));
+    for (const s of snaps) {
+      const symKey = instMap.get(s.instrumentId);
+      if (symKey && !latestPriceBySymbolMarket.has(symKey)) {
+        const num = Number(s.price);
+        if (num > 0) latestPriceBySymbolMarket.set(symKey, num);
+      }
+    }
+  }
+
+  const grantIds = grants.map((g) => g.id);
+  const grantById = new Map(grants.map((g) => [g.id, g]));
+
+  const vests = await db
+    .select({
+      id: rsuVests.id,
+      grantId: rsuVests.grantId,
+      vestDate: rsuVests.vestDate,
+      quantity: rsuVests.quantity,
+      status: rsuVests.status,
+      vestPrice: rsuVests.vestPrice,
+      sellToCoverPct: rsuVests.sellToCoverPct,
+    })
+    .from(rsuVests)
+    .where(and(inArray(rsuVests.grantId, grantIds), eq(rsuVests.status, "vested")));
+
+  if (vests.length === 0) {
+    return { items: [], byBrokerAccountId: new Map(), totalBaseMinor: 0n };
+  }
+
+  const vestIds = vests.map((v) => v.id);
+  const sells = await db
+    .select({
+      vestId: rsuSells.vestId,
+      quantity: rsuSells.quantity,
+    })
+    .from(rsuSells)
+    .where(inArray(rsuSells.vestId, vestIds));
+
+  const soldQtyByVestId = new Map<string, number>();
+  for (const s of sells) {
+    soldQtyByVestId.set(s.vestId, (soldQtyByVestId.get(s.vestId) ?? 0) + Number(s.quantity || 0));
+  }
+
+  const aggMap = new Map<string, VestedRsuBrokerSummary>();
+  const byBrokerAccountId = new Map<
+    string,
+    { heldShares: number; nativeMinor: bigint; baseMinor: bigint; monthInflowBaseMinor: bigint; currency: string; symbol: string }
+  >();
+  let totalBaseMinor = 0n;
+
+  for (const v of vests) {
+    if (options?.asOfDate && v.vestDate > options.asOfDate) continue;
+    const g = grantById.get(v.grantId);
+    if (!g) continue;
+
+    const grossQty = Number(v.quantity || 0);
+    const stc = Number(v.sellToCoverPct ?? g.sellToCoverPct ?? 0);
+    const netAfterStc = grossQty * (1 - stc / 100);
+    const soldQty = soldQtyByVestId.get(v.id) ?? 0;
+    const heldQty = Math.max(0, netAfterStc - soldQty);
+    if (heldQty <= 0) continue;
+
+    const livePrice = latestPriceBySymbolMarket.get(`${g.symbol.toUpperCase()}::${g.market}`);
+    const unitPrice = livePrice ?? (Number(g.estimatedPrice || v.vestPrice || 0) || 0);
+    if (unitPrice <= 0) continue;
+
+    const currency = g.market === "TW" ? "TWD" : "USD";
+    const nativeMinor = BigInt(Math.round(heldQty * unitPrice * 100));
+    const baseMinor = toBase(nativeMinor, currency);
+    const monthInflowBaseMinor =
+      options?.monthStr && v.vestDate.startsWith(options.monthStr) ? baseMinor : 0n;
+
+    const brokerId = g.brokerAccountId ?? options?.defaultBrokerAccountId ?? null;
+    totalBaseMinor += baseMinor;
+
+    const itemKey = `${brokerId ?? "__none__"}::${g.symbol}::${g.market}`;
+    const prevItem = aggMap.get(itemKey);
+    if (prevItem) {
+      prevItem.heldShares = Number((prevItem.heldShares + heldQty).toFixed(4));
+      prevItem.nativeMinor += nativeMinor;
+      prevItem.baseMinor += baseMinor;
+      prevItem.monthInflowBaseMinor += monthInflowBaseMinor;
+    } else {
+      aggMap.set(itemKey, {
+        brokerAccountId: brokerId,
+        symbol: g.symbol,
+        market: g.market,
+        currency,
+        heldShares: Number(heldQty.toFixed(4)),
+        unitPrice,
+        nativeMinor,
+        baseMinor,
+        monthInflowBaseMinor,
+      });
+    }
+
+    if (brokerId) {
+      const prevB = byBrokerAccountId.get(brokerId);
+      if (prevB) {
+        prevB.heldShares = Number((prevB.heldShares + heldQty).toFixed(4));
+        prevB.nativeMinor += nativeMinor;
+        prevB.baseMinor += baseMinor;
+        prevB.monthInflowBaseMinor += monthInflowBaseMinor;
+      } else {
+        byBrokerAccountId.set(brokerId, {
+          heldShares: Number(heldQty.toFixed(4)),
+          nativeMinor,
+          baseMinor,
+          monthInflowBaseMinor,
+          currency,
+          symbol: g.symbol,
+        });
+      }
+    }
+  }
+
+  return {
+    items: Array.from(aggMap.values()),
+    byBrokerAccountId,
+    totalBaseMinor,
+  };
 }

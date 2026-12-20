@@ -10,7 +10,19 @@ import {
   user,
 } from "@acc/db";
 import { and, desc, eq, gte, isNull, lte } from "drizzle-orm";
-import { getTaipeiDateIso, getTaipeiDateParts, getTaipeiMonthKey, offsetMonthKey } from "./dates";
+import {
+  getAccountingDateParts,
+  getAccountingMonthKey,
+  getTaipeiDateIso,
+  getTaipeiDateParts,
+  getUserPaydayDay,
+  offsetMonthKey,
+} from "./dates";
+import { computeAnnualBudgetList } from "./annual-budgets";
+import { distributeAnnualBudgetWithOverrides, parseMonthlyOverridesJson } from "./category-envelopes";
+import { getBaseCurrency } from "./currency";
+import { latestFxRates, toBaseMinor } from "./net-worth";
+import { isAutoCalculatedBudgetCategory } from "./pillars";
 import { monthExpenseByCategoryId } from "./reports";
 
 export interface RadarAlert {
@@ -73,6 +85,72 @@ export function daysUntilDayOfMonth(todayDay: number, targetDay: number, daysInM
   return daysInMonth - todayDay + clamped;
 }
 
+/** Pure helper: evaluate monthly category budget alerts from authoritative schedule + manual budgets. */
+export function evaluateRadarCategoryBudgets(params: {
+  currentMonthKey: string;
+  acctMonth: number;
+  cats: { id: string; name: string; parentId: string | null }[];
+  budgets: { categoryId: string; amountMinor: bigint; monthlyOverridesJson: string | null }[];
+  spentByCatId: Map<string, bigint>;
+  childrenByParent: Map<string, string[]>;
+  catById: Map<string, { id: string; name: string; parentId: string | null }>;
+  autoCatMonthBudgetByRootId: Map<string, bigint>;
+}): RadarAlert[] {
+  const alerts: RadarAlert[] = [];
+  const {
+    currentMonthKey,
+    acctMonth,
+    cats,
+    budgets,
+    spentByCatId,
+    childrenByParent,
+    catById,
+    autoCatMonthBudgetByRootId,
+  } = params;
+
+  const pushBudgetAlertIfNeeded = (catId: string, catName: string, monthlyBudgetMinor: bigint) => {
+    if (monthlyBudgetMinor <= 0n) return;
+    let spent = spentByCatId.get(catId) ?? 0n;
+    for (const childId of childrenByParent.get(catId) ?? []) {
+      spent += spentByCatId.get(childId) ?? 0n;
+    }
+    const pct = (Number(spent) / Number(monthlyBudgetMinor)) * 100;
+    if (pct >= 100) {
+      alerts.push({
+        kind: "budget_warn",
+        severity: "danger",
+        title: `本月預算超支：${catName} (${pct.toFixed(0)}%)`,
+        detail: `${currentMonthKey} 已支出 NT$${Math.round(Number(spent) / 100).toLocaleString()} / 本月預算 NT$${Math.round(Number(monthlyBudgetMinor) / 100).toLocaleString()}`,
+      });
+    } else if (pct >= 80) {
+      alerts.push({
+        kind: "budget_warn",
+        severity: "warn",
+        title: `本月預算達警戒線：${catName} (${pct.toFixed(0)}%)`,
+        detail: `${currentMonthKey} 已支出 NT$${Math.round(Number(spent) / 100).toLocaleString()} / 本月預算 NT$${Math.round(Number(monthlyBudgetMinor) / 100).toLocaleString()}`,
+      });
+    }
+  };
+
+  for (const cat of cats) {
+    if (!cat.parentId && isAutoCalculatedBudgetCategory(cat.name)) {
+      pushBudgetAlertIfNeeded(cat.id, cat.name, autoCatMonthBudgetByRootId.get(cat.id) ?? 0n);
+    }
+  }
+
+  for (const b of budgets) {
+    if (b.amountMinor <= 0n) continue;
+    const cat = catById.get(b.categoryId);
+    if (!cat || isAutoCalculatedBudgetCategory(cat.name)) continue;
+    const overrides = parseMonthlyOverridesJson(b.monthlyOverridesJson);
+    const monthlyBudgetMinor =
+      distributeAnnualBudgetWithOverrides(b.amountMinor, overrides).months[acctMonth - 1] ?? 0n;
+    pushBudgetAlertIfNeeded(cat.id, cat.name, monthlyBudgetMinor);
+  }
+
+  return alerts;
+}
+
 /**
  * Collects actionable financial radar alerts for a single user on `now`.
  */
@@ -82,10 +160,12 @@ export async function collectUserFinancialRadarAlerts(
   now: Date = new Date(),
 ): Promise<RadarAlert[]> {
   const alerts: RadarAlert[] = [];
+  const paydayDay = await getUserPaydayDay(db, userId);
   const todayIso = getTaipeiDateIso(now);
-  const { year, month, day } = getTaipeiDateParts(now);
-  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const currentMonthKey = getTaipeiMonthKey(now);
+  const { day } = getTaipeiDateParts(now);
+  const daysInMonth = new Date(Date.UTC(getTaipeiDateParts(now).year, getTaipeiDateParts(now).month, 0)).getUTCDate();
+  const { year: acctYear, month: acctMonth } = getAccountingDateParts(now, paydayDay);
+  const currentMonthKey = getAccountingMonthKey(now, paydayDay);
 
   // 1. Credit card billing / repayment reminders (0-3 days ahead)
   const cards = await db
@@ -123,12 +203,19 @@ export async function collectUserFinancialRadarAlerts(
   }
 
   // 2. Category monthly budget >= 80% / 100% alerts
-  const [budgets, cats, spentByCatId] = await Promise.all([
-    db.select().from(categoryBudgets).where(eq(categoryBudgets.userId, userId)),
+  //    Auto-calculated categories (貸款/醫療保險/稅費) always read authoritative live schedules via computeAnnualBudgetList
+  //    rather than cached `category_budgets` snapshots.
+  const base = getBaseCurrency();
+  const [budgets, cats, spentByCatId, annualList, rates] = await Promise.all([
+    db
+      .select()
+      .from(categoryBudgets)
+      .where(and(eq(categoryBudgets.userId, userId), eq(categoryBudgets.year, acctYear))),
     db.select().from(categories).where(eq(categories.userId, userId)),
-    monthExpenseByCategoryId(db, userId, now),
+    monthExpenseByCategoryId(db, userId, now, paydayDay),
+    computeAnnualBudgetList(db, userId, acctYear),
+    latestFxRates(db),
   ]);
-  const catById = new Map(cats.map((c) => [c.id, c]));
   const childrenByParent = new Map<string, string[]>();
   for (const c of cats) {
     if (c.parentId) {
@@ -137,32 +224,29 @@ export async function collectUserFinancialRadarAlerts(
       childrenByParent.set(c.parentId, arr);
     }
   }
-
-  for (const b of budgets) {
-    if (b.amountMinor <= 0n) continue;
-    const cat = catById.get(b.categoryId);
-    if (!cat) continue;
-    let spent = spentByCatId.get(b.categoryId) ?? 0n;
-    for (const childId of childrenByParent.get(b.categoryId) ?? []) {
-      spent += spentByCatId.get(childId) ?? 0n;
-    }
-    const pct = (Number(spent) / Number(b.amountMinor)) * 100;
-    if (pct >= 100) {
-      alerts.push({
-        kind: "budget_warn",
-        severity: "danger",
-        title: `本月預算超支：${cat.name} (${pct.toFixed(0)}%)`,
-        detail: `${currentMonthKey} 已支出 NT$${Math.round(Number(spent) / 100).toLocaleString()} / 預算 NT$${Math.round(Number(b.amountMinor) / 100).toLocaleString()}`,
-      });
-    } else if (pct >= 80) {
-      alerts.push({
-        kind: "budget_warn",
-        severity: "warn",
-        title: `本月預算達警戒線：${cat.name} (${pct.toFixed(0)}%)`,
-        detail: `${currentMonthKey} 已支出 NT$${Math.round(Number(spent) / 100).toLocaleString()} / 預算 NT$${Math.round(Number(b.amountMinor) / 100).toLocaleString()}`,
-      });
-    }
+  const catById = new Map(cats.map((c) => [c.id, c]));
+  const autoCatMonthBudgetByRootId = new Map<string, bigint>();
+  for (const ab of annualList.items) {
+    const rootId = ab.parentCategoryId || ab.categoryId;
+    if (!rootId) continue;
+    const itemCur = (ab.currency || base).toUpperCase();
+    const rawAlloc = ab.months[acctMonth - 1]?.allocatedMinor ?? 0n;
+    const baseAlloc = itemCur === base ? rawAlloc : toBaseMinor(rawAlloc, itemCur, base, rates);
+    autoCatMonthBudgetByRootId.set(rootId, (autoCatMonthBudgetByRootId.get(rootId) ?? 0n) + baseAlloc);
   }
+
+  alerts.push(
+    ...evaluateRadarCategoryBudgets({
+      currentMonthKey,
+      acctMonth,
+      cats,
+      budgets,
+      spentByCatId,
+      childrenByParent,
+      catById,
+      autoCatMonthBudgetByRootId,
+    }),
+  );
 
   // 3. Subscription price-hike detection (last 75 days of credit/recurring expenses)
   const lookback = new Date(now.getTime() - 75 * 86400000);

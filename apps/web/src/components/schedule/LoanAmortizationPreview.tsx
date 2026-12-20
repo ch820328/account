@@ -1,6 +1,8 @@
 "use client";
 
 import { AmountInput } from "@/components/AmountInput";
+import { formatTwd } from "@/lib/format";
+import { calculateLoanPaymentByPeriod } from "@acc/core/loan-math";
 
 export type AdjustmentDraft = { fromPeriod: string; toPeriod?: string; adjustmentYards: string };
 
@@ -62,9 +64,7 @@ export function toAdjustmentPayload(adjustments: AdjustmentDraft[]) {
     }));
 }
 
-export function formatTwd(amount: number): string {
-  return "NT$ " + Math.round(amount).toLocaleString("en-US");
-}
+export { formatTwd };
 
 export function calculateLoanPaymentAmountForPeriod({
   schedule,
@@ -77,52 +77,20 @@ export function calculateLoanPaymentAmountForPeriod({
   baseRate: string;
   period: number;
 }): { amount: number; isGrace: boolean } {
-  if (schedule.amortizationMethod === "flat") {
-    return { amount: Number(schedule.amountMinor) / 100, isGrace: false };
-  }
-
   const liabAcc = liabilityAccounts.find((a) => a.id === schedule.liabilityAccountId);
-  const initialPrincipal = liabAcc
-    ? Math.abs(Number(liabAcc.openingBalanceMinor) / 100)
-    : Math.abs(Number(schedule.amountMinor) / 100);
-
-  const totalN = schedule.totalPeriods || 480;
-  if (!initialPrincipal || totalN <= 0) {
-    return { amount: 0, isGrace: false };
-  }
-
-  const graceTier = schedule.tiers.find((t) => (t as any).isGracePeriod);
-  const graceUntilPeriod = graceTier ? graceTier.toPeriod : 0;
-  const isGrace = period <= graceUntilPeriod;
-
-  const margin = Number(schedule.rateMargin) || 0;
-  let adjTotal = 0;
-  if (schedule.adjustments) {
-    for (const a of schedule.adjustments) {
-      if (period >= a.fromPeriod && (!a.toPeriod || period <= a.toPeriod)) {
-        adjTotal += Number(a.adjustmentRate);
-      }
-    }
-  }
-
-  const R = Number(baseRate) + margin + adjTotal;
-  const r = R / 100 / 12;
-
-  if (isGrace) {
-    return { amount: Math.round(initialPrincipal * r), isGrace: true };
-  }
-
-  const remainingN = totalN - graceUntilPeriod;
-  if (schedule.amortizationMethod === "equal_principal_interest") {
-    if (r === 0) return { amount: Math.round(initialPrincipal / remainingN), isGrace: false };
-    const compound = Math.pow(1 + r, remainingN);
-    const pmt = Math.round((initialPrincipal * r * compound) / (compound - 1));
-    return { amount: pmt, isGrace: false };
-  } else {
-    const principalPortion = initialPrincipal / remainingN;
-    const interestPortion = initialPrincipal * r;
-    return { amount: Math.round(principalPortion + interestPortion), isGrace: false };
-  }
+  const initialPrincipalMinor = liabAcc ? liabAcc.openingBalanceMinor : schedule.amountMinor;
+  const res = calculateLoanPaymentByPeriod({
+    amortizationMethod: schedule.amortizationMethod,
+    amountMinor: schedule.amountMinor,
+    rateMargin: schedule.rateMargin,
+    totalPeriods: schedule.totalPeriods,
+    tiers: schedule.tiers,
+    adjustments: schedule.adjustments ?? [],
+    initialPrincipalMinor,
+    baseRate,
+    period,
+  });
+  return { amount: Math.round(Number(res.amountMinor) / 100), isGrace: res.isGrace };
 }
 
 export function AdjustmentEditor({

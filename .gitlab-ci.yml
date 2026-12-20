@@ -28,6 +28,7 @@ typecheck:
   stage: validate
   script:
     - pnpm typecheck
+    - pnpm lint
 
 unit-tests:
   stage: test

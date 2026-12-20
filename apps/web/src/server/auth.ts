@@ -33,6 +33,7 @@ export const auth = betterAuth({
     enabled: true,
     requireEmailVerification: false,
     minPasswordLength: 6,
+    disableSignUp: process.env.ALLOW_SIGNUP !== "true",
   },
   plugins: [
     username({

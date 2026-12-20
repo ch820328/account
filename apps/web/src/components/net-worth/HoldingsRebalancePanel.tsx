@@ -52,7 +52,7 @@ export function HoldingsRebalancePanel({ buckets }: { buckets: NetWorthAssetBuck
   const [targetFxCashPct, setTargetFxCashPct] = useState(10);
 
   const base = buckets.baseCurrency;
-  const rows = holdingsQuery.data ?? [];
+  const rows = useMemo(() => holdingsQuery.data ?? [], [holdingsQuery.data]);
 
   const totalAssetsMajor = useMemo(() => {
     const totalMinor =

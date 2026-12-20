@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { keepPreviousData } from "@tanstack/react-query";
 import { trpc } from "@/lib/trpc";
 import { useSession } from "@/lib/auth-client";
-import { todayYearMonth } from "@/lib/labels";
+import { accountingMonthForIso, formatAccountingMonthRange, todayAccountingYearMonth } from "@/lib/labels";
 
 import dynamic from "next/dynamic";
 import { TransactionList } from "@/components/TransactionList";
@@ -15,8 +15,8 @@ import { InlineFetchingBadge, SkeletonDashboard } from "@/components/Skeleton";
 import { DashboardStats } from "@/components/dashboard/DashboardStats";
 import { DashboardAccountOverview } from "@/components/dashboard/DashboardAccountOverview";
 import { DashboardPendingExpenses } from "@/components/dashboard/DashboardPendingExpenses";
-import { PieChart } from "@/components/PieChart";
-import { currencyExponent } from "@acc/money";
+import { DashboardPendingReimbursements } from "@/components/dashboard/DashboardPendingReimbursements";
+import { ThreePoolCarryoverSankey } from "@/components/ThreePoolCarryoverSankey";
 import { fmt } from "@/lib/format";
 
 const QuickEntry = dynamic(
@@ -37,7 +37,8 @@ export default function HomePage() {
   const router = useRouter();
   const utils = trpc.useUtils();
 
-  const [selectedMonth, setSelectedMonth] = useState(() => todayYearMonth());
+  const [selectedMonth, setSelectedMonth] = useState(() => todayAccountingYearMonth());
+  const manualMonthPickedRef = useRef(false);
   const [baseCurrency, setBaseCurrency] = useState<string>("TWD");
   const [quickOpen, setQuickOpen] = useState(false);
   const [creditModalOpen, setCreditModalOpen] = useState(false);
@@ -50,6 +51,7 @@ export default function HomePage() {
 
   // Month navigation helper
   const navigateMonth = (direction: number) => {
+    manualMonthPickedRef.current = true;
     const parts = selectedMonth.split("-");
     const y = Number(parts[0] || 2026);
     const m = Number(parts[1] || 8);
@@ -101,13 +103,21 @@ export default function HomePage() {
     { month: selectedMonth, baseCurrency },
     { enabled: !!session?.user, staleTime: 60_000, placeholderData: keepPreviousData }
   );
+  const paydayDay = budgetsSummary.data?.compensation?.paydayOfMonth ?? 25;
+
+  useEffect(() => {
+    if (!manualMonthPickedRef.current && budgetsSummary.data?.compensation?.paydayOfMonth !== undefined) {
+      const resolved = todayAccountingYearMonth(budgetsSummary.data.compensation.paydayOfMonth);
+      setSelectedMonth((prev) => (prev === resolved ? prev : resolved));
+    }
+  }, [budgetsSummary.data?.compensation?.paydayOfMonth]);
 
   const categories = trpc.categories.list.useQuery(undefined, {
     enabled: !!session?.user,
     staleTime: 5 * 60_000,
   });
 
-  const accountsList = balances.data || [];
+  const accountsList = useMemo(() => balances.data || [], [balances.data]);
   const creditAccounts = useMemo(
     () => accountsList.filter((a) => a.type === "credit"),
     [accountsList]
@@ -131,11 +141,10 @@ export default function HomePage() {
     }
   }, [creditAccounts, selectedCreditCardId]);
 
-  // All credit expenses across all cards for the month (single query reused for selected card & grand total)
+  // All credit expenses & refunds across all cards for the month (single query reused for selected card & grand total)
   const allCreditExpenses = trpc.transactions.list.useQuery(
     {
       limit: 1000,
-      type: "expense",
       accountTypes: ["credit"],
       month: selectedMonth,
     },
@@ -149,8 +158,8 @@ export default function HomePage() {
     return items.filter((t) => t.accountId === selectedCreditCardId);
   }, [allCreditExpenses.data?.items, selectedCreditCardId]);
 
-  // Credit upcoming bills (for exposure calculation)
-  const upcomingBills = trpc.transactions.upcoming.useQuery(undefined, {
+  // Credit upcoming bills (60d window so viewing next month e.g. 2027-01 in mid-Dec includes 1/25 items)
+  const upcomingBills = trpc.transactions.upcoming.useQuery({ days: 60 }, {
     enabled: !!session?.user,
     staleTime: 30_000,
   });
@@ -162,9 +171,9 @@ export default function HomePage() {
       const matchAcc =
         (u.sourceAccountId && targetCardIds.includes(u.sourceAccountId)) ||
         (u.transferAccountId && targetCardIds.includes(u.transferAccountId));
-      return matchAcc && !u.paid && u.date.startsWith(selectedMonth);
+      return matchAcc && !u.paid && accountingMonthForIso(u.date, paydayDay) === selectedMonth;
     });
-  }, [upcomingBills.data, selectedCreditCardId, creditAccounts, selectedMonth]);
+  }, [upcomingBills.data, selectedCreditCardId, creditAccounts, selectedMonth, paydayDay]);
 
   const allCreditUpcoming = useMemo(() => {
     if (!upcomingBills.data) return [];
@@ -173,42 +182,46 @@ export default function HomePage() {
       const matchAcc =
         (u.sourceAccountId && allCardIds.includes(u.sourceAccountId)) ||
         (u.transferAccountId && allCardIds.includes(u.transferAccountId));
-      return matchAcc && !u.paid && u.date.startsWith(selectedMonth);
+      return matchAcc && !u.paid && accountingMonthForIso(u.date, paydayDay) === selectedMonth;
     });
-  }, [upcomingBills.data, creditAccounts, selectedMonth]);
+  }, [upcomingBills.data, creditAccounts, selectedMonth, paydayDay]);
 
   const actualCreditExpenseMinor = useMemo(() => {
     return selectedCardItems.reduce((acc, t) => {
-      if (t.type === "expense") {
-        return acc + BigInt(t.amountMinor);
-      }
+      if (t.type === "expense") return acc + BigInt(t.amountMinor);
+      if (t.type === "income") return acc - BigInt(t.amountMinor);
       return acc;
     }, 0n);
   }, [selectedCardItems]);
 
   const upcomingCreditExpenseMinor = useMemo(() => {
-    return creditUpcoming.reduce((acc, u) => {
+    const fromUpcoming = creditUpcoming.reduce((acc, u) => {
       if (!u.paid && u.kind === "expense") {
         return acc + BigInt(u.amountMinor);
       }
       return acc;
     }, 0n);
-  }, [creditUpcoming]);
+    const fromAnnualBudgets = (pendingQuery.data?.items ?? []).reduce((acc, item) => {
+      if (item.accountType !== "credit") return acc;
+      if (selectedCreditCardId && item.accountId !== selectedCreditCardId) return acc;
+      return acc + BigInt(item.estimatedAmount) * 100n;
+    }, 0n);
+    return fromUpcoming + fromAnnualBudgets;
+  }, [creditUpcoming, pendingQuery.data?.items, selectedCreditCardId]);
 
   const totalCreditExposureMinor = actualCreditExpenseMinor + upcomingCreditExpenseMinor;
 
-  // Grand total calculations for ALL credit cards (信用卡支出加總)
+  // Grand total calculations for ALL credit cards (信用卡淨支出加總，自動扣除退刷)
   const allCardsActualExpenseMinor = useMemo(() => {
     if (!allCreditExpenses.data?.items) return 0n;
     return allCreditExpenses.data.items.reduce((acc, t) => {
-      if (t.type === "expense") {
-        return acc + BigInt(t.amountMinor);
-      }
+      if (t.type === "expense") return acc + BigInt(t.amountMinor);
+      if (t.type === "income") return acc - BigInt(t.amountMinor);
       return acc;
     }, 0n);
   }, [allCreditExpenses.data?.items]);
 
-  const allCardsUpcomingExpenseMinor = useMemo(() => {
+  const allCardsUpcomingFromRulesMinor = useMemo(() => {
     return allCreditUpcoming.reduce((acc, u) => {
       if (!u.paid && u.kind === "expense") {
         return acc + BigInt(u.amountMinor);
@@ -217,14 +230,26 @@ export default function HomePage() {
     }, 0n);
   }, [allCreditUpcoming]);
 
+  const allCardsUpcomingFromBudgetsMinor = useMemo(() => {
+    return (pendingQuery.data?.items ?? []).reduce((acc, item) => {
+      if (item.accountType !== "credit") return acc;
+      return acc + BigInt(item.estimatedAmount) * 100n;
+    }, 0n);
+  }, [pendingQuery.data?.items]);
+
+  const allCardsUpcomingExpenseMinor = allCardsUpcomingFromRulesMinor + allCardsUpcomingFromBudgetsMinor;
+
   const allCardsTotalExposureMinor = allCardsActualExpenseMinor + allCardsUpcomingExpenseMinor;
 
   const cardTotalsMap = useMemo(() => {
     const map: Record<string, bigint> = {};
     if (allCreditExpenses.data?.items) {
       for (const t of allCreditExpenses.data.items) {
-        if (t.type === "expense" && t.accountId) {
+        if (!t.accountId) continue;
+        if (t.type === "expense") {
           map[t.accountId] = (map[t.accountId] || 0n) + BigInt(t.amountMinor);
+        } else if (t.type === "income") {
+          map[t.accountId] = (map[t.accountId] || 0n) - BigInt(t.amountMinor);
         }
       }
     }
@@ -239,30 +264,15 @@ export default function HomePage() {
     return selectedCardItems[0]?.currency || "TWD";
   }, [selectedCreditCardId, creditAccounts, selectedCardItems]);
 
-  const pieChartGroups = useMemo(() => {
-    if (!monthCats.data?.totals) return [];
-    const exp = currencyExponent(monthCats.data.baseCurrency || "TWD");
-    const divisor = 10 ** exp;
-    const groupsMap = new Map<string, { parentName: string; items: { name: string; value: number; categoryId?: string | null }[] }>();
-    for (const t of monthCats.data.totals) {
-      const pName = t.parentName || "待分類項目";
-      if (!groupsMap.has(pName)) {
-        groupsMap.set(pName, { parentName: pName, items: [] });
-      }
-      groupsMap.get(pName)!.items.push({
-        name: t.name,
-        value: Number(t.expenseMinor) / divisor,
-        categoryId: t.categoryId,
-      });
-    }
-    return Array.from(groupsMap.values());
-  }, [monthCats.data?.totals, monthCats.data?.baseCurrency]);
-
   const invalidateAll = async () => {
     await Promise.all([
       utils.transactions.list.invalidate(),
       utils.transactions.monthlyBreakdown.invalidate(),
       utils.transactions.monthCategories.invalidate(),
+      utils.transactions.accountFlowSummary.invalidate(),
+      utils.transactions.upcoming.invalidate(),
+      utils.budgets.list.invalidate(),
+      utils.annualBudgets.pendingMonthlyItems.invalidate(),
       utils.accounts.listWithBalances.invalidate(),
       utils.netWorth.summary.invalidate(),
     ]);
@@ -272,7 +282,7 @@ export default function HomePage() {
   const actualExpenseMinor = breakdown.data ? BigInt(breakdown.data.expenseMinor) : 0n;
 
   // 2. 預期發生的開銷 (Expected Expenses for this month)
-  // - 待確認固定預算支出 (Pending Fixed Annual Budgets)
+  // - 待確認固定預算支出 (Pending Fixed Annual Budgets, includes credit-bound utility items)
   const pendingFixedExpensesMinor = useMemo(() => {
     return (
       pendingQuery.data?.items.reduce(
@@ -282,23 +292,30 @@ export default function HomePage() {
     );
   }, [pendingQuery.data?.items]);
 
-  // - 信用卡排程待繳 (Upcoming Credit Card Bills)
-  const pendingCreditExpensesMinor = allCardsUpcomingExpenseMinor;
+  // - 信用卡定期/分期排程待繳 (Upcoming Credit Card Rules — avoids double-counting annual_budgets)
+  const pendingCreditExpensesMinor = allCardsUpcomingFromRulesMinor;
 
-  // - 其他未繳定期/分期/貸款排程 (Other Non-Credit Upcoming Bills)
+  // - 其他未繳定期/分期/貸款排程 (Exclude inter-bank & cash transfers; only count loan repayments & expenses)
   const otherUpcomingExpensesMinor = useMemo(() => {
     if (!upcomingBills.data) return 0n;
-    const creditIds = creditAccounts.map((c) => c.id).filter(Boolean);
+    const creditIds = new Set(creditAccounts.map((c) => c.id).filter(Boolean));
+    const loanIds = new Set(
+      accountsList.filter((a) => a.type === "loan").map((a) => a.id),
+    );
     return upcomingBills.data.reduce((sum, u) => {
       const isCredit =
-        (u.sourceAccountId && creditIds.includes(u.sourceAccountId)) ||
-        (u.transferAccountId && creditIds.includes(u.transferAccountId));
-      if (!u.paid && (u.kind === "expense" || u.kind === "transfer") && !isCredit && u.date.startsWith(selectedMonth)) {
+        (u.sourceAccountId && creditIds.has(u.sourceAccountId)) ||
+        (u.transferAccountId && creditIds.has(u.transferAccountId));
+      if (u.paid || isCredit || accountingMonthForIso(u.date, paydayDay) !== selectedMonth) return sum;
+      if (u.kind === "expense") {
+        return sum + BigInt(u.amountMinor);
+      }
+      if (u.kind === "transfer" && u.transferAccountId && loanIds.has(u.transferAccountId)) {
         return sum + BigInt(u.amountMinor);
       }
       return sum;
     }, 0n);
-  }, [upcomingBills.data, creditAccounts, selectedMonth]);
+  }, [upcomingBills.data, creditAccounts, accountsList, selectedMonth, paydayDay]);
 
   // Total Expected Expenses (預期發生的開銷)
   const expectedExpenseMinor = useMemo(() => {
@@ -320,13 +337,13 @@ export default function HomePage() {
   const expectedIncomeMinor = useMemo(() => {
     return (
       upcomingBills.data?.reduce((sum, u) => {
-        if (!u.paid && u.kind === "income" && u.date.startsWith(selectedMonth)) {
+        if (!u.paid && u.kind === "income" && accountingMonthForIso(u.date, paydayDay) === selectedMonth) {
           return sum + BigInt(u.amountMinor);
         }
         return sum;
       }, 0n) ?? 0n
     );
-  }, [upcomingBills.data, selectedMonth]);
+  }, [upcomingBills.data, selectedMonth, paydayDay]);
 
   // 本月總預計收入 (已入帳 + 預期發生)
   const totalProjectedIncomeMinor = actualIncomeMinor + expectedIncomeMinor;
@@ -367,12 +384,12 @@ export default function HomePage() {
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>
-                財務儀表板 (Dashboard)
+                收支看板
               </h2>
               {isMonthRefreshing && <InlineFetchingBadge label="更新資料中…" />}
             </div>
             <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>
-              Firefly III 簡潔對帳模式 • 月度即時概況
+              週期 {formatAccountingMonthRange(selectedMonth, paydayDay)} · 當月即時收支、帳戶流向與預算現況
             </div>
           </div>
 
@@ -520,8 +537,12 @@ export default function HomePage() {
           onSettled={invalidateAll}
         />
 
-        {/* 1. Firefly III Stat Cards */}
+        {/* 0.5 Pending Reimbursements Reminder (Conservative: excluded from net worth) */}
+        <DashboardPendingReimbursements onSettled={invalidateAll} />
+
+        {/* 1. Compact Single-Row KPI Strip (Hover for details, Click for modal) */}
         <DashboardStats
+          layout="horizontal"
           actualExpenseMinor={actualExpenseMinor}
           expectedExpenseMinor={expectedExpenseMinor}
           totalProjectedExpenseMinor={totalProjectedExpenseMinor}
@@ -537,18 +558,18 @@ export default function HomePage() {
           selectedMonth={selectedMonth}
         />
 
-        {/* 1.5. Unified Sankey Cashflow & Expense Categories Breakdown */}
-        <div className="ff3-card" style={{ marginBottom: 24 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, borderBottom: "1px solid var(--border)", paddingBottom: 10, flexWrap: "wrap", gap: 8 }}>
-            <h3 style={{ margin: 0, fontSize: 16, display: "flex", alignItems: "center", gap: 8 }}>
+        {/* 1.5 Full-Width Unified Sankey Cashflow */}
+        <div className="ff3-card" style={{ marginBottom: 18, padding: "12px 16px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, borderBottom: "1px solid var(--border)", paddingBottom: 8, flexWrap: "wrap", gap: 8 }}>
+            <h3 style={{ margin: 0, fontSize: 15, display: "flex", alignItems: "center", gap: 8 }}>
               <span style={{ color: "#38bdf8" }}>●</span> 當月現金流向與各大類預算實支對照 ({selectedMonth})
             </h3>
             <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <span style={{ fontSize: 12, color: "var(--muted)" }}>
-                統計本月已發生開銷（已發生 <strong style={{ color: "var(--fg)" }}>{fmt(actualExpenseMinor, baseCurrency)}</strong>
+                已發生 <strong style={{ color: "var(--fg)" }}>{fmt(actualExpenseMinor, baseCurrency)}</strong>
                 {expectedExpenseMinor > 0n && (
-                  <span> + 預期發生 <strong>{fmt(expectedExpenseMinor, baseCurrency)}</strong> ＝ 全月預估 <strong>{fmt(totalProjectedExpenseMinor, baseCurrency)}</strong></span>
-                )}）
+                  <span> + 預期 <strong>{fmt(expectedExpenseMinor, baseCurrency)}</strong> ＝ 全月預估 <strong>{fmt(totalProjectedExpenseMinor, baseCurrency)}</strong></span>
+                )}
               </span>
               <button
                 type="button"
@@ -569,38 +590,18 @@ export default function HomePage() {
             </div>
           </div>
 
-          {pieChartGroups.length > 0 && monthCats.data?.totals && monthCats.data.totals.some((t) => Number(t.expenseMinor) > 0) ? (
-            <PieChart
-              size={340}
-              data={pieChartGroups}
-              currency={monthCats.data.baseCurrency || "TWD"}
-              selectedMonth={selectedMonth}
-              centerTitle="當月已發生支出"
-              subtitle={expectedExpenseMinor > 0n ? `全月預估 ${fmt(totalProjectedExpenseMinor, baseCurrency)}` : undefined}
-              incomeMinor={totalProjectedIncomeMinor}
-              actualIncomeMinor={actualIncomeMinor}
-              projectedExpenseMinor={totalProjectedExpenseMinor}
-              onSelectCategory={({ parentName, subCategoryName, categoryId, categoryIds, totalAmount }) => {
-                const exp = currencyExponent(monthCats.data.baseCurrency || "TWD");
-                const totalMinor = totalAmount ? BigInt(Math.round(totalAmount * 10 ** exp)) : undefined;
-                setSelectedCatModal({
-                  title: subCategoryName ? `${parentName} · ${subCategoryName}` : parentName,
-                  categoryId: categoryId,
-                  categoryIds: categoryIds,
-                  totalAmountMinor: totalMinor,
-                });
-              }}
-            />
-          ) : (
-            <div style={{ textAlign: "center", padding: "36px 16px", color: "var(--muted)" }}>
-              <div style={{ fontSize: 14, fontWeight: 600, color: "var(--fg)", marginBottom: 4 }}>
-                {selectedMonth} 本月尚無支出交易紀錄
-              </div>
-              <div style={{ fontSize: 12 }}>
-                您可以點擊右上角「＋ 快速記帳」新增一筆支出，或點擊月條導航 ◀ 切換至 2026-08 查看上個月分類圓餅圖。
-              </div>
-            </div>
-          )}
+          <ThreePoolCarryoverSankey
+            selectedMonth={selectedMonth}
+            currency={monthCats.data?.baseCurrency || baseCurrency}
+            onSelectCategory={({ parentName, categoryId, categoryIds, totalAmountMinor }) => {
+              setSelectedCatModal({
+                title: parentName,
+                categoryId: categoryId,
+                categoryIds: categoryIds,
+                totalAmountMinor: totalAmountMinor,
+              });
+            }}
+          />
         </div>
 
         {/* 2. Account Overview Cards (Assets, Credit Cards synced with statement/unbilled CSVs, Mortgages) */}
@@ -750,14 +751,7 @@ export default function HomePage() {
           defaultAccountId={selectedCreditCardId}
           creditAccounts={creditAccounts}
           month={selectedMonth}
-          onSuccess={async () => {
-            await Promise.all([
-              utils.transactions.list.invalidate(),
-              utils.transactions.monthlyBreakdown.invalidate(),
-              utils.accounts.listWithBalances.invalidate(),
-              utils.netWorth.summary.invalidate(),
-            ]);
-          }}
+          onSuccess={invalidateAll}
         />
 
         {/* Category Transactions Popup Modal */}

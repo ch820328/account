@@ -9,10 +9,10 @@ import {
   rsuVests,
   transactions,
 } from "@acc/db";
-import { and, desc, eq, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte } from "drizzle-orm";
 import { getBaseCurrency } from "./currency";
 import { getTaipeiDateParts } from "./dates";
-import { latestFxRates, toBaseMinor } from "./net-worth";
+import { fxRateToBase, latestFxRates, toBaseMinor } from "./net-worth";
 import {
   advanceRecurringDate,
   initialNextRunDate,
@@ -30,6 +30,97 @@ export interface PayrollTotals {
   earningsMinor: bigint;
   deductionsMinor: bigint;
   netMinor: bigint;
+}
+
+/** Taiwan statutory 5% withholding on non-monthly bonus >= NT$88,501. */
+export function computeBonusWithholdingMinor(annualBonusMinor: bigint): bigint {
+  return annualBonusMinor >= 8_850_100n ? (annualBonusMinor * 5n) / 100n : 0n;
+}
+
+/** Compute net vested RSU shares after sell-to-cover percentage. */
+export function computeNetRsuQty(quantity: number | string, sellToCoverPct: number | string): number {
+  const qty = Number(quantity) || 0;
+  const pct = Math.min(100, Math.max(0, Number(sellToCoverPct) || 0));
+  return qty * (1 - pct / 100);
+}
+
+interface ResolvedGrantQuote {
+  symbol: string;
+  market: "TW" | "US";
+  unitPrice: number;
+  priceCurrency: string;
+  priceAsOf: string | null;
+  priceSource: string;
+  sellToCoverPct: number;
+  isDummy: boolean;
+}
+
+/** Batch-resolve latest market price snapshots for all RSU grants (avoids N+1 queries). */
+async function resolveGrantLatestQuotes(
+  db: Database,
+  grants: {
+    id: string;
+    symbol: string;
+    market: string;
+    estimatedPrice: string | null;
+    sellToCoverPct: string | null;
+    isDummy: boolean;
+  }[],
+): Promise<Map<string, ResolvedGrantQuote>> {
+  const result = new Map<string, ResolvedGrantQuote>();
+  if (grants.length === 0) return result;
+
+  const symbols = Array.from(new Set(grants.map((g) => g.symbol.toUpperCase())));
+  const instRows = await db
+    .select({ id: instruments.id, symbol: instruments.symbol, market: instruments.market })
+    .from(instruments)
+    .where(inArray(instruments.symbol, symbols));
+
+  const instIdByKey = new Map<string, string>();
+  for (const row of instRows) {
+    instIdByKey.set(`${row.symbol.toUpperCase()}::${row.market}`, row.id);
+  }
+
+  const instIds = Array.from(new Set(instRows.map((r) => r.id)));
+  const latestSnapByInstId = new Map<
+    string,
+    { price: number; currency: string; asOf: string | null; source: string }
+  >();
+  if (instIds.length > 0) {
+    const snaps = await db
+      .select()
+      .from(priceSnapshots)
+      .where(inArray(priceSnapshots.instrumentId, instIds))
+      .orderBy(desc(priceSnapshots.asOf), desc(priceSnapshots.createdAt));
+    for (const s of snaps) {
+      if (!latestSnapByInstId.has(s.instrumentId) && Number(s.price) > 0) {
+        latestSnapByInstId.set(s.instrumentId, {
+          price: Number(s.price),
+          currency: s.currency.toUpperCase(),
+          asOf: s.asOf,
+          source: s.source || "market",
+        });
+      }
+    }
+  }
+
+  for (const g of grants) {
+    const symbol = g.symbol.toUpperCase();
+    const market = g.market as "TW" | "US";
+    const instId = instIdByKey.get(`${symbol}::${market}`);
+    const snap = instId ? latestSnapByInstId.get(instId) : undefined;
+    result.set(g.id, {
+      symbol,
+      market,
+      unitPrice: snap ? snap.price : Number(g.estimatedPrice || 0),
+      priceCurrency: snap ? snap.currency : market === "TW" ? "TWD" : "USD",
+      priceAsOf: snap ? snap.asOf : null,
+      priceSource: snap ? snap.source : "estimated",
+      sellToCoverPct: Number(g.sellToCoverPct || 0),
+      isDummy: Boolean(g.isDummy),
+    });
+  }
+  return result;
 }
 
 export function sumPayrollLines(
@@ -451,7 +542,7 @@ export async function getAnnualTotalCompensation(
   bonusRatePct: number = 15,
 ): Promise<AnnualTotalCompensationSummary> {
   const base = (baseCurrency || getBaseCurrency()).toUpperCase();
-  const baseYear = getTaipeiDateParts().year;
+  const nowParts = getTaipeiDateParts();
   const [payroll, rates, grants, [settings]] = await Promise.all([
     getExpectedPayrollTotals(db, userId),
     existingRates ? Promise.resolve(existingRates) : latestFxRates(db),
@@ -461,6 +552,7 @@ export async function getAnnualTotalCompensation(
       .where(and(eq(rsuGrants.userId, userId), eq(rsuGrants.active, true))),
     db
       .select({
+        paydayDay: forecastSettings.paydayDay,
         annualRaisePct: forecastSettings.annualRaisePct,
         raiseMonth: forecastSettings.raiseMonth,
         bonusRatePct: forecastSettings.bonusRatePct,
@@ -479,6 +571,7 @@ export async function getAnnualTotalCompensation(
 
   const annualRaisePct = Number(settings?.annualRaisePct ?? 0) || 0;
   const raiseMonth = settings?.raiseMonth ?? 3;
+  const baseYear = nowParts.month < raiseMonth ? nowParts.year - 1 : nowParts.year;
   const effectiveBonusRatePct =
     settings?.bonusRatePct != null ? Number(settings.bonusRatePct) || 0 : bonusRatePct;
   const bonusMonth = settings?.bonusMonth ?? 3;
@@ -538,8 +631,7 @@ export async function getAnnualTotalCompensation(
   const bonusProration = computeHireDateProration(hireDate, targetYear, perfCutoffMmdd);
   const fullBonusMinor = computeAnnualBonusMinor(annualPayrollGrossMinor, effectiveBonusRatePct);
   const annualBonusMinor = BigInt(Math.round(Number(fullBonusMinor) * bonusProration.factor));
-  // Taiwan statutory 5% withholding on non-monthly bonus >= ~$88,501
-  const bonusWithholdingMinor = annualBonusMinor >= 8_850_100n ? (annualBonusMinor * 5n) / 100n : 0n;
+  const bonusWithholdingMinor = computeBonusWithholdingMinor(annualBonusMinor);
   const annualWithheldTaxMinor = raised.annualPayrollWithheldTaxMinor + bonusWithholdingMinor;
 
   // RSU/GSU Vesting Value for targetYear
@@ -550,10 +642,13 @@ export async function getAnnualTotalCompensation(
 
   if (grants.length > 0) {
     const yearPrefix = `${targetYear}-`;
-    const allVests = await db
-      .select()
-      .from(rsuVests)
-      .where(inArray(rsuVests.grantId, grants.map((g) => g.id)));
+    const [allVests, grantQuotes] = await Promise.all([
+      db
+        .select()
+        .from(rsuVests)
+        .where(inArray(rsuVests.grantId, grants.map((g) => g.id))),
+      resolveGrantLatestQuotes(db, grants),
+    ]);
 
     const vestsByGrant = new Map<string, typeof allVests>();
     for (const v of allVests) {
@@ -574,7 +669,7 @@ export async function getAnnualTotalCompensation(
       let marketValuedTaxShares = 0;
       for (const v of yearVests) {
         const pct = v.sellToCoverPct != null ? Number(v.sellToCoverPct) : Number(g.sellToCoverPct || 0);
-        const netQty = Number(v.quantity) * (1 - Math.min(100, Math.max(0, pct)) / 100);
+        const netQty = computeNetRsuQty(v.quantity, pct);
         totalShares += netQty;
         const recordedFmv = Number(v.vestPrice || 0);
         if (v.status === "vested" || v.status === "sold") {
@@ -590,33 +685,8 @@ export async function getAnnualTotalCompensation(
         }
       }
 
-      const symbol = g.symbol.toUpperCase();
-      const market = g.market as "TW" | "US";
-      let unitPrice = Number(g.estimatedPrice || 0);
-      let priceCurrency = market === "TW" ? "TWD" : "USD";
-      let priceAsOf: string | null = null;
-      let priceSource = "estimated";
-
-      const [inst] = await db
-        .select({ id: instruments.id })
-        .from(instruments)
-        .where(and(eq(instruments.symbol, symbol), eq(instruments.market, market)))
-        .limit(1);
-
-      if (inst) {
-        const [snap] = await db
-          .select()
-          .from(priceSnapshots)
-          .where(eq(priceSnapshots.instrumentId, inst.id))
-          .orderBy(desc(priceSnapshots.asOf), desc(priceSnapshots.createdAt))
-          .limit(1);
-        if (snap && Number(snap.price) > 0) {
-          unitPrice = Number(snap.price);
-          priceCurrency = snap.currency.toUpperCase();
-          priceAsOf = snap.asOf;
-          priceSource = snap.source || "market";
-        }
-      }
+      const quote = grantQuotes.get(g.id)!;
+      const { symbol, market, unitPrice, priceCurrency, priceAsOf, priceSource } = quote;
 
       const totalNativeMinor = BigInt(Math.round(totalShares * unitPrice * 100));
       const totalBaseMinor = toBaseMinor(totalNativeMinor, priceCurrency, base, rates);
@@ -625,10 +695,7 @@ export async function getAnnualTotalCompensation(
         Math.round((vestedActualNative + marketValuedTaxShares * unitPrice) * 100),
       );
       const taxableBaseMinor = toBaseMinor(taxableNativeMinor, priceCurrency, base, rates);
-      const fxRateToBase =
-        priceCurrency === base
-          ? 1
-          : Number(toBaseMinor(1000000n, priceCurrency, base, rates)) / 1000000;
+      const fxRate = Number(fxRateToBase(priceCurrency, base, rates) ?? 1) || 1;
 
       rsuBreakdown.push({
         grantId: g.id,
@@ -644,7 +711,7 @@ export async function getAnnualTotalCompensation(
         priceCurrency,
         priceAsOf,
         priceSource,
-        fxRateToBase,
+        fxRateToBase: fxRate,
         totalNativeMinor,
         totalBaseMinor,
         vestedTaxableNativeMinor,
@@ -760,7 +827,7 @@ export async function getAnnualTotalCompensation(
   return {
     year: targetYear,
     currency: base,
-    paydayOfMonth: payroll.dayOfMonth,
+    paydayOfMonth: settings?.paydayDay ?? payroll.dayOfMonth,
     raiseMonth,
     annualRaisePct,
     effectiveYearRaisePct: raised.effectiveYearRaisePct,
@@ -849,7 +916,7 @@ export async function getMultiYearCompensationForecast(
   bonusRatePct: number = 15,
 ): Promise<YearlyCompensationProjectionRow[]> {
   const base = (baseCurrency || getBaseCurrency()).toUpperCase();
-  const baseYear = getTaipeiDateParts().year;
+  const nowParts = getTaipeiDateParts();
   const [payroll, rates, grants, [settings]] = await Promise.all([
     getExpectedPayrollTotals(db, userId),
     existingRates ? Promise.resolve(existingRates) : latestFxRates(db),
@@ -859,6 +926,7 @@ export async function getMultiYearCompensationForecast(
       .where(and(eq(rsuGrants.userId, userId), eq(rsuGrants.active, true))),
     db
       .select({
+        paydayDay: forecastSettings.paydayDay,
         annualRaisePct: forecastSettings.annualRaisePct,
         raiseMonth: forecastSettings.raiseMonth,
         bonusRatePct: forecastSettings.bonusRatePct,
@@ -877,6 +945,7 @@ export async function getMultiYearCompensationForecast(
 
   const annualRaisePct = Number(settings?.annualRaisePct ?? 0) || 0;
   const raiseMonth = settings?.raiseMonth ?? 3;
+  const baseYear = nowParts.month < raiseMonth ? nowParts.year - 1 : nowParts.year;
   const effectiveBonusRatePct =
     settings?.bonusRatePct != null ? Number(settings.bonusRatePct) || 0 : bonusRatePct;
   const bonusMonth = settings?.bonusMonth ?? 3;
@@ -893,51 +962,16 @@ export async function getMultiYearCompensationForecast(
   const baseMonthlyDeductionsMinor = toBaseMinor(payroll.monthlyDeductionsMinor, payroll.currency, base, rates);
   const baseMonthlyWithheldTaxMinor = toBaseMinor(payroll.monthlyWithheldTaxMinor, payroll.currency, base, rates);
 
-  // Resolve latest price per grant once
-  const grantQuoteMap = new Map<
-    string,
-    { symbol: string; unitPrice: number; priceCurrency: string; sellToCoverPct: number; isDummy: boolean }
-  >();
-  for (const g of grants) {
-    const symbol = g.symbol.toUpperCase();
-    const market = g.market as "TW" | "US";
-    let unitPrice = Number(g.estimatedPrice || 0);
-    let priceCurrency = market === "TW" ? "TWD" : "USD";
-
-    const [inst] = await db
-      .select({ id: instruments.id })
-      .from(instruments)
-      .where(and(eq(instruments.symbol, symbol), eq(instruments.market, market)))
-      .limit(1);
-
-    if (inst) {
-      const [snap] = await db
-        .select()
-        .from(priceSnapshots)
-        .where(eq(priceSnapshots.instrumentId, inst.id))
-        .orderBy(desc(priceSnapshots.asOf), desc(priceSnapshots.createdAt))
-        .limit(1);
-      if (snap && Number(snap.price) > 0) {
-        unitPrice = Number(snap.price);
-        priceCurrency = snap.currency.toUpperCase();
-      }
-    }
-    grantQuoteMap.set(g.id, {
-      symbol,
-      unitPrice,
-      priceCurrency,
-      sellToCoverPct: Number(g.sellToCoverPct || 0),
-      isDummy: Boolean(g.isDummy),
-    });
-  }
-
-  const allVests =
+  // Batch-resolve latest price per grant once
+  const [grantQuoteMap, allVests] = await Promise.all([
+    resolveGrantLatestQuotes(db, grants),
     grants.length > 0
-      ? await db
-        .select()
-        .from(rsuVests)
-        .where(inArray(rsuVests.grantId, grants.map((g) => g.id)))
-      : [];
+      ? db
+          .select()
+          .from(rsuVests)
+          .where(inArray(rsuVests.grantId, grants.map((g) => g.id)))
+      : Promise.resolve([]),
+  ]);
 
   const yearSet = new Set<number>([fromYear, fromYear + 1]);
   // Map<year, Map<grantId, { netShares, vestedActualNative, marketTaxShares }>>
@@ -951,7 +985,7 @@ export async function getMultiYearCompensationForecast(
     yearSet.add(y);
     const quote = grantQuoteMap.get(v.grantId);
     const pct = v.sellToCoverPct != null ? Number(v.sellToCoverPct) : (quote?.sellToCoverPct ?? 0);
-    const netQty = Number(v.quantity) * (1 - Math.min(100, Math.max(0, pct)) / 100);
+    const netQty = computeNetRsuQty(v.quantity, pct);
     let gMap = sharesByYearGrant.get(y);
     if (!gMap) {
       gMap = new Map();
@@ -988,7 +1022,7 @@ export async function getMultiYearCompensationForecast(
     const bonusProration = computeHireDateProration(hireDate, yr, perfCutoffMmdd);
     const fullBonusMinor = computeAnnualBonusMinor(annualPayrollGrossMinor, effectiveBonusRatePct);
     const annualBonusMinor = BigInt(Math.round(Number(fullBonusMinor) * bonusProration.factor));
-    const bonusWithholdingMinor = annualBonusMinor >= 8_850_100n ? (annualBonusMinor * 5n) / 100n : 0n;
+    const bonusWithholdingMinor = computeBonusWithholdingMinor(annualBonusMinor);
     const annualWithheldTaxMinor = raised.annualPayrollWithheldTaxMinor + bonusWithholdingMinor;
     const annualCashIncomeMinor = annualPayrollNetMinor + annualBonusMinor;
 
@@ -1147,6 +1181,7 @@ export async function generateDuePayrolls(
           .from(transactions)
           .where(
             and(
+              isNull(transactions.deletedAt),
               eq(transactions.userId, fresh.userId),
               eq(transactions.accountId, fresh.depositAccountId),
               eq(transactions.occurredAt, occurredAt),

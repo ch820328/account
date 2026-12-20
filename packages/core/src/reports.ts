@@ -1,15 +1,17 @@
 import { type Database, accounts, categories, transactions, transactionSplits } from "@acc/db";
-import { and, asc, eq, inArray, ne, or } from "drizzle-orm";
+import { and, asc, eq, gte, ilike, inArray, isNull, lt, ne, or } from "drizzle-orm";
 import { isLiabilityAccount } from "./accounts";
+import { extractBillingPeriodFromNote, prorateAmountByPeriodMonths } from "./annual-budgets";
 import { normalizeNoteForDedup } from "./csv-import";
 import { getBaseCurrency } from "./currency";
 import {
   buildMonthRangeTxFilter,
   buildMonthTxFilter,
+  getAccountingMonthBounds,
+  getAccountingMonthKey,
+  getAccountingYearBounds,
   getTaipeiDateParts,
-  getTaipeiMonthBounds,
-  getTaipeiMonthKey,
-  getTaipeiYearBounds,
+  getUserPaydayDay,
   offsetMonthKey,
 } from "./dates";
 import { latestFxRates, toBaseMinor } from "./net-worth";
@@ -117,8 +119,41 @@ export function findRefundedCreditPairIds(
   return { refundedExpenseIds, matchedRefundIds };
 }
 
+/** Compute net out-of-pocket expense minor units after subtracting any reimbursable offset. */
+export function netExpenseMinor(amountMinor: bigint, reimbursableMinor?: bigint | null): bigint {
+  if (!reimbursableMinor || reimbursableMinor <= 0n) return amountMinor;
+  return amountMinor > reimbursableMinor ? amountMinor - reimbursableMinor : 0n;
+}
+
+/** Resolve effective budget scope for an expense: cash accounts default to "allowance", others default to "category". */
+export function resolveExpenseScope(
+  accountType: string | null | undefined,
+  expenseScope: string | null | undefined,
+): "allowance" | "category" {
+  if (expenseScope === "allowance" || expenseScope === "category") return expenseScope;
+  return accountType === "cash" ? "allowance" : "category";
+}
+
+/** True when a cash-account expense is an internal personal-allowance breakdown (already funded by ATM withdrawal). */
+export function isCashAllowanceInternalExpense(
+  accountType: string | null | undefined,
+  expenseScope: string | null | undefined,
+): boolean {
+  return accountType === "cash" && resolveExpenseScope(accountType, expenseScope) === "allowance";
+}
+
 function aggregateSourceBreakdown(
-  rows: { type: string; amountMinor: bigint; currency: string; source: string; accountType?: string | null }[],
+  rows: {
+    type: string;
+    amountMinor: bigint;
+    reimbursableMinor?: bigint | null;
+    isReimbursement?: boolean | null;
+    expenseScope?: string | null;
+    fxRateToBase?: string | null;
+    currency: string;
+    source: string;
+    accountType?: string | null;
+  }[],
   base: string,
   rates: Map<string, string>,
 ): MonthlyBreakdown {
@@ -131,8 +166,10 @@ function aggregateSourceBreakdown(
   let loanTransfer = 0n;
 
   for (const r of rows) {
-    const amt = toBaseMinor(r.amountMinor, r.currency, base, rates);
+    if (r.source === "reconciliation") continue;
     if (r.type === "income") {
+      if (r.isReimbursement) continue;
+      const amt = toBaseMinor(r.amountMinor, r.currency, base, rates, r.fxRateToBase);
       if (r.accountType === "credit") {
         // Credit card refunds / rebates offset card spending rather than counting as income
         living -= amt;
@@ -140,6 +177,9 @@ function aggregateSourceBreakdown(
         incomeMinor += amt;
       }
     } else if (r.type === "expense") {
+      if (isCashAllowanceInternalExpense(r.accountType, r.expenseScope)) continue;
+      const effectiveMinor = netExpenseMinor(r.amountMinor, r.reimbursableMinor);
+      const amt = toBaseMinor(effectiveMinor, r.currency, base, rates, r.fxRateToBase);
       switch (r.source) {
         case "manual":
         case "csv":
@@ -158,6 +198,7 @@ function aggregateSourceBreakdown(
           other += amt;
       }
     } else if (r.type === "transfer" && r.source === "loan") {
+      const amt = toBaseMinor(r.amountMinor, r.currency, base, rates, r.fxRateToBase);
       loanTransfer += amt;
     }
   }
@@ -165,14 +206,14 @@ function aggregateSourceBreakdown(
   const clampedLiving = living > 0n ? living : 0n;
   const rawNetExpense = living + installment + recurring + other;
   const netIncomeMinor = incomeMinor >= payroll ? incomeMinor - payroll : incomeMinor;
-  const netExpenseMinor = rawNetExpense > 0n ? rawNetExpense : 0n;
-  const grossExpenseMinor = netExpenseMinor + payroll;
+  const clampedNetExpenseMinor = rawNetExpense > 0n ? rawNetExpense : 0n;
+  const grossExpenseMinor = clampedNetExpenseMinor + payroll;
 
   return {
     baseCurrency: base,
     incomeMinor: netIncomeMinor,
     grossIncomeMinor: incomeMinor,
-    expenseMinor: netExpenseMinor,
+    expenseMinor: clampedNetExpenseMinor,
     grossExpenseMinor,
     living: clampedLiving,
     installment,
@@ -189,13 +230,17 @@ export async function monthlyBreakdown(
   userId: string,
   nowOrMonth?: Date | string,
   baseCurrencyOverride?: string,
+  paydayDayOverride?: number,
 ): Promise<MonthlyBreakdown> {
   const base = (baseCurrencyOverride || getBaseCurrency()).toUpperCase();
+  const paydayDay = paydayDayOverride ?? (await getUserPaydayDay(db, userId));
   const monthStr =
     typeof nowOrMonth === "string" && /^\d{4}-\d{2}$/.test(nowOrMonth)
       ? nowOrMonth
-      : getTaipeiMonthKey(nowOrMonth instanceof Date ? nowOrMonth : new Date());
-  const { end } = getTaipeiMonthBounds(monthStr);
+      : getAccountingMonthKey(nowOrMonth instanceof Date ? nowOrMonth : new Date(), paydayDay);
+  const { start, end } = getAccountingMonthBounds(monthStr, paydayDay);
+  const periodLookbackStart = new Date(start.getTime() - 15 * 86_400_000);
+  const periodLookaheadEnd = new Date(end.getTime() + 180 * 86_400_000);
 
   const [rates, rows] = await Promise.all([
     latestFxRates(db, end),
@@ -203,16 +248,54 @@ export async function monthlyBreakdown(
       .select({
         type: transactions.type,
         amountMinor: transactions.amountMinor,
+        reimbursableMinor: transactions.reimbursableMinor,
+        isReimbursement: transactions.isReimbursement,
+        expenseScope: transactions.expenseScope,
+        fxRateToBase: transactions.fxRateToBase,
         currency: transactions.currency,
         source: transactions.source,
+        note: transactions.note,
         accountType: accounts.type,
       })
       .from(transactions)
       .leftJoin(accounts, eq(transactions.accountId, accounts.id))
-      .where(and(eq(transactions.userId, userId), buildMonthTxFilter(monthStr))),
+      .where(
+        and(
+          eq(transactions.userId, userId),
+          or(
+            buildMonthTxFilter(monthStr, paydayDay),
+            and(
+              isNull(transactions.deletedAt),
+              eq(transactions.type, "expense"),
+              or(
+                ilike(transactions.note, "%[計費區間:%"),
+                ilike(transactions.note, "%[計費週期:%"),
+                ilike(transactions.note, "%[期間:%"),
+                ilike(transactions.note, "%[週期:%"),
+              ),
+              gte(transactions.occurredAt, periodLookbackStart),
+              lt(transactions.occurredAt, periodLookaheadEnd),
+            ),
+          ),
+        ),
+      ),
   ]);
 
-  return aggregateSourceBreakdown(rows, base, rates);
+  const effectiveRows = rows.flatMap((r) => {
+    if (r.type !== "expense") return [r];
+    const period = extractBillingPeriodFromNote(r.note);
+    if (!period) return [r];
+    const pAmt =
+      prorateAmountByPeriodMonths(r.amountMinor, period.startDate, period.endDate, paydayDay).get(monthStr) ?? 0n;
+    if (pAmt <= 0n) return [];
+    const pReimb =
+      r.reimbursableMinor && r.reimbursableMinor > 0n
+        ? (prorateAmountByPeriodMonths(r.reimbursableMinor, period.startDate, period.endDate, paydayDay).get(monthStr) ?? 0n)
+        : r.reimbursableMinor;
+    return [{ ...r, amountMinor: pAmt, reimbursableMinor: pReimb }];
+  });
+
+  return aggregateSourceBreakdown(effectiveRows, base, rates);
 }
 
 export interface AnnualBreakdown extends MonthlyBreakdown {
@@ -225,9 +308,11 @@ export async function annualBreakdown(
   userId: string,
   year: number = getTaipeiDateParts().year,
   baseCurrencyOverride?: string,
+  paydayDayOverride?: number,
 ): Promise<AnnualBreakdown> {
   const base = (baseCurrencyOverride || getBaseCurrency()).toUpperCase();
-  const { end } = getTaipeiYearBounds(year);
+  const paydayDay = paydayDayOverride ?? (await getUserPaydayDay(db, userId));
+  const { end } = getAccountingYearBounds(year, paydayDay);
   const yearStr = String(year);
 
   const [rates, rows] = await Promise.all([
@@ -236,6 +321,10 @@ export async function annualBreakdown(
       .select({
         type: transactions.type,
         amountMinor: transactions.amountMinor,
+        reimbursableMinor: transactions.reimbursableMinor,
+        isReimbursement: transactions.isReimbursement,
+        expenseScope: transactions.expenseScope,
+        fxRateToBase: transactions.fxRateToBase,
         currency: transactions.currency,
         source: transactions.source,
         accountType: accounts.type,
@@ -245,7 +334,7 @@ export async function annualBreakdown(
       .where(
         and(
           eq(transactions.userId, userId),
-          buildMonthRangeTxFilter(`${yearStr}-01`, `${yearStr}-12`),
+          buildMonthRangeTxFilter(`${yearStr}-01`, `${yearStr}-12`, paydayDay),
         ),
       ),
   ]);
@@ -269,25 +358,51 @@ export async function incomeExpenseTrend(
   months = 12,
   now: Date = new Date(),
   baseCurrencyOverride?: string,
+  paydayDayOverride?: number,
 ): Promise<{ baseCurrency: string; points: MonthlyPoint[] }> {
   const base = (baseCurrencyOverride || getBaseCurrency()).toUpperCase();
+  const paydayDay = paydayDayOverride ?? (await getUserPaydayDay(db, userId));
   const rates = await latestFxRates(db, now);
-  const currentMonthKey = getTaipeiMonthKey(now);
+  const currentMonthKey = getAccountingMonthKey(now, paydayDay);
   const startMonthStr = offsetMonthKey(currentMonthKey, -(months - 1));
+  const trendStartDate = getAccountingMonthBounds(startMonthStr, paydayDay).start;
 
   const rows = await db
     .select({
       type: transactions.type,
       amountMinor: transactions.amountMinor,
+      reimbursableMinor: transactions.reimbursableMinor,
+      isReimbursement: transactions.isReimbursement,
+      expenseScope: transactions.expenseScope,
+      fxRateToBase: transactions.fxRateToBase,
       currency: transactions.currency,
       occurredAt: transactions.occurredAt,
       statementMonth: transactions.statementMonth,
       source: transactions.source,
+      note: transactions.note,
       accountType: accounts.type,
     })
     .from(transactions)
     .leftJoin(accounts, eq(transactions.accountId, accounts.id))
-    .where(and(eq(transactions.userId, userId), buildMonthRangeTxFilter(startMonthStr)));
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        or(
+          buildMonthRangeTxFilter(startMonthStr, undefined, paydayDay),
+          and(
+            isNull(transactions.deletedAt),
+            eq(transactions.type, "expense"),
+            or(
+              ilike(transactions.note, "%[計費區間:%"),
+              ilike(transactions.note, "%[計費週期:%"),
+              ilike(transactions.note, "%[期間:%"),
+              ilike(transactions.note, "%[週期:%"),
+            ),
+            gte(transactions.occurredAt, trendStartDate),
+          ),
+        ),
+      ),
+    );
 
   const byMonth = new Map<string, { income: bigint; expense: bigint }>();
   for (let i = 0; i < months; i++) {
@@ -295,21 +410,36 @@ export async function incomeExpenseTrend(
   }
 
   for (const r of rows) {
-    const key = r.statementMonth?.trim() || getTaipeiMonthKey(r.occurredAt);
-    const bucket = byMonth.get(key);
-    if (!bucket) continue;
-    const amt = toBaseMinor(r.amountMinor, r.currency, base, rates);
+    if (r.source === "reconciliation") continue;
+    const key = r.statementMonth?.trim() || getAccountingMonthKey(r.occurredAt, paydayDay);
     if (r.type === "income") {
+      const bucket = byMonth.get(key);
+      if (!bucket || r.isReimbursement) continue;
+      const amt = toBaseMinor(r.amountMinor, r.currency, base, rates, r.fxRateToBase);
       if (r.accountType === "credit") {
         bucket.expense -= amt;
       } else {
         bucket.income += amt;
       }
     } else if (r.type === "expense") {
-      if (r.source === "payroll") {
-        bucket.income = bucket.income >= amt ? bucket.income - amt : 0n;
+      if (isCashAllowanceInternalExpense(r.accountType, r.expenseScope)) continue;
+      const effectiveMinor = netExpenseMinor(r.amountMinor, r.reimbursableMinor);
+      const amt = toBaseMinor(effectiveMinor, r.currency, base, rates, r.fxRateToBase);
+      const period = extractBillingPeriodFromNote(r.note);
+      if (period && r.source !== "payroll") {
+        const prorated = prorateAmountByPeriodMonths(amt, period.startDate, period.endDate, paydayDay);
+        for (const [pKey, pAmt] of prorated.entries()) {
+          const pBucket = byMonth.get(pKey);
+          if (pBucket) pBucket.expense += pAmt;
+        }
       } else {
-        bucket.expense += amt;
+        const bucket = byMonth.get(key);
+        if (!bucket) continue;
+        if (r.source === "payroll") {
+          bucket.income = bucket.income >= amt ? bucket.income - amt : 0n;
+        } else {
+          bucket.expense += amt;
+        }
       }
     }
   }
@@ -366,7 +496,8 @@ export async function monthlyHistory(
 ): Promise<{ baseCurrency: string; months: MonthlyHistoryRow[] }> {
   const base = getBaseCurrency();
   const rates = await latestFxRates(db);
-  const toBase = (m: bigint, c: string) => toBaseMinor(m, c, base, rates);
+  const toBase = (m: bigint, c: string, snap?: string | null) =>
+    toBaseMinor(m, c, base, rates, snap);
 
   const accts = await db.select().from(accounts).where(eq(accounts.userId, userId));
   const assetIds = new Set(accts.filter((a) => !isLiabilityAccount(a.type)).map((a) => a.id));
@@ -379,6 +510,9 @@ export async function monthlyHistory(
     .select({
       type: transactions.type,
       amountMinor: transactions.amountMinor,
+      reimbursableMinor: transactions.reimbursableMinor,
+      isReimbursement: transactions.isReimbursement,
+      fxRateToBase: transactions.fxRateToBase,
       currency: transactions.currency,
       accountId: transactions.accountId,
       transferAccountId: transactions.transferAccountId,
@@ -387,11 +521,12 @@ export async function monthlyHistory(
       source: transactions.source,
     })
     .from(transactions)
-    .where(eq(transactions.userId, userId))
+    .where(and(eq(transactions.userId, userId), isNull(transactions.deletedAt)))
     .orderBy(asc(transactions.occurredAt));
 
-  const firstMonthKey = txs.length ? getTaipeiMonthKey(txs[0]!.occurredAt) : getTaipeiMonthKey(now);
-  const endMonthKey = getTaipeiMonthKey(now);
+  const paydayDay = await getUserPaydayDay(db, userId);
+  const firstMonthKey = txs.length ? getAccountingMonthKey(txs[0]!.occurredAt, paydayDay) : getAccountingMonthKey(now, paydayDay);
+  const endMonthKey = getAccountingMonthKey(now, paydayDay);
   const stats = new Map<string, { income: bigint; expense: bigint }>();
 
   // Build the ordered month range from the first transaction to the current month.
@@ -407,7 +542,8 @@ export async function monthlyHistory(
 
   // Populate monthly income & expense based on accounting/statement month
   for (const t of txs) {
-    const targetMonth = t.statementMonth?.trim() || getTaipeiMonthKey(t.occurredAt);
+    if (t.source === "reconciliation") continue;
+    const targetMonth = t.statementMonth?.trim() || getAccountingMonthKey(t.occurredAt, paydayDay);
     if (!stats.has(targetMonth)) {
       stats.set(targetMonth, { income: 0n, expense: 0n });
       if (!order.includes(targetMonth)) {
@@ -416,14 +552,17 @@ export async function monthlyHistory(
       }
     }
     const bucket = stats.get(targetMonth)!;
-    const amt = toBase(t.amountMinor, t.currency);
     if (t.type === "income") {
+      if (t.isReimbursement) continue;
+      const amt = toBase(t.amountMinor, t.currency, t.fxRateToBase);
       if (creditIds.has(t.accountId)) {
         bucket.expense -= amt;
       } else {
         bucket.income += amt;
       }
     } else if (t.type === "expense") {
+      const effectiveMinor = netExpenseMinor(t.amountMinor, t.reimbursableMinor);
+      const amt = toBase(effectiveMinor, t.currency, t.fxRateToBase);
       if (t.source === "payroll") {
         bucket.income = bucket.income >= amt ? bucket.income - amt : 0n;
       } else {
@@ -436,7 +575,7 @@ export async function monthlyHistory(
   const endCashByMonth = new Map<string, bigint>();
   let ti = 0;
   for (const key of order) {
-    while (ti < txs.length && getTaipeiMonthKey(txs[ti]!.occurredAt) <= key) {
+    while (ti < txs.length && getAccountingMonthKey(txs[ti]!.occurredAt, paydayDay) <= key) {
       const t = txs[ti]!;
       const amt = toBase(t.amountMinor, t.currency);
       running += cashDelta({
@@ -480,9 +619,13 @@ export async function monthCategoryTotals(
   userId: string,
   month: string,
   baseCurrencyOverride?: string,
+  paydayDayOverride?: number,
 ): Promise<{ baseCurrency: string; totals: CategoryTotal[] }> {
   const base = (baseCurrencyOverride || getBaseCurrency()).toUpperCase();
-  const { end } = getTaipeiMonthBounds(month);
+  const paydayDay = paydayDayOverride ?? (await getUserPaydayDay(db, userId));
+  const { start, end } = getAccountingMonthBounds(month, paydayDay);
+  const periodLookbackStart = new Date(start.getTime() - 15 * 86_400_000);
+  const periodLookaheadEnd = new Date(end.getTime() + 180 * 86_400_000);
 
   const [rates, allCats, rows] = await Promise.all([
     latestFxRates(db, end),
@@ -493,8 +636,13 @@ export async function monthCategoryTotals(
         type: transactions.type,
         categoryId: transactions.categoryId,
         amountMinor: transactions.amountMinor,
+        reimbursableMinor: transactions.reimbursableMinor,
+        expenseScope: transactions.expenseScope,
+        accountType: accounts.type,
+        fxRateToBase: transactions.fxRateToBase,
         currency: transactions.currency,
         source: transactions.source,
+        note: transactions.note,
       })
       .from(transactions)
       .leftJoin(accounts, eq(transactions.accountId, accounts.id))
@@ -506,13 +654,42 @@ export async function monthCategoryTotals(
             and(eq(transactions.type, "income"), eq(accounts.type, "credit")),
           ),
           ne(transactions.source, "payroll"),
-          buildMonthTxFilter(month),
+          ne(transactions.source, "reconciliation"),
+          or(
+            buildMonthTxFilter(month, paydayDay),
+            and(
+              isNull(transactions.deletedAt),
+              eq(transactions.type, "expense"),
+              or(
+                ilike(transactions.note, "%[計費區間:%"),
+                ilike(transactions.note, "%[計費週期:%"),
+                ilike(transactions.note, "%[期間:%"),
+                ilike(transactions.note, "%[週期:%"),
+              ),
+              gte(transactions.occurredAt, periodLookbackStart),
+              lt(transactions.occurredAt, periodLookaheadEnd),
+            ),
+          ),
         ),
       ),
   ]);
 
+  const effectiveRows = rows.flatMap((r) => {
+    if (r.type !== "expense") return [r];
+    const period = extractBillingPeriodFromNote(r.note);
+    if (!period) return [r];
+    const pAmt =
+      prorateAmountByPeriodMonths(r.amountMinor, period.startDate, period.endDate, paydayDay).get(month) ?? 0n;
+    if (pAmt <= 0n) return [];
+    const pReimb =
+      r.reimbursableMinor && r.reimbursableMinor > 0n
+        ? (prorateAmountByPeriodMonths(r.reimbursableMinor, period.startDate, period.endDate, paydayDay).get(month) ?? 0n)
+        : r.reimbursableMinor;
+    return [{ ...r, amountMinor: pAmt, reimbursableMinor: pReimb }];
+  });
+
   // Expand any split transactions into their sub-category legs
-  const txIds = rows.map((r) => r.id);
+  const txIds = effectiveRows.map((r) => r.id);
   const splitRows =
     txIds.length > 0
       ? await db
@@ -530,22 +707,28 @@ export async function monthCategoryTotals(
     arr.push(sp);
     splitsByTxId.set(sp.transactionId, arr);
   }
-  const expandedRows = rows.flatMap((r) => {
+  const expandedRows = effectiveRows.flatMap((r) => {
     const sp = splitsByTxId.get(r.id);
     if (!sp || sp.length === 0) return [r];
     return sp.map((s) => ({ ...r, categoryId: s.categoryId, amountMinor: s.amountMinor }));
   });
 
   const catMap = new Map(allCats.map((c) => [c.id, c]));
+  const allowanceCat = allCats.find((c) => !c.parentId && c.name.includes("零用金"));
 
   const byCatKey = new Map<string, CategoryTotal>();
   for (const r of expandedRows) {
+    if (r.type === "expense" && isCashAllowanceInternalExpense(r.accountType, r.expenseScope)) continue;
     let name = "未分類";
     let parentName = "待分類項目";
-    const catId: string | null = r.categoryId;
+    const effectiveCatId: string | null =
+      r.type === "expense" && r.expenseScope === "allowance" && allowanceCat
+        ? allowanceCat.id
+        : r.categoryId;
+    const catId: string | null = effectiveCatId;
 
-    if (r.categoryId && catMap.has(r.categoryId)) {
-      const cat = catMap.get(r.categoryId)!;
+    if (effectiveCatId && catMap.has(effectiveCatId)) {
+      const cat = catMap.get(effectiveCatId)!;
       name = cat.name;
       if (cat.parentId && catMap.has(cat.parentId)) {
         parentName = catMap.get(cat.parentId)!.name;
@@ -558,7 +741,9 @@ export async function monthCategoryTotals(
     }
 
     const key = `${parentName}:::${name}`;
-    const rawBaseAmt = toBaseMinor(r.amountMinor, r.currency, base, rates);
+    const effectiveMinor =
+      r.type === "expense" ? netExpenseMinor(r.amountMinor, r.reimbursableMinor) : r.amountMinor;
+    const rawBaseAmt = toBaseMinor(effectiveMinor, r.currency, base, rates, r.fxRateToBase);
     const signedAmt = r.type === "income" ? -rawBaseAmt : rawBaseAmt;
     const existing = byCatKey.get(key);
     if (existing) {
@@ -598,16 +783,22 @@ export async function monthExpenseByCategoryId(
   db: Database,
   userId: string,
   now: Date = new Date(),
+  paydayDayOverride?: number,
 ): Promise<Map<string, bigint>> {
   const base = getBaseCurrency();
+  const paydayDay = paydayDayOverride ?? (await getUserPaydayDay(db, userId));
   const rates = await latestFxRates(db);
-  const monthStr = getTaipeiMonthKey(now);
+  const monthStr = getAccountingMonthKey(now, paydayDay);
 
   const rows = await db
     .select({
       id: transactions.id,
       type: transactions.type,
       amountMinor: transactions.amountMinor,
+      reimbursableMinor: transactions.reimbursableMinor,
+      expenseScope: transactions.expenseScope,
+      accountType: accounts.type,
+      fxRateToBase: transactions.fxRateToBase,
       currency: transactions.currency,
       categoryId: transactions.categoryId,
     })
@@ -621,7 +812,8 @@ export async function monthExpenseByCategoryId(
           and(eq(transactions.type, "income"), eq(accounts.type, "credit")),
         ),
         ne(transactions.source, "payroll"),
-        buildMonthTxFilter(monthStr),
+        ne(transactions.source, "reconciliation"),
+        buildMonthTxFilter(monthStr, paydayDay),
       ),
     );
 
@@ -651,8 +843,11 @@ export async function monthExpenseByCategoryId(
 
   const byId = new Map<string, bigint>();
   for (const r of expandedRows) {
+    if (r.type === "expense" && isCashAllowanceInternalExpense(r.accountType, r.expenseScope)) continue;
     if (!r.categoryId) continue;
-    const rawAmt = toBaseMinor(r.amountMinor, r.currency, base, rates);
+    const effectiveMinor =
+      r.type === "expense" ? netExpenseMinor(r.amountMinor, r.reimbursableMinor) : r.amountMinor;
+    const rawAmt = toBaseMinor(effectiveMinor, r.currency, base, rates, r.fxRateToBase);
     const signedAmt = r.type === "income" ? -rawAmt : rawAmt;
     byId.set(r.categoryId, (byId.get(r.categoryId) ?? 0n) + signedAmt);
   }
@@ -668,9 +863,11 @@ export async function categoryExpenseTotals(
   userId: string,
   year: number = getTaipeiDateParts().year,
   baseCurrencyOverride?: string,
+  paydayDayOverride?: number,
 ): Promise<{ baseCurrency: string; totals: CategoryTotal[] }> {
   const base = (baseCurrencyOverride || getBaseCurrency()).toUpperCase();
-  const { end } = getTaipeiYearBounds(year);
+  const paydayDay = paydayDayOverride ?? (await getUserPaydayDay(db, userId));
+  const { end } = getAccountingYearBounds(year, paydayDay);
   const rates = await latestFxRates(db, end);
 
   const userCats = await db
@@ -685,6 +882,10 @@ export async function categoryExpenseTotals(
       id: transactions.id,
       type: transactions.type,
       amountMinor: transactions.amountMinor,
+      reimbursableMinor: transactions.reimbursableMinor,
+      expenseScope: transactions.expenseScope,
+      accountType: accounts.type,
+      fxRateToBase: transactions.fxRateToBase,
       currency: transactions.currency,
       categoryId: transactions.categoryId,
     })
@@ -698,7 +899,8 @@ export async function categoryExpenseTotals(
           and(eq(transactions.type, "income"), eq(accounts.type, "credit")),
         ),
         ne(transactions.source, "payroll"),
-        buildMonthRangeTxFilter(`${yearStr}-01`, `${yearStr}-12`),
+        ne(transactions.source, "reconciliation"),
+        buildMonthRangeTxFilter(`${yearStr}-01`, `${yearStr}-12`, paydayDay),
       ),
     );
 
@@ -726,14 +928,20 @@ export async function categoryExpenseTotals(
     return sp.map((s) => ({ ...r, categoryId: s.categoryId, amountMinor: s.amountMinor }));
   });
 
+  const allowanceCat = userCats.find((c) => !c.parentId && c.name.includes("零用金"));
   const byCatKey = new Map<string, CategoryTotal>();
   for (const r of expandedRows) {
+    if (r.type === "expense" && isCashAllowanceInternalExpense(r.accountType, r.expenseScope)) continue;
     let name = "未分類";
     let parentName = "一般支出";
-    const catId: string | null = r.categoryId;
+    const effectiveCatId: string | null =
+      r.type === "expense" && r.expenseScope === "allowance" && allowanceCat
+        ? allowanceCat.id
+        : r.categoryId;
+    const catId: string | null = effectiveCatId;
 
-    if (r.categoryId && catMap.has(r.categoryId)) {
-      const c = catMap.get(r.categoryId)!;
+    if (effectiveCatId && catMap.has(effectiveCatId)) {
+      const c = catMap.get(effectiveCatId)!;
       name = c.name;
       if (c.parentId && catMap.has(c.parentId)) {
         parentName = catMap.get(c.parentId)!.name;
@@ -743,7 +951,9 @@ export async function categoryExpenseTotals(
     }
 
     const key = `${parentName}:::${name}`;
-    const rawAmt = toBaseMinor(r.amountMinor, r.currency, base, rates);
+    const effectiveMinor =
+      r.type === "expense" ? netExpenseMinor(r.amountMinor, r.reimbursableMinor) : r.amountMinor;
+    const rawAmt = toBaseMinor(effectiveMinor, r.currency, base, rates, r.fxRateToBase);
     const signedAmt = r.type === "income" ? -rawAmt : rawAmt;
     const existing = byCatKey.get(key);
     if (existing) {
@@ -812,6 +1022,7 @@ export function findSameCategoryDuplicateGroups<T extends DuplicateAuditTxInput>
     (t) =>
       t.type === "expense" &&
       t.source !== "payroll" &&
+      t.source !== "reconciliation" &&
       t.amountMinor > 0n &&
       !refundedExpenseIds.has(t.id),
   );

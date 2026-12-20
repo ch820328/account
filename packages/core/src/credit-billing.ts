@@ -1,6 +1,7 @@
 import { type Database, transactions } from "@acc/db";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import {
+  DEFAULT_PAYDAY_DAY,
   getTaipeiDateIso,
   getTaipeiDateParts,
   getTaipeiMonthKey,
@@ -60,6 +61,22 @@ export interface CreditCardLiveSummary {
   unbilledMonthKey: string;
 }
 
+function makeClampedTaipeiDate(
+  year: number,
+  month: number,
+  day: number,
+  hour = 0,
+  minute = 0,
+  second = 0,
+  ms = 0,
+): Date {
+  const ym = new Date(Date.UTC(year, month - 1, 1));
+  const y = ym.getUTCFullYear();
+  const m = ym.getUTCMonth() + 1;
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return makeTaipeiDate(y, m, Math.min(day, lastDay), hour, minute, second, ms);
+}
+
 /**
  * Compute all billing/repayment cycle boundaries for a credit card in Taiwan time (UTC+8).
  */
@@ -72,15 +89,18 @@ export function getCardBillingCycles(
   const repaymentDay = repaymentDayRaw ?? 25;
   const { year, month, day } = getTaipeiDateParts(now);
 
+  const curMonthLastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const effectiveBillingDayThisMonth = Math.min(billingDay, curMonthLastDay);
+
   // Latest closed statement date:
-  // If today's Taipei day >= billingDay, this month's statement has closed; otherwise last month's.
+  // If today's Taipei day >= effective billingDay this month, this month's statement has closed; otherwise last month's.
   const latestBillingDate =
-    day >= billingDay
-      ? makeTaipeiDate(year, month, billingDay, 23, 59, 59, 999)
-      : makeTaipeiDate(year, month - 1, billingDay, 23, 59, 59, 999);
+    day >= effectiveBillingDayThisMonth
+      ? makeClampedTaipeiDate(year, month, billingDay, 23, 59, 59, 999)
+      : makeClampedTaipeiDate(year, month - 1, billingDay, 23, 59, 59, 999);
 
   const latestParts = getTaipeiDateParts(latestBillingDate);
-  const unbilledBillingDate = makeTaipeiDate(
+  const unbilledBillingDate = makeClampedTaipeiDate(
     latestParts.year,
     latestParts.month + 1,
     billingDay,
@@ -89,7 +109,7 @@ export function getCardBillingCycles(
     59,
     999,
   );
-  const previousBillingDate = makeTaipeiDate(
+  const previousBillingDate = makeClampedTaipeiDate(
     latestParts.year,
     latestParts.month - 1,
     billingDay,
@@ -98,7 +118,7 @@ export function getCardBillingCycles(
     59,
     999,
   );
-  const prePreviousBillingDate = makeTaipeiDate(
+  const prePreviousBillingDate = makeClampedTaipeiDate(
     latestParts.year,
     latestParts.month - 2,
     billingDay,
@@ -115,18 +135,18 @@ export function getCardBillingCycles(
   const getDueDate = (billingDate: Date) => {
     const p = getTaipeiDateParts(billingDate);
     return repaymentDay > billingDay
-      ? makeTaipeiDate(p.year, p.month, repaymentDay, 0, 0, 0, 0)
-      : makeTaipeiDate(p.year, p.month + 1, repaymentDay, 0, 0, 0, 0);
+      ? makeClampedTaipeiDate(p.year, p.month, repaymentDay, 0, 0, 0, 0)
+      : makeClampedTaipeiDate(p.year, p.month + 1, repaymentDay, 0, 0, 0, 0);
   };
 
   const currentDueDate = getDueDate(latestBillingDate);
   const pastDueDate = getDueDate(previousBillingDate);
 
-  const unbilledCycleStart = makeTaipeiDate(latestParts.year, latestParts.month, billingDay + 1);
+  const unbilledCycleStart = makeTaipeiDate(latestParts.year, latestParts.month, latestParts.day + 1);
   const prevParts = getTaipeiDateParts(previousBillingDate);
-  const currentCycleStart = makeTaipeiDate(prevParts.year, prevParts.month, billingDay + 1);
+  const currentCycleStart = makeTaipeiDate(prevParts.year, prevParts.month, prevParts.day + 1);
   const prePrevParts = getTaipeiDateParts(prePreviousBillingDate);
-  const pastCycleStart = makeTaipeiDate(prePrevParts.year, prePrevParts.month, billingDay + 1);
+  const pastCycleStart = makeTaipeiDate(prePrevParts.year, prePrevParts.month, prePrevParts.day + 1);
 
   return {
     billingDay,
@@ -154,13 +174,17 @@ export function resolveTxStatementMonth(
   occurredAt: Date | string,
   statementMonth: string | null | undefined,
   billingDayRaw: number | null | undefined,
+  paydayDay: number = DEFAULT_PAYDAY_DAY,
 ): string {
   const trimmed = statementMonth?.trim();
   if (trimmed) return trimmed;
 
   const billingDay = billingDayRaw ?? 10;
   const { year, month, day } = getTaipeiDateParts(occurredAt);
-  if (day <= billingDay) {
+  // From 2026-12-25 onward, any un-assigned transaction occurring on or after payday rolls to next cycle
+  const inPaydayRegime = year > 2026 || (year === 2026 && month === 12 && day >= paydayDay);
+  const shouldRollNext = inPaydayRegime ? day >= paydayDay || day > billingDay : day > billingDay;
+  if (!shouldRollNext) {
     return `${year}-${String(month).padStart(2, "0")}`;
   }
   const next = new Date(Date.UTC(year, month, 1));
@@ -224,10 +248,13 @@ export function computeCreditCardBillingBreakdown<TTx extends CreditCardTxInput>
   }
   if (unpaidCurrentStmtExpenses < 0n) unpaidCurrentStmtExpenses = 0n;
 
+  // Repayments made on or after the statement close calendar date (Taipei 00:00) count toward settling the closed statement
+  const latestParts = getTaipeiDateParts(cycles.latestBillingDate);
+  const latestBillingDayStart = makeTaipeiDate(latestParts.year, latestParts.month, latestParts.day, 0, 0, 0, 0);
   let repaidForCurrentCycle = 0n;
   for (const t of params.incomingTransfers) {
     const d = typeof t.occurredAt === "string" ? new Date(t.occurredAt) : t.occurredAt;
-    if (d > cycles.latestBillingDate) {
+    if (d >= latestBillingDayStart) {
       const amt =
         t.transferAmountMinor !== null && t.transferAmountMinor !== undefined
           ? t.transferAmountMinor
@@ -288,6 +315,7 @@ export async function getCreditCardsLiveSummary(
       .where(
         and(
           eq(transactions.userId, userId),
+          isNull(transactions.deletedAt),
           inArray(transactions.accountId, creditIds),
           eq(transactions.isPaid, false),
         ),
@@ -303,6 +331,7 @@ export async function getCreditCardsLiveSummary(
       .where(
         and(
           eq(transactions.userId, userId),
+          isNull(transactions.deletedAt),
           eq(transactions.type, "transfer"),
           inArray(transactions.transferAccountId, creditIds),
         ),

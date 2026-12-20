@@ -102,6 +102,7 @@ export const TRANSACTION_SOURCES = [
   "rsu",
   "csv",
   "quick_api",
+  "reconciliation",
 ] as const;
 export const RULE_MATCH_TYPES = ["contains", "regex"] as const;
 export const FREQUENCIES = ["daily", "weekly", "monthly", "yearly"] as const;
@@ -362,7 +363,8 @@ export const forecastSettings = pgTable("forecast_settings", {
   currency: char("currency", { length: 3 }).notNull().default("TWD"),
   horizonMonths: integer("horizon_months").notNull().default(12),
   loanBaseRate: numeric("loan_base_rate").notNull().default("1.85"),
-  /** Annual salary raise assumption in % (e.g. 3 for +3% per year), taking effect in raiseMonth (default March = 3). */
+  /** Annual raise assumption in % (e.g. 3 for +3% per year), taking effect in raiseMonth (default March = 3). */
+  paydayDay: integer("payday_day").notNull().default(25),
   annualRaisePct: numeric("annual_raise_pct").notNull().default("0"),
   raiseMonth: integer("raise_month").notNull().default(3),
   /** Annual target bonus % of annual gross salary (default 15%), paid in bonusMonth (default March = 3). */
@@ -400,16 +402,20 @@ export const categoryBudgets = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
+    year: integer("year").notNull().default(2026),
     categoryId: uuid("category_id")
       .notNull()
       .references(() => categories.id, { onDelete: "cascade" }),
     amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
     currency: char("currency", { length: 3 }).notNull().default("TWD"),
+    /** Optional JSON map of month ("1".."12") -> minor units for custom monthly budget allocation; unspecified months split the remainder evenly. */
+    monthlyOverridesJson: text("monthly_overrides_json"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
-    userCategoryUnique: unique("category_budgets_user_category_unique").on(
+    userYearCategoryUnique: unique("category_budgets_user_year_category_unique").on(
       t.userId,
+      t.year,
       t.categoryId,
     ),
   }),
@@ -495,6 +501,11 @@ export const transactions = pgTable(
     transferAccountId: uuid("transfer_account_id").references(() => accounts.id, {
       onDelete: "set null",
     }),
+    // Optional virtual/envelope funding account override (e.g. a credit card charge funded by a "旅行基金" sub-account)
+    // without altering `accountId` so credit card statement reconciliation and CSV dedup stay 100% intact.
+    fundingAccountId: uuid("funding_account_id").references(() => accounts.id, {
+      onDelete: "set null",
+    }),
     type: text("type").notNull().$type<(typeof TRANSACTION_TYPES)[number]>(),
     amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
     transferAmountMinor: bigint("transfer_amount_minor", { mode: "bigint" }),
@@ -519,6 +530,16 @@ export const transactions = pgTable(
       () => loanPaymentSchedules.id,
       { onDelete: "set null" },
     ),
+    /** Optional expected/actual reimbursement offset in minor units (for expense txs; reduces net expense in budgets/reports while preserving full card/bank statement amount). */
+    reimbursableMinor: bigint("reimbursable_minor", { mode: "bigint" }),
+    /** Timestamp when the reimbursement was received/settled (NULL = pending reimbursement). */
+    reimbursedAt: timestamp("reimbursed_at", { withTimezone: true }),
+    /** Optional link to the income settlement transaction created when settling this reimbursement. */
+    reimbursedTxId: uuid("reimbursed_tx_id"),
+    /** Marks an income transaction as a reimbursement refund (affects real bank balance/net worth, excluded from income totals). */
+    isReimbursement: boolean("is_reimbursement").notNull().default(false),
+    /** Optional expense budget scope override: "allowance" (personal pocket) vs "category" (household/main category). NULL defaults to "allowance" for cash accounts and "category" for bank/credit accounts. */
+    expenseScope: text("expense_scope").$type<"allowance" | "category">(),
     /** Soft-delete timestamp for Undo / Trash recovery (NULL = active). */
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -963,6 +984,45 @@ export const apiTokens = pgTable(
   }),
 );
 
+export interface EinvoiceLineItem {
+  name: string;
+  quantity: number;
+  unitPriceTwd: number;
+  amountTwd: number;
+}
+
+export const einvoices = pgTable(
+  "einvoices",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    invoiceNumber: varchar("invoice_number", { length: 32 }).notNull(),
+    invoiceDate: date("invoice_date").notNull(),
+    carrierName: text("carrier_name").notNull().default("手機條碼"),
+    totalAmountMinor: bigint("total_amount_minor", { mode: "bigint" }).notNull(),
+    status: text("status").notNull().default("開立已確認"),
+    hasAllowance: boolean("has_allowance").notNull().default(false),
+    sellerBan: varchar("seller_ban", { length: 16 }),
+    sellerName: text("seller_name").notNull(),
+    sellerAddress: text("seller_address"),
+    buyerBan: varchar("buyer_ban", { length: 16 }),
+    items: jsonb("items").$type<EinvoiceLineItem[]>().notNull().default(sql`'[]'::jsonb`),
+    matchedTransactionId: uuid("matched_transaction_id").references(() => transactions.id, {
+      onDelete: "set null",
+    }),
+    matchConfidence: varchar("match_confidence", { length: 24 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    userInvUnique: unique("einvoices_user_invoice_number_unique").on(t.userId, t.invoiceNumber),
+    userDateIdx: index("einvoices_user_date_idx").on(t.userId, t.invoiceDate),
+    matchedTxIdx: index("einvoices_matched_tx_idx").on(t.matchedTransactionId),
+  }),
+);
+
 export type CategorizationRule = typeof categorizationRules.$inferSelect;
 export type NewCategorizationRule = typeof categorizationRules.$inferInsert;
 export type Tag = typeof tags.$inferSelect;
@@ -970,3 +1030,5 @@ export type TransactionTag = typeof transactionTags.$inferSelect;
 export type TransactionSplit = typeof transactionSplits.$inferSelect;
 export type SinkingFund = typeof sinkingFunds.$inferSelect;
 export type ApiToken = typeof apiTokens.$inferSelect;
+export type Einvoice = typeof einvoices.$inferSelect;
+export type NewEinvoice = typeof einvoices.$inferInsert;

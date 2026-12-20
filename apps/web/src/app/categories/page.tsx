@@ -4,7 +4,7 @@ import { SkeletonCategoriesPage, SkeletonTabPanel } from "@/components/Skeleton"
 import { useSession } from "@/lib/auth-client";
 import { trpc } from "@/lib/trpc";
 import { useRouter } from "next/navigation";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { niceConfirm, niceToast } from "@/lib/confirm";
 
 import { FIXED_EXPENSE_PILLARS, isFixedPillar, getPillarSortIndex } from "@/lib/categories";
@@ -290,27 +290,33 @@ function CategoryTreeModal({
   const [newCatName, setNewCatName] = useState("");
   const [newCatParentId, setNewCatParentId] = useState("");
 
-  const activeItems = draftList.filter((c) => c.kind === kind);
-  const parents = activeItems
-    .filter((c) => !c.parentId)
-    .sort((a, b) => {
-      if (kind === "expense") {
-        return (getPillarSortIndex(a.name) - getPillarSortIndex(b.name)) || (a.sortOrder - b.sortOrder);
-      }
-      return a.sortOrder - b.sortOrder;
-    });
+  const activeItems = useMemo(() => draftList.filter((c) => c.kind === kind), [draftList, kind]);
+  const parents = useMemo(
+    () =>
+      activeItems
+        .filter((c) => !c.parentId)
+        .sort((a, b) => {
+          if (kind === "expense") {
+            return (getPillarSortIndex(a.name) - getPillarSortIndex(b.name)) || (a.sortOrder - b.sortOrder);
+          }
+          return a.sortOrder - b.sortOrder;
+        }),
+    [activeItems, kind],
+  );
 
   // Ensure default parentId is selected for expense (must attach to one of the 6 pillars)
   useEffect(() => {
     if (kind === "expense") {
-      if (!newCatParentId || !parents.some((p) => p.id === newCatParentId || activeItems.some((c) => c.id === newCatParentId && c.parentId))) {
-        const firstPillar = parents[0];
-        if (firstPillar) setNewCatParentId(firstPillar.id);
-      }
+      setNewCatParentId((prev) => {
+        if (!prev || !parents.some((p) => p.id === prev || activeItems.some((c) => c.id === prev && c.parentId))) {
+          return parents[0]?.id ?? prev;
+        }
+        return prev;
+      });
     } else {
-      if (!newCatParentId) setNewCatParentId("");
+      setNewCatParentId((prev) => (!prev ? "" : prev));
     }
-  }, [kind, parents]);
+  }, [kind, parents, activeItems]);
 
   const createCat = trpc.categories.create.useMutation({
     onSuccess: async (created) => {

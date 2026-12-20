@@ -1,5 +1,6 @@
 import {
   annualBudgets,
+  categoryBudgets,
   taxEstimates,
   transactions,
   categories,
@@ -8,19 +9,29 @@ import {
   type Database,
 } from "@acc/db";
 import { TRPCError } from "@trpc/server";
-import { and, or, like, ilike, eq, asc, desc, gte, lt, inArray } from "drizzle-orm";
+import { and, or, like, ilike, eq, asc, desc, gte, lt, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 import { fromDecimal } from "@acc/money";
 import {
+  applyPriorEmployerToCompensation,
   calculateTaiwanTax,
   calculateBudgetAllocations,
   calculateLoanPeriodPayment,
   checkLatestMofTaxRules,
   prorateTransactionByPeriod,
   computeAnnualBudgetList,
+  computeUtilityBudgetAccrual,
+  evaluatePendingBudgetMonth,
   estimateAnnualMortgageInterestMinor,
+  extractBillingPeriodFromNote,
+  getAccountingDateParts,
+  getAccountingMonthBounds,
   getAnnualTotalCompensation,
+  getTaipeiDateIso,
+  getTaipeiDateParts,
+  getUserPaydayDay,
+  getUtilityKeyword,
   getTaxEstimateData,
   getTaxScheduledExpenseOptions,
   getTaxWorkspaceData,
@@ -55,6 +66,166 @@ export const annualBudgetsRouter = router({
     .query(async ({ ctx, input }) => {
       const targetYear = input?.year ?? new Date().getFullYear();
       return computeAnnualBudgetList(ctx.db, ctx.user.id, targetYear);
+    }),
+
+  yearReadiness: protectedProcedure
+    .input(
+      z
+        .object({
+          targetYear: z.number().int().min(2020).max(2050).optional(),
+        })
+        .optional()
+    )
+    .query(async ({ ctx, input }) => {
+      const taipeiToday = getTaipeiDateParts();
+      const targetYear = input?.targetYear ?? taipeiToday.year;
+      const prevYear = targetYear - 1;
+      const nextYear = targetYear + 1;
+      const yearsToInspect = [...new Set([prevYear, targetYear, nextYear])];
+
+      const [catRows, annualRows, paydayDay] = await Promise.all([
+        ctx.db
+          .select({ year: categoryBudgets.year, categoryId: categoryBudgets.categoryId })
+          .from(categoryBudgets)
+          .where(and(eq(categoryBudgets.userId, ctx.user.id), inArray(categoryBudgets.year, yearsToInspect))),
+        ctx.db
+          .select({ year: annualBudgets.year, id: annualBudgets.id, name: annualBudgets.name })
+          .from(annualBudgets)
+          .where(eq(annualBudgets.userId, ctx.user.id)),
+        getUserPaydayDay(ctx.db, ctx.user.id),
+      ]);
+
+      const countByYear = (rows: Array<{ year: number }>, y: number) =>
+        rows.reduce((acc, r) => (r.year === y ? acc + 1 : acc), 0);
+
+      // Mirrors `computeAnnualBudgetList` cross-year inheritance for non-tax recurring items
+      const countEffectiveAnnual = (y: number) => {
+        const activeKeys = new Set<string>();
+        for (const r of annualRows) {
+          const isTax = r.name.includes("綜合所得稅");
+          if (isTax && r.year !== y) continue;
+          activeKeys.add(isTax ? `__TAX_${y}` : r.name.trim().toLowerCase());
+        }
+        return activeKeys.size;
+      };
+
+      const directAnnualCount = countByYear(annualRows, targetYear);
+      const effectiveAnnualCount = countEffectiveAnnual(targetYear);
+      const nextDirectAnnualCount = countByYear(annualRows, nextYear);
+      const nextEffectiveAnnualCount = countEffectiveAnnual(nextYear);
+
+      return {
+        taipeiYear: taipeiToday.year,
+        taipeiMonth: taipeiToday.month,
+        paydayDay,
+        prevYear,
+        targetYear,
+        nextYear,
+        prevCategoryBudgetCount: countByYear(catRows, prevYear),
+        prevAnnualBudgetCount: countByYear(annualRows, prevYear),
+        categoryBudgetCount: countByYear(catRows, targetYear),
+        annualBudgetCount: directAnnualCount,
+        effectiveAnnualBudgetCount: effectiveAnnualCount,
+        inheritedAnnualBudgetCount: Math.max(0, effectiveAnnualCount - directAnnualCount),
+        nextCategoryBudgetCount: countByYear(catRows, nextYear),
+        nextAnnualBudgetCount: nextDirectAnnualCount,
+        nextEffectiveAnnualBudgetCount: nextEffectiveAnnualCount,
+      };
+    }),
+
+  copyFromPriorYear: protectedProcedure
+    .input(
+      z
+        .object({
+          fromYear: z.number().int().min(2020).max(2050),
+          toYear: z.number().int().min(2020).max(2050),
+          includeCategoryBudgets: z.boolean().default(true),
+          includeAnnualBudgets: z.boolean().default(true),
+        })
+        .refine((v) => v.fromYear !== v.toYear, {
+          message: "來源年份與目標年份不可相同",
+        })
+    )
+    .mutation(async ({ ctx, input }) => {
+      return ctx.db.transaction(async (tx) => {
+        let copiedCategoryCount = 0;
+        let copiedAnnualCount = 0;
+
+        if (input.includeCategoryBudgets) {
+          const [sourceCats, existingCats] = await Promise.all([
+            tx
+              .select()
+              .from(categoryBudgets)
+              .where(and(eq(categoryBudgets.userId, ctx.user.id), eq(categoryBudgets.year, input.fromYear))),
+            tx
+              .select({ categoryId: categoryBudgets.categoryId })
+              .from(categoryBudgets)
+              .where(and(eq(categoryBudgets.userId, ctx.user.id), eq(categoryBudgets.year, input.toYear))),
+          ]);
+          const existingCatIds = new Set(existingCats.map((c) => c.categoryId));
+          const toInsertCats = sourceCats.filter((c) => !existingCatIds.has(c.categoryId));
+          if (toInsertCats.length > 0) {
+            await tx
+              .insert(categoryBudgets)
+              .values(
+                toInsertCats.map((c) => ({
+                  userId: ctx.user.id,
+                  year: input.toYear,
+                  categoryId: c.categoryId,
+                  amountMinor: c.amountMinor,
+                  currency: c.currency,
+                  monthlyOverridesJson: c.monthlyOverridesJson,
+                })),
+              )
+              .onConflictDoNothing();
+            copiedCategoryCount = toInsertCats.length;
+          }
+        }
+
+        if (input.includeAnnualBudgets) {
+          const [sourceAnnuals, existingAnnuals] = await Promise.all([
+            tx
+              .select()
+              .from(annualBudgets)
+              .where(and(eq(annualBudgets.userId, ctx.user.id), eq(annualBudgets.year, input.fromYear)))
+              .orderBy(asc(annualBudgets.sortOrder), asc(annualBudgets.createdAt)),
+            tx
+              .select({ name: annualBudgets.name })
+              .from(annualBudgets)
+              .where(and(eq(annualBudgets.userId, ctx.user.id), eq(annualBudgets.year, input.toYear))),
+          ]);
+          const existingNames = new Set(existingAnnuals.map((a) => a.name.trim().toLowerCase()));
+          const toInsertAnnuals = sourceAnnuals.filter(
+            (a) => !existingNames.has(a.name.trim().toLowerCase()),
+          );
+          if (toInsertAnnuals.length > 0) {
+            await tx.insert(annualBudgets).values(
+              toInsertAnnuals.map((a) => ({
+                userId: ctx.user.id,
+                year: input.toYear,
+                name: a.name,
+                icon: a.icon,
+                annualAmountMinor: a.annualAmountMinor,
+                currency: a.currency,
+                allocationType: a.allocationType,
+                fundingSource: a.fundingSource,
+                targetMonths: a.targetMonths,
+                accountId: a.accountId,
+                categoryId: a.categoryId,
+                matchPattern: a.matchPattern,
+                note: a.note,
+                sortOrder: a.sortOrder,
+              })),
+            );
+            copiedAnnualCount = toInsertAnnuals.length;
+          }
+        }
+
+        return {
+          copiedCategoryCount,
+          copiedAnnualCount,
+        };
+      });
     }),
 
   cashflowProjection: protectedProcedure
@@ -170,7 +341,7 @@ export const annualBudgetsRouter = router({
           categoryId: input.categoryId !== undefined ? input.categoryId : existing.categoryId,
           matchPattern:
             input.matchPattern !== undefined
-              ? (input.matchPattern?.trim() || input.name.trim())
+              ? (input.matchPattern?.trim() || null)
               : existing.matchPattern,
           note: input.note !== undefined ? input.note : existing.note,
           updatedAt: new Date(),
@@ -293,14 +464,15 @@ export const annualBudgetsRouter = router({
   pendingMonthlyItems: protectedProcedure
     .input(
       z.object({
-        year: z.number().int().default(() => new Date().getFullYear()),
-        month: z.number().int().min(1).max(12).default(() => new Date().getMonth() + 1),
+        year: z.number().int().optional(),
+        month: z.number().int().min(1).max(12).optional(),
       }).optional()
     )
     .query(async ({ ctx, input }) => {
-      const now = new Date();
-      const targetYear = input?.year ?? now.getFullYear();
-      const targetMonth = input?.month ?? (now.getMonth() + 1);
+      const paydayDay = await getUserPaydayDay(ctx.db, ctx.user.id);
+      const nowParts = getAccountingDateParts(new Date(), paydayDay);
+      const targetYear = input?.year ?? nowParts.year;
+      const targetMonth = input?.month ?? nowParts.month;
 
       const computed = await computeAnnualBudgetList(ctx.db, ctx.user.id, targetYear);
       const accountsList = await ctx.db
@@ -320,6 +492,7 @@ export const annualBudgetsRouter = router({
         .where(
           and(
             eq(transactions.userId, ctx.user.id),
+            isNull(transactions.deletedAt),
             like(transactions.note, "%[計費區間:%")
           )
         )
@@ -337,10 +510,29 @@ export const annualBudgetsRouter = router({
 
         // Has an allocation or scheduled budget for this month
         const allocated = Number(monthInfo.allocatedMinor);
-        const actual = Number(monthInfo.actualMinor);
+        const kw = getUtilityKeyword(item.name);
+        const monthKeyStr = `${targetYear}-${String(targetMonth).padStart(2, "0")}`;
 
-        // Only include if scheduled/budgeted > 0 and no actual recorded yet
-        if (allocated > 0 && actual === 0) {
+        const matchingIntervals = kw
+          ? utilityTxs
+              .filter((tx) => tx.note && tx.note.includes(kw))
+              .map((tx) => extractBillingPeriodFromNote(tx.note))
+              .filter((p): p is { startDate: string; endDate: string } => p !== null)
+          : [];
+
+        const evalRes = evaluatePendingBudgetMonth({
+          itemName: item.name,
+          annualAmountMinor: item.annualAmountMinor,
+          monthAllocatedMinor: monthInfo.allocatedMinor,
+          monthActualMinor: monthInfo.actualMinor,
+          monthKey: monthKeyStr,
+          paydayDay,
+          coveredUtilityPeriods: matchingIntervals,
+        });
+
+        // Utilities stay pending until all days of the accounting month are covered by `[計費區間]` bills;
+        // regular fixed items wait only while actual === 0.
+        if (evalRes.isPending) {
           const acc = item.accountId ? accMap.get(item.accountId) : null;
           const originalAmount = Math.round(allocated / 100);
 
@@ -355,47 +547,36 @@ export const annualBudgetsRouter = router({
             accruedAmount: number;
           } | null = null;
 
-          const isPhone = item.name.includes("話") || item.name.includes("手機") || item.name.includes("電信");
-          const kw = (!isPhone && (item.name.includes("電費") || item.name === "電"))
-            ? "電"
-            : item.name.includes("水")
-            ? "水"
-            : item.name.includes("瓦斯")
-            ? "瓦斯"
-            : null;
+          if (evalRes.utilityKeyword) {
+            const matchedTx = utilityTxs.find((tx) => tx.note && tx.note.includes(evalRes.utilityKeyword!));
+            const latestPeriod = matchedTx ? extractBillingPeriodFromNote(matchedTx.note) : null;
+            if (matchedTx && latestPeriod) {
+              const { startDate: startDateStr, endDate: endDateStr } = latestPeriod;
+              const startD = new Date(`${startDateStr}T00:00:00+08:00`);
+              const endD = new Date(`${endDateStr}T00:00:00+08:00`);
 
-          if (kw) {
-            const matchedTx = utilityTxs.find((tx) => tx.note && tx.note.includes(kw));
-            if (matchedTx && matchedTx.note) {
-              const m = matchedTx.note.match(/\[計費區間:\s*(\d{4}-\d{2}-\d{2})\s*~\s*(\d{4}-\d{2}-\d{2})\]/);
-              if (m && m[1] && m[2]) {
-                const startDateStr = m[1];
-                const endDateStr = m[2];
-                const startD = new Date(`${startDateStr}T00:00:00+08:00`);
-                const endD = new Date(`${endDateStr}T00:00:00+08:00`);
+              const lastDays = Math.max(1, Math.round((endD.getTime() - startD.getTime()) / (1000 * 3600 * 24)) + 1);
+              const lastAmount = Number(matchedTx.amountMinor) / 100;
+              const todayIso = getTaipeiDateIso(new Date());
+              const accr = computeUtilityBudgetAccrual(evalRes.monthlyBudgetMinor, endDateStr, todayIso);
 
-                const lastDays = Math.max(1, Math.round((endD.getTime() - startD.getTime()) / (1000 * 3600 * 24)) + 1);
-                const lastAmount = Number(matchedTx.amountMinor) / 100;
-                const dailyRate = lastAmount / lastDays;
-
-                const today = new Date();
-                const daysSinceLast = Math.max(1, Math.round((today.getTime() - endD.getTime()) / (1000 * 3600 * 24)));
-                const accruedAmount = Math.round(daysSinceLast * dailyRate);
-
+              if (accr.daysSinceLast > 0) {
                 accrualEstimation = {
                   lastStartDate: startDateStr,
                   lastEndDate: endDateStr,
                   lastDays,
                   lastAmount,
-                  dailyRate: Math.round(dailyRate * 10) / 10,
-                  daysSinceLast,
-                  accruedAmount,
+                  dailyRate: accr.dailyRate,
+                  daysSinceLast: accr.daysSinceLast,
+                  accruedAmount: accr.accruedAmount,
                 };
               }
             }
           }
 
-          const estimatedAmount = accrualEstimation ? accrualEstimation.accruedAmount : originalAmount;
+          // Monthly KPI & budget view reserves ONLY this accounting month's uncovered share,
+          // while `accrualEstimation.accruedAmount` keeps the full cumulative unpaid bill estimate for payment.
+          const estimatedAmount = Math.round(Number(evalRes.effectivePendingMinor) / 100);
 
           pending.push({
             budgetId: item.id,
@@ -434,8 +615,8 @@ export const annualBudgetsRouter = router({
     .input(
       z.object({
         budgetId: z.string(),
-        year: z.number().int().default(() => new Date().getFullYear()),
-        month: z.number().int().min(1).max(12).default(() => new Date().getMonth() + 1),
+        year: z.number().int().optional(),
+        month: z.number().int().min(1).max(12).optional(),
         amount: z.string().min(1, "請輸入金額"),
         accountId: z.string().uuid().optional(),
         categoryId: z.string().uuid().optional(),
@@ -444,6 +625,11 @@ export const annualBudgetsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      const paydayDay = await getUserPaydayDay(ctx.db, ctx.user.id);
+      const accountingNow = getAccountingDateParts(new Date(), paydayDay);
+      const targetYear = input.year ?? accountingNow.year;
+      const targetMonth = input.month ?? accountingNow.month;
+
       return await ctx.db.transaction(async (tx) => {
         // 1. Auto-synced loan items are generated exclusively by `generateDueLoanPayments`
         // (which properly splits interest vs principal and advances `nextRunDate`).
@@ -490,15 +676,14 @@ export const annualBudgetsRouter = router({
         const currency = acct.currency.toUpperCase();
         const { amount } = fromDecimal(input.amount.trim(), currency);
 
-        // Determine date (default to today or 1st of the target month if past/future)
+        // Determine date (default to today if inside target accounting month, otherwise midpoint of target accounting month)
         let dateObj = new Date();
         if (input.occurredAt) {
           dateObj = new Date(input.occurredAt);
-        } else {
-          const now = new Date();
-          if (now.getFullYear() !== input.year || now.getMonth() + 1 !== input.month) {
-            dateObj = new Date(input.year, input.month - 1, 15, 12, 0, 0);
-          }
+        } else if (accountingNow.year !== targetYear || accountingNow.month !== targetMonth) {
+          const monthKey = `${targetYear}-${String(targetMonth).padStart(2, "0")}`;
+          const { start, end } = getAccountingMonthBounds(monthKey, paydayDay);
+          dateObj = new Date(Math.floor((start.getTime() + end.getTime()) / 2));
         }
 
         const txNote = input.note?.trim() || `[年度預算] ${budget.name}`;
@@ -625,6 +810,9 @@ export const annualBudgetsRouter = router({
                 z.object({
                   id: z.string(),
                   label: z.string(),
+                  relation: z.enum(["self", "spouse", "child", "parent", "other"]).optional(),
+                  birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+                  birthYear: z.number().int().min(1900).max(2100).nullable().optional(),
                   commercialTwd: z.number().min(0),
                   linkedBudgetIds: z.array(z.string()).optional().default([]),
                 }),
@@ -678,6 +866,22 @@ export const annualBudgetsRouter = router({
                   .default([]),
               })
               .optional(),
+            priorEmployer: z
+              .object({
+                year: z.number().int().min(2000).max(2100),
+                label: z.string(),
+                currentEmployerMonths: z.number().min(0).max(12),
+                priorMonths: z.number().min(0).max(12),
+                priorMonthlyGrossTwd: z.number().min(0),
+                priorMonthlyLaborInsTwd: z.number().min(0),
+                priorMonthlyHealthInsTwd: z.number().min(0),
+                priorMonthlyTaxExemptTwd: z.number().min(0),
+                priorMonthlyWithheldTaxTwd: z.number().min(0),
+                priorBonusOrStockTwd: z.number().min(0),
+                annualHealthInsOverrideTwd: z.number().min(0).nullable().optional(),
+              })
+              .nullable()
+              .optional(),
           })
           .optional(),
       })
@@ -704,25 +908,32 @@ export const annualBudgetsRouter = router({
         getTaxScheduledExpenseOptions(ctx.db, ctx.user.id, input.year),
       ]);
 
-      if (input.autoSyncIncome) {
-        const annualTaxExemptMinor = comp.annualTaxExemptPayrollMinor ?? comp.annualPensionSelfMinor;
-        grossIncomeMinor =
-          comp.annualPayrollGrossMinor > annualTaxExemptMinor
-            ? comp.annualPayrollGrossMinor - annualTaxExemptMinor
-            : comp.annualPayrollGrossMinor;
-        bonusIncomeMinor = comp.annualBonusMinor;
-        stockGsuIncomeMinor = comp.annualRsuTaxableMinor;
-        withheldTaxMinor = comp.annualWithheldTaxMinor;
-      }
-
       const deductionConfig = normalizeDeductionConfig(
         input.deductionConfig,
         input.dependentsCount,
         input.marriedFilingJointly,
         input.youngChildrenCount,
       );
-      const liveHealthInsMinor = comp.annualHealthInsMinor ?? 0n;
-      const liveLaborInsMinor = comp.annualLaborInsMinor ?? 0n;
+      const effectiveComp = applyPriorEmployerToCompensation(
+        comp,
+        deductionConfig.priorEmployer,
+        input.year,
+      );
+
+      if (input.autoSyncIncome) {
+        const annualTaxExemptMinor =
+          effectiveComp.annualTaxExemptPayrollMinor ?? effectiveComp.annualPensionSelfMinor;
+        grossIncomeMinor =
+          effectiveComp.annualPayrollGrossMinor > annualTaxExemptMinor
+            ? effectiveComp.annualPayrollGrossMinor - annualTaxExemptMinor
+            : effectiveComp.annualPayrollGrossMinor;
+        bonusIncomeMinor = effectiveComp.annualBonusMinor;
+        stockGsuIncomeMinor = effectiveComp.annualRsuTaxableMinor;
+        withheldTaxMinor = effectiveComp.annualWithheldTaxMinor;
+      }
+
+      const liveHealthInsMinor = effectiveComp.annualHealthInsMinor ?? 0n;
+      const liveLaborInsMinor = effectiveComp.annualLaborInsMinor ?? 0n;
 
       const calc = calculateTaiwanTax({
         incomeYear: input.year,
@@ -747,6 +958,10 @@ export const annualBudgetsRouter = router({
         linkedBudgetAmountById: scheduled.amountById,
       });
 
+      const resolvedDependents = calc.resolvedHousehold.totalMembers;
+      const resolvedElderly = calc.resolvedHousehold.elderlyCount;
+      const resolvedYoungChildren = calc.resolvedHousehold.youngChildrenCount;
+
       const [saved] = await ctx.db
         .insert(taxEstimates)
         .values({
@@ -756,12 +971,12 @@ export const annualBudgetsRouter = router({
           bonusIncomeMinor,
           stockGsuIncomeMinor,
           otherIncomeMinor,
-          dependentsCount: input.dependentsCount,
-          elderlyDependentsCount: input.elderlyDependentsCount,
+          dependentsCount: resolvedDependents,
+          elderlyDependentsCount: resolvedElderly,
           marriedFilingJointly: input.marriedFilingJointly,
           spouseHasSalary: effectiveSpouseHasSalary,
           spouseSalaryMinor,
-          youngChildrenCount: input.youngChildrenCount,
+          youngChildrenCount: resolvedYoungChildren,
           autoSyncIncome: input.autoSyncIncome,
           withheldTaxMinor,
           calculatedTaxMinor: calc.calculatedTaxMinor,
@@ -779,12 +994,12 @@ export const annualBudgetsRouter = router({
             bonusIncomeMinor,
             stockGsuIncomeMinor,
             otherIncomeMinor,
-            dependentsCount: input.dependentsCount,
-            elderlyDependentsCount: input.elderlyDependentsCount,
+            dependentsCount: resolvedDependents,
+            elderlyDependentsCount: resolvedElderly,
             marriedFilingJointly: input.marriedFilingJointly,
             spouseHasSalary: effectiveSpouseHasSalary,
             spouseSalaryMinor,
-            youngChildrenCount: input.youngChildrenCount,
+            youngChildrenCount: resolvedYoungChildren,
             autoSyncIncome: input.autoSyncIncome,
             withheldTaxMinor,
             calculatedTaxMinor: calc.calculatedTaxMinor,
@@ -980,7 +1195,10 @@ export const annualBudgetsRouter = router({
             icon: "🧾",
             annualAmountMinor: estimate.taxDueMinor,
             allocationType: "fixed_months",
-            fundingSource: existing.fundingSource === "stock" ? "stock" : "bonus",
+            fundingSource:
+              existing.fundingSource === "salary" || existing.fundingSource === "stock" || existing.fundingSource === "bonus"
+                ? existing.fundingSource
+                : "bonus",
             targetMonths: targetMonthsStr,
             accountId: targetAccount,
             categoryId: incomeTaxCat?.id ?? existing.categoryId,
@@ -1066,7 +1284,7 @@ export const annualBudgetsRouter = router({
             amountMinor,
             accountId: input.accountId,
             categoryId: catId,
-            occurredAt: new Date(`${input.paidAt}T00:00:00`),
+            occurredAt: new Date(`${input.paidAt}T12:00:00+08:00`),
             note: finalNote,
           })
           .where(and(eq(transactions.id, input.id), eq(transactions.userId, ctx.user.id)))
@@ -1082,7 +1300,7 @@ export const annualBudgetsRouter = router({
             type: "expense",
             currency: "TWD",
             amountMinor,
-            occurredAt: new Date(`${input.paidAt}T00:00:00`),
+            occurredAt: new Date(`${input.paidAt}T12:00:00+08:00`),
             note: finalNote,
             source: "manual",
           })

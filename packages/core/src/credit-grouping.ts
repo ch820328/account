@@ -118,6 +118,9 @@ export function groupCreditTransactions<T extends GroupableTransaction = Groupab
       if (t.type === "expense") {
         dg.totalMinor += BigInt(t.amountMinor);
         totalMinor += BigInt(t.amountMinor);
+      } else if (t.type === "income") {
+        dg.totalMinor -= BigInt(t.amountMinor);
+        totalMinor -= BigInt(t.amountMinor);
       }
     }
 
@@ -218,6 +221,8 @@ export function groupCreditTransactions<T extends GroupableTransaction = Groupab
     period.itemCount += 1;
     if (t.type === "expense") {
       period.totalMinor += BigInt(t.amountMinor);
+    } else if (t.type === "income") {
+      period.totalMinor -= BigInt(t.amountMinor);
     }
 
     // Add directly to day group in O(1)
@@ -236,6 +241,8 @@ export function groupCreditTransactions<T extends GroupableTransaction = Groupab
       dg.items.push(t);
       if (t.type === "expense") {
         dg.totalMinor += BigInt(t.amountMinor);
+      } else if (t.type === "income") {
+        dg.totalMinor -= BigInt(t.amountMinor);
       }
     }
   }

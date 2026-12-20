@@ -10,11 +10,18 @@ import {
   transactions,
 } from "@acc/db";
 import { convert, fromDecimal, money, multiply } from "@acc/money";
-import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, ne } from "drizzle-orm";
 import { getAccountBalances } from "./balances";
 import { getBaseCurrency } from "./currency";
-import { getTaipeiDateIso, getTaipeiDateParts } from "./dates";
+import {
+  getAccountingMonthBounds,
+  getAccountingMonthKey,
+  getTaipeiDateIso,
+  getTaipeiDateParts,
+  getUserPaydayDay,
+} from "./dates";
 import { signedLedgerAmount, type LoanLedgerKind } from "./lending";
+import { getVestedRsuValuation } from "./rsu";
 
 export interface NetWorthBreakdown {
   baseCurrency: string;
@@ -120,15 +127,20 @@ export function toBaseMinor(
   currency: string,
   base: string,
   rates: Map<string, string>,
+  snapshotRate?: string | null,
 ): bigint {
-  const rate = fxRateToBase(currency, base, rates);
+  const c = currency.toUpperCase();
+  const b = base.toUpperCase();
+  if (c === b) return amountMinor;
+  if (snapshotRate && Number(snapshotRate) > 0) {
+    return convert(money(amountMinor, c), snapshotRate, b).amount;
+  }
+  const rate = fxRateToBase(c, b, rates);
   if (!rate) {
-    if (currency.toUpperCase() !== base.toUpperCase()) {
-      console.warn(`[net-worth] Missing FX rate for ${currency} -> ${base}. Fallback to unconverted amount.`);
-    }
+    console.warn(`[net-worth] Missing FX rate for ${c} -> ${b}. Fallback to unconverted amount.`);
     return amountMinor;
   }
-  return convert(money(amountMinor, currency), rate, base).amount;
+  return convert(money(amountMinor, c), rate, b).amount;
 }
 
 export async function computeNetWorth(
@@ -229,6 +241,37 @@ export async function computeNetWorth(
     });
   }
 
+  // Include already-vested, unsold RSU/GSU shares (avoiding double-counting any already-synced holdings rows)
+  const existingHoldingKeys = new Set(
+    holdingsOut.map((h) => `${h.symbol.toUpperCase()}::${h.accountName ?? ""}`),
+  );
+  const accNameById = new Map(accountRows.map((a) => [a.accountId, a.name]));
+  const defaultBrokerId =
+    accountRows.find((a) => a.type === "broker" || a.name.includes("GSU"))?.accountId ?? null;
+  const rsuVal = await getVestedRsuValuation(db, userId, {
+    defaultBrokerAccountId: defaultBrokerId,
+    toBase: (m, cur) => toBaseMinor(m, cur, base, rates),
+  });
+  for (const item of rsuVal.items) {
+    const accName = item.brokerAccountId ? (accNameById.get(item.brokerAccountId) ?? null) : null;
+    const key = `${item.symbol.toUpperCase()}::${accName ?? ""}`;
+    if (existingHoldingKeys.has(key)) continue;
+    investmentsMinor += item.baseMinor;
+    assetsMinor += item.baseMinor;
+    holdingsOut.push({
+      id: `rsu-${item.brokerAccountId ?? "default"}-${item.symbol}`,
+      symbol: item.symbol,
+      market: item.market,
+      name: `${item.symbol} (已解鎖 GSU)`,
+      quantity: String(item.heldShares),
+      currency: item.currency,
+      price: String(item.unitPrice),
+      marketValueMinor: item.nativeMinor,
+      marketValueBaseMinor: item.baseMinor,
+      accountName: accName,
+    });
+  }
+
   // Optional: fold the personal lending ledger into net worth. Net per person
   // (positive = receivable/asset, negative = payable/liability), in base currency.
   let receivableMinor = 0n;
@@ -258,8 +301,8 @@ export async function computeNetWorth(
     liabilitiesMinor += payableMinor;
   }
 
-  const now = new Date();
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const paydayDay = await getUserPaydayDay(db, userId);
+  const startOfMonth = getAccountingMonthBounds(getAccountingMonthKey(new Date(), paydayDay), paydayDay).start;
 
   const monthRows = await db
     .select({
@@ -268,7 +311,14 @@ export async function computeNetWorth(
       currency: transactions.currency,
     })
     .from(transactions)
-    .where(and(eq(transactions.userId, userId), gte(transactions.occurredAt, startOfMonth)));
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        isNull(transactions.deletedAt),
+        gte(transactions.occurredAt, startOfMonth),
+        ne(transactions.source, "reconciliation"),
+      ),
+    );
 
   const cashflowByCurrency = new Map<
     string,

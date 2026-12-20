@@ -1,15 +1,18 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { AmountInput } from "@/components/AmountInput";
-import { SkeletonAccountsPage, SkeletonCard } from "@/components/Skeleton";
+import { SkeletonAccountsPage, SkeletonCard, SkeletonTabPanel } from "@/components/Skeleton";
 import { AccountOptions } from "@/components/AccountOptions";
 import { useSession } from "@/lib/auth-client";
+import { usePersistentTab } from "@/lib/use-persistent-tab";
 import { SUPPORTED_CURRENCIES } from "@/lib/labels";
+import { minorToDecimalInput } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { niceConfirm } from "@/lib/confirm";
+import { niceConfirm, niceToast } from "@/lib/confirm";
+import { Tabs } from "@/components/ui/Tabs";
 import { TAIWAN_BANKS } from "@/lib/banks";
 import {
   type AccountRow,
@@ -21,11 +24,29 @@ import {
   ASSET_SUBTYPES,
   AccountGroupCard,
 } from "@/components/accounts/AccountGroupCard";
+import { BankVirtualChunksPanel } from "@/components/accounts/BankVirtualChunksPanel";
+
+const LendingPanel = dynamic(
+  () => import("@/components/accounts/LendingPanel").then((m) => m.LendingPanel),
+  { loading: () => <SkeletonTabPanel rows={5} chartHeight={160} /> },
+);
+const NetWorthPanel = dynamic(
+  () => import("@/components/accounts/NetWorthPanel").then((m) => m.NetWorthPanel),
+  { loading: () => <SkeletonTabPanel rows={5} chartHeight={160} /> },
+);
+
+const VALID_ACCOUNTS_TABS = ["accounts", "lending", "networth"] as const;
+type AccountsTab = (typeof VALID_ACCOUNTS_TABS)[number];
 
 export default function AccountsPage() {
   const { data: session, isPending } = useSession();
   const router = useRouter();
   const utils = trpc.useUtils();
+  const [activeTab, setActiveTab] = usePersistentTab<AccountsTab>(
+    "tab:accounts",
+    VALID_ACCOUNTS_TABS,
+    "accounts",
+  );
 
   const accounts = trpc.accounts.listWithBalances.useQuery(undefined, {
     enabled: !!session?.user,
@@ -43,7 +64,10 @@ export default function AccountsPage() {
   const [billingDay, setBillingDay] = useState("");
   const [repaymentDay, setRepaymentDay] = useState("");
   const [showCreateForm, setShowCreateForm] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const reportError = (msg: string | null) => {
+    if (msg) void niceToast(msg, "error");
+  };
 
   const [balanceDraft, setBalanceDraft] = useState("");
 
@@ -78,36 +102,32 @@ export default function AccountsPage() {
       setAccountNumber("");
       setBillingDay("");
       setRepaymentDay("");
-      setError(null);
     },
-    onError: (e) => setError(parseErrorMessage(e)),
+    onError: (e) => reportError(parseErrorMessage(e)),
   });
 
   const setBalance = trpc.accounts.setBalance.useMutation({
     onSuccess: async () => {
       await invalidate();
       setEditingMetaId(null);
-      setError(null);
     },
-    onError: (e) => setError(parseErrorMessage(e)),
+    onError: (e) => reportError(parseErrorMessage(e)),
   });
 
   const deleteAccount = trpc.accounts.delete.useMutation({
     onSuccess: async () => {
       await invalidate();
       setEditingMetaId(null);
-      setError(null);
     },
-    onError: (e) => setError(parseErrorMessage(e)),
+    onError: (e) => reportError(parseErrorMessage(e)),
   });
 
   const update = trpc.accounts.update.useMutation({
     onSuccess: async () => {
       await invalidate();
       setEditingMetaId(null);
-      setError(null);
     },
-    onError: (e) => setError(parseErrorMessage(e)),
+    onError: (e) => reportError(parseErrorMessage(e)),
   });
 
   const handleSaveCreditMeta = (
@@ -134,29 +154,34 @@ export default function AccountsPage() {
       cardBrand: nextCardBrand || null,
     });
     if (balance !== undefined && prevBalanceMinor !== undefined) {
-      const currentDecimalStr = String(Number(prevBalanceMinor) / 100);
-      if (balance !== currentDecimalStr) {
-        setBalance.mutate({ id, balance, prevBalance: currentDecimalStr });
+      const targetAcc = accounts.data?.find((item) => item.accountId === id);
+      const cleanBalance = balance.replace(/,/g, "").trim();
+      const currentDecimalStr = minorToDecimalInput(prevBalanceMinor, targetAcc?.currency || "TWD");
+      if (cleanBalance && cleanBalance !== currentDecimalStr) {
+        setBalance.mutate({ id, balance: cleanBalance });
       }
     }
   };
 
   const handleSaveAccountEdit = (a: AccountRow, includeType = false) => {
+    const resolvedEditType = (["cash", "bank", "credit", "broker", "wallet", "loan", "mortgage"] as const).find(
+      (t) => t === editType,
+    );
     update.mutate({
       id: a.accountId,
       name: editName || undefined,
-      ...(includeType ? { type: editType as any } : { parentId: editParentId || null }),
+      ...(includeType ? { type: resolvedEditType } : { parentId: editParentId || null }),
       bankCode: editBankCode || null,
       accountNumber: editAccountNumber || null,
       billingDay: editBillingDay ? Number(editBillingDay) : null,
       repaymentDay: editRepaymentDay ? Number(editRepaymentDay) : null,
     });
-    const currentDecimalStr = String(Number(a.balanceMinor) / 100);
-    if (balanceDraft !== currentDecimalStr) {
+    const cleanDraft = balanceDraft.replace(/,/g, "").trim();
+    const currentDecimalStr = minorToDecimalInput(a.balanceMinor, a.currency);
+    if (cleanDraft && cleanDraft !== currentDecimalStr) {
       setBalance.mutate({
         id: a.accountId,
-        balance: balanceDraft,
-        prevBalance: currentDecimalStr,
+        balance: cleanDraft,
       });
     }
   };
@@ -169,15 +194,6 @@ export default function AccountsPage() {
     );
     if (ok) deleteAccount.mutate({ id });
   };
-
-  useEffect(() => {
-    if (error) {
-      const timer = setTimeout(() => {
-        setError(null);
-      }, 4000);
-      return () => clearTimeout(timer);
-    }
-  }, [error]);
 
   useEffect(() => {
     if (!isPending && !session?.user) router.replace("/login");
@@ -262,11 +278,86 @@ export default function AccountsPage() {
   };
 
   const groupsMap = new Map<string, AccountRow[]>();
+  const accountIdToGroupKey = new Map<string, string>();
+  let fallbackBrokerGroupKey: string | null = null;
   for (const a of assetAccounts) {
     if (a.archived) continue;
     const key = getGroupKey(a);
     if (!groupsMap.has(key)) groupsMap.set(key, []);
     groupsMap.get(key)!.push(a);
+    accountIdToGroupKey.set(a.accountId, key);
+    if (!fallbackBrokerGroupKey && (a.type === "broker" || a.name.includes("GSU"))) {
+      fallbackBrokerGroupKey = key;
+    }
+  }
+
+  // Inject already-released (vested) & remaining (pending) GSU/RSU holdings directly into the GSU broker card,
+  // hiding the $0 USD cash shell row when the user wires all sale proceeds back to Fubon USD.
+  const activeRsus = rsuQuery.data?.filter((r) => r.active) ?? [];
+  const injectedIntoBrokerGroup = new Set<string>();
+  for (const r of activeRsus) {
+    const targetGroupKey =
+      (r.brokerAccountId && accountIdToGroupKey.get(r.brokerAccountId)) || fallbackBrokerGroupKey;
+    if (!targetGroupKey || !groupsMap.has(targetGroupKey)) continue;
+
+    const effectivePrice = Number(r.currentPrice || r.estimatedPrice || 0);
+    const vestedHeldQty = r.vests
+      .filter((v) => v.status === "vested")
+      .reduce((sum, v) => {
+        const gross = Number(v.quantity || 0);
+        const stc = Number(v.sellToCoverPct ?? r.sellToCoverPct ?? 0);
+        const net = gross * (1 - stc / 100);
+        const sold = Array.isArray(v.sells)
+          ? v.sells.reduce((s: number, x) => s + Number(x.quantity || 0), 0)
+          : 0;
+        return sum + Math.max(0, net - sold);
+      }, 0);
+    const pendingQty = r.vests
+      .filter((v) => v.status === "pending")
+      .reduce((sum, v) => sum + Number(v.quantity || 0), 0);
+
+    // Drop the empty $0 broker cash shell row so only vested & pending stock rows are shown
+    if (!injectedIntoBrokerGroup.has(targetGroupKey)) {
+      const filtered = groupsMap
+        .get(targetGroupKey)!
+        .filter((a) => !(a.type === "broker" && a.balanceMinor === 0n));
+      groupsMap.set(targetGroupKey, filtered);
+      injectedIntoBrokerGroup.add(targetGroupKey);
+    }
+
+    if (vestedHeldQty > 0) {
+      const vestedVal = vestedHeldQty * effectivePrice;
+      const vestedBase = BigInt(Math.round(vestedVal * getRate(r.priceCurrency) * 100));
+      groupsMap.get(targetGroupKey)!.push({
+        accountId: `rsu_vested_${r.id}`,
+        name: `${r.name} (${r.symbol}) · 已解鎖持股 ${vestedHeldQty} 股`,
+        type: "rsu",
+        currency: r.priceCurrency,
+        balanceMinor: BigInt(Math.round(vestedVal * 100)),
+        isLiability: false,
+        balanceBaseMinor: vestedBase,
+        baseCurrency: "TWD",
+        bankCode: null,
+        accountNumber: null,
+      });
+    }
+
+    if (pendingQty > 0) {
+      const pendingVal = pendingQty * (1 - Number(r.sellToCoverPct) / 100) * effectivePrice;
+      const pendingBase = BigInt(Math.round(pendingVal * getRate(r.priceCurrency) * 100));
+      groupsMap.get(targetGroupKey)!.push({
+        accountId: `rsu_pending_${r.id}`,
+        name: `${r.name} (${r.symbol}) · 剩餘待解鎖 ${pendingQty} 股`,
+        type: "rsu",
+        currency: r.priceCurrency,
+        balanceMinor: BigInt(Math.round(pendingVal * 100)),
+        isLiability: false,
+        balanceBaseMinor: pendingBase,
+        baseCurrency: "TWD",
+        bankCode: null,
+        accountNumber: null,
+      });
+    }
   }
 
   const groupedAssets: GroupedAccount[] = [];
@@ -328,8 +419,8 @@ export default function AccountsPage() {
 
     groupedAssets.push({
       id: key,
-      name: getGroupName(key, list),
-      subtitle: getGroupSubtitle(key, list),
+      name: injectedIntoBrokerGroup.has(key) ? "GSU 股票帳戶" : getGroupName(key, list),
+      subtitle: injectedIntoBrokerGroup.has(key) ? "已解鎖持股 ＆ 剩餘待解鎖估值" : getGroupSubtitle(key, list),
       accounts: list,
       totalBaseMinor,
       totalsByCurrency,
@@ -337,13 +428,13 @@ export default function AccountsPage() {
     });
   }
 
-  const activeRsus = rsuQuery.data?.filter((r) => r.active) ?? [];
-  if (activeRsus.length > 0) {
+  // Only show standalone GSU grant card if there is no linked broker account group
+  if (activeRsus.length > 0 && injectedIntoBrokerGroup.size === 0) {
     let rsuTotalBase = 0n;
     const rsuAccounts: AccountRow[] = [];
     for (const r of activeRsus) {
       const pendingQty = r.vests.filter((v) => v.status === "pending").reduce((sum, v) => sum + Number(v.quantity), 0);
-      const effectivePrice = Number(r.currentPrice || (r as any).estimatedPrice || 0);
+      const effectivePrice = Number(r.currentPrice || r.estimatedPrice || 0);
       const valueAfterSellToCover = pendingQty * (1 - Number(r.sellToCoverPct) / 100) * effectivePrice;
       const valueInBase = BigInt(Math.round(valueAfterSellToCover * getRate(r.priceCurrency) * 100));
       rsuTotalBase += valueInBase;
@@ -400,32 +491,46 @@ export default function AccountsPage() {
       <div className="container">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12, marginBottom: 16 }}>
           <div>
-            <h2 style={{ margin: 0 }}>帳戶管理</h2>
+            <h2 style={{ margin: 0 }}>帳戶與資產負債中心</h2>
             <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
-              管理台幣（TWD）與美金（USD）活存、現金及信用卡。房貸與信貸請造訪{" "}
-              <Link href="/lending" style={{ color: "var(--accent)" }}>
-                房貸與貸款專區 ➔
-              </Link>
-              。
+              一站管理台幣／外幣活存與信用卡、房貸借貸排程、以及總淨值與投資持股。
             </p>
           </div>
-          <button
-            type="button"
-            className="btn"
-            style={{ padding: "8px 16px", fontSize: 13, fontWeight: 700 }}
-            onClick={() => setShowCreateForm((v) => !v)}
-          >
-            {showCreateForm ? "收合新增表單 ▲" : "＋ 新增帳戶 / 信用卡"}
-          </button>
+          {activeTab === "accounts" && (
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: "8px 16px", fontSize: 13, fontWeight: 700 }}
+              onClick={() => setShowCreateForm((v) => !v)}
+            >
+              {showCreateForm ? "收合新增表單 ▲" : "＋ 新增帳戶 / 信用卡"}
+            </button>
+          )}
         </div>
 
+        {/* Unified 3-Tab Switcher */}
+        <Tabs
+          ariaLabel="帳戶與資產分頁"
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { id: "accounts", label: "🏦 活存與信用卡", accent: "blue" },
+            { id: "lending", label: "🏠 房貸與借貸", accent: "teal" },
+            { id: "networth", label: "📈 淨值與投資持股", accent: "indigo" },
+          ]}
+        />
+
+        {activeTab === "lending" && <LendingPanel embedded />}
+        {activeTab === "networth" && <NetWorthPanel embedded />}
+
+        {activeTab === "accounts" && (
+          <>
         {(showCreateForm || (!accounts.isLoading && groupedAssets.length === 0)) && (
           <form
             className="card"
             style={{ marginBottom: 20 }}
             onSubmit={(e) => {
               e.preventDefault();
-              setError(null);
               create.mutate({
                 name: parentId && !name ? (primaryAccounts.find((p) => p.accountId === parentId)?.name ?? name) : name,
                 side: subtype === "credit" ? "liability" : "asset",
@@ -553,7 +658,9 @@ export default function AccountsPage() {
         ) : !groupedAssets.length ? (
           <div className="muted">尚無帳戶。</div>
         ) : (
-          <div className="list" style={{ display: "grid", gap: "20px" }}>
+          <>
+            <BankVirtualChunksPanel />
+            <div className="list" style={{ display: "grid", gap: "20px" }}>
             {groupedAssets.map((g) => (
               <AccountGroupCard
                 key={g.id}
@@ -585,7 +692,7 @@ export default function AccountsPage() {
                 setBalanceDraft={setBalanceDraft}
                 assetAccounts={assetAccounts}
                 invalidate={invalidate}
-                setError={setError}
+                setError={reportError}
                 onSaveCreditMeta={handleSaveCreditMeta}
                 onSaveAccountEdit={handleSaveAccountEdit}
                 onDelete={handleDelete}
@@ -593,59 +700,12 @@ export default function AccountsPage() {
                 isDeleting={deleteAccount.isPending}
               />
             ))}
-          </div>
+            </div>
+          </>
+        )}
+          </>
         )}
       </div>
-
-      {error && (
-        <>
-          <style>{`
-            @keyframes toast-in {
-              from { transform: translate(-50%, -20px); opacity: 0; }
-              to { transform: translate(-50%, 0); opacity: 1; }
-            }
-          `}</style>
-          <div
-            style={{
-              position: "fixed",
-              top: "24px",
-              left: "50%",
-              transform: "translateX(-50%)",
-              background: "rgba(224, 86, 86, 0.95)",
-              color: "#fff",
-              padding: "12px 24px",
-              borderRadius: "8px",
-              boxShadow: "0 8px 30px rgba(0,0,0,0.35)",
-              zIndex: 9999,
-              display: "flex",
-              alignItems: "center",
-              gap: "10px",
-              backdropFilter: "blur(8px)",
-              border: "1px solid rgba(255,255,255,0.1)",
-              fontSize: "14px",
-              fontWeight: 600,
-              animation: "toast-in 0.25s ease-out forwards",
-            }}
-          >
-            <span>● {error}</span>
-            <button
-              onClick={() => setError(null)}
-              style={{
-                background: "transparent",
-                border: "none",
-                color: "#fff",
-                cursor: "pointer",
-                fontSize: "16px",
-                padding: "0 0 0 10px",
-                opacity: 0.8,
-                lineHeight: 1,
-              }}
-            >
-              ×
-            </button>
-          </div>
-        </>
-      )}
     </>
   );
 }

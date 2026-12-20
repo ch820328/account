@@ -17,7 +17,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-accounting}
       TZ: ${TZ:-Asia/Taipei}
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -39,7 +39,7 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be set in .env}
       AUTH_EMAIL_DOMAIN: ${AUTH_EMAIL_DOMAIN:-users.example.com}
     command: sh -c "pnpm --filter @acc/db migrate && pnpm --filter @acc/db seed && pnpm --filter @acc/web seed-admin"
     depends_on:
@@ -68,10 +68,21 @@ services:
       APP_BASE_CURRENCY: ${APP_BASE_CURRENCY:-TWD}
       SYNC_API_KEY: ${SYNC_API_KEY:-}
       SYNC_USER_ID: ${SYNC_USER_ID:-}
+      UPLOAD_DIR: /app/uploads
     ports:
-      - "${WEB_PORT:-3000}:${WEB_INTERNAL_PORT:-3000}"
+      - "127.0.0.1:${WEB_PORT:-3000}:${WEB_INTERNAL_PORT:-3000}"
     volumes:
       - uploads_data:/app/uploads
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "node -e \"fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\"",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       db:
         condition: service_healthy
@@ -94,7 +105,17 @@ services:
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
       R2_BUCKET: ${R2_BUCKET:-}
       R2_ENDPOINT: ${R2_ENDPOINT:-}
-      BACKUP_CRON: ${BACKUP_CRON:-"0 3 * * *"}
+      BACKUP_ENCRYPT_PASSPHRASE: ${BACKUP_ENCRYPT_PASSPHRASE:-}
+      BACKUP_CRON: "${BACKUP_CRON:-0 3 * * *}"
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - uploads_data:/app/uploads:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h db -U ${POSTGRES_USER:-accounting} -d ${POSTGRES_DB:-accounting}"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
     depends_on:
       db:
         condition: service_healthy

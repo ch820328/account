@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 import { CategoryOptions } from "@/components/CategoryOptions";
 import { AmountInput } from "@/components/AmountInput";
-import { todayIso } from "@/lib/labels";
+import { parseTaipeiDateNoon, todayAccountingYearMonth, todayIso } from "@/lib/labels";
 
 interface CreditTransactionModalProps {
   open: boolean;
@@ -47,6 +47,8 @@ export function CreditTransactionModal({
 }: CreditTransactionModalProps) {
   const utils = trpc.useUtils();
   const categoriesQuery = trpc.categories.list.useQuery();
+  const assumptionsQuery = trpc.budgets.getCompensationAssumptions.useQuery();
+  const paydayDay = assumptionsQuery.data?.paydayDay ?? 25;
 
   const [mode, setMode] = useState<"single" | "installment">("single");
 
@@ -90,7 +92,7 @@ export function CreditTransactionModal({
       setNote("");
       setCategoryId("");
 
-      const currentMonthStr = month || new Date().toISOString().slice(0, 7);
+      const currentMonthStr = month || todayAccountingYearMonth(paydayDay);
       setStatementMonth(currentMonthStr);
       setInstFirstMonth(currentMonthStr);
 
@@ -106,7 +108,7 @@ export function CreditTransactionModal({
         amountRef.current?.focus();
       }, 120);
     }
-  }, [open, defaultAccountId, creditAccounts, month]);
+  }, [open, defaultAccountId, creditAccounts, month, paydayDay]);
 
   // Handle total amount change to auto-calculate installment period amount
   const handleInstTotalAmountChange = (totalVal: string) => {
@@ -150,7 +152,7 @@ export function CreditTransactionModal({
         return;
       }
 
-      const occurredDate = new Date(`${date}T12:00:00`);
+      const occurredDate = parseTaipeiDateNoon(date);
 
       await createTransaction.mutateAsync({
         accountId,
@@ -176,9 +178,9 @@ export function CreditTransactionModal({
         onSuccess();
       }
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Failed to create credit transaction:", err);
-      setError(err?.message || "新增失敗，請檢查輸入內容");
+      setError(err instanceof Error && err.message ? err.message : "新增失敗，請檢查輸入內容");
     } finally {
       setSubmitting(false);
     }

@@ -17,6 +17,7 @@ interface CreditDayGroupCardProps {
   group: DayGroup<TransactionRow>;
   badgeColor: string;
   categories: CategoryLike[];
+  refundedTxIds?: Set<string>;
   onOpenPicker: (target: {
     id: string;
     categoryId: string | null;
@@ -31,6 +32,7 @@ export function CreditDayGroupCard({
   group,
   badgeColor,
   categories,
+  refundedTxIds,
   onOpenPicker,
   onEdit,
   onDelete,
@@ -108,6 +110,7 @@ export function CreditDayGroupCard({
               t={t}
               categories={categories}
               isInstallment={isInst}
+              isRefunded={refundedTxIds?.has(t.id) ?? false}
               isLastItem={index === group.items.length - 1}
               onOpenPicker={onOpenPicker}
               onEdit={onEdit}

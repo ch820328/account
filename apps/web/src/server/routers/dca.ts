@@ -5,8 +5,7 @@ import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 import { initialNextRunDate } from "@acc/core";
 
-const decimal = z.string().regex(/^\d+(\.\d+)?$/, "金額格式不正確");
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+import { decimalSchema as decimal, isoDateSchema as isoDate } from "./shared";
 const MARKETS = ["TW", "US"] as const;
 
 export const dcaRouter = router({

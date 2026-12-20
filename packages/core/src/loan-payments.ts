@@ -8,9 +8,26 @@ import {
   categories,
   accounts,
 } from "@acc/db";
-import { and, eq, inArray, lte, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { advanceRecurringDate, initialNextRunDate, parseIsoDate } from "./recurring";
 import { todayIsoDate } from "./sync";
+import {
+  activeTierForPeriod,
+  amountForPeriod,
+  calculateLoanPeriodPayment,
+  computeEqualPmt,
+  totalAdjustmentForPeriod,
+  type LoanPeriodPaymentResult,
+} from "./loan-math";
+
+export {
+  activeTierForPeriod,
+  amountForPeriod,
+  calculateLoanPeriodPayment,
+  computeEqualPmt,
+  totalAdjustmentForPeriod,
+  type LoanPeriodPaymentResult,
+};
 
 /**
  * Single source of truth for computing remaining loan principal (`currentOwed`)
@@ -56,6 +73,7 @@ export async function getLoanCurrentOwedMap(
     .where(
       and(
         eq(transactions.userId, userId),
+        isNull(transactions.deletedAt),
         or(
           inArray(transactions.accountId, ids),
           inArray(transactions.transferAccountId, ids),
@@ -117,21 +135,6 @@ export interface LoanAdjustment {
   adjustmentRate: string;
 }
 
-/**
- * Pick the payment amount for a given 1-based period from the tier ranges,
- * falling back to the schedule's default amount when nothing matches.
- */
-export function amountForPeriod(
-  period: number,
-  tiers: LoanTier[],
-  fallbackMinor: bigint,
-): bigint {
-  for (const tier of tiers) {
-    if (period >= tier.fromPeriod && period <= tier.toPeriod) return tier.amountMinor;
-  }
-  return fallbackMinor;
-}
-
 export function rateMarginForPeriod(
   period: number,
   tiers: LoanTier[],
@@ -143,31 +146,6 @@ export function rateMarginForPeriod(
     }
   }
   return fallbackMargin;
-}
-
-export function activeTierForPeriod(
-  period: number,
-  tiers: LoanTier[],
-): LoanTier | undefined {
-  for (const tier of tiers) {
-    if (period >= tier.fromPeriod && period <= tier.toPeriod) {
-      return tier;
-    }
-  }
-  return undefined;
-}
-
-export function totalAdjustmentForPeriod(
-  period: number,
-  adjustments: LoanAdjustment[],
-): number {
-  let total = 0;
-  for (const adj of adjustments) {
-    if (period >= adj.fromPeriod && (adj.toPeriod == null || period <= adj.toPeriod)) {
-      total += Number(adj.adjustmentRate);
-    }
-  }
-  return total;
 }
 
 export function calculateNextLoanPaymentAmount(
@@ -206,9 +184,7 @@ export function calculateNextLoanPaymentAmount(
       if (isGracePeriod) {
         return interestMinor; // Pay only interest
       } else if (schedule.amortizationMethod === "equal_principal_interest") {
-        const compound = Math.pow(1 + r, N);
-        const pmt = (P * r * compound) / (compound - 1);
-        return BigInt(Math.round(pmt));
+        return BigInt(Math.round(computeEqualPmt(P, r, N)));
       } else {
         const principalPortion = P / N;
         return BigInt(Math.round(principalPortion)) + interestMinor;
@@ -453,9 +429,6 @@ export async function generateDueLoanPayments(
       .limit(1);
     const baseRate = settings ? Number(settings.loanBaseRate) : 1.85;
 
-    // Get current balance of the liability account (outstanding principal) via unified helper
-    let currentOwed = await getLoanCurrentOwed(db, schedule.userId, schedule.liabilityAccountId);
-
     await db.transaction(async (tx) => {
       // Acquire row-level lock and re-read fresh schedule state to prevent concurrent
       // workers from generating duplicate loan payments for the same period.
@@ -470,6 +443,9 @@ export async function generateDueLoanPayments(
         return;
       }
 
+      // Read current outstanding principal INSIDE the transaction after acquiring lock
+      let currentOwed = await getLoanCurrentOwed(tx as unknown as Database, fresh.userId, fresh.liabilityAccountId);
+
       let runDate = fresh.nextRunDate;
       let completed = fresh.completedPeriods;
 
@@ -478,12 +454,13 @@ export async function generateDueLoanPayments(
 
         const occurredAt = parseIsoDate(runDate);
 
-        // Idempotency guard: skip if a loan transaction already exists for this schedule + date
+        // Idempotency guard: skip if a non-deleted loan transaction already exists for this schedule + date
         const [existingTx] = await tx
           .select({ id: transactions.id })
           .from(transactions)
           .where(
             and(
+              isNull(transactions.deletedAt),
               eq(transactions.loanPaymentScheduleId, fresh.id),
               eq(transactions.occurredAt, occurredAt),
               eq(transactions.source, "loan"),
@@ -502,25 +479,25 @@ export async function generateDueLoanPayments(
         let interestMinor = 0n;
 
         if (
-          schedule.amortizationMethod === "equal_principal_interest" ||
-          schedule.amortizationMethod === "equal_principal"
+          fresh.amortizationMethod === "equal_principal_interest" ||
+          fresh.amortizationMethod === "equal_principal"
         ) {
           const currentTier = activeTierForPeriod(period, tiers);
           const currentRateMargin = (currentTier?.rateMargin && Number(currentTier.rateMargin) !== 0)
             ? currentTier.rateMargin
-            : schedule.rateMargin;
+            : fresh.rateMargin;
           const isGracePeriod = currentTier?.isGracePeriod ?? false;
-          
+
           const adjustmentsTotal = totalAdjustmentForPeriod(period, adjustments);
           const R = baseRate + Number(currentRateMargin) + adjustmentsTotal;
           const r = R / 100 / 12;
-          const N = schedule.totalPeriods ? (schedule.totalPeriods - completed) : 1;
+          const N = fresh.totalPeriods ? (fresh.totalPeriods - completed) : 1;
 
           if (r > 0 && N > 0) {
             interestMinor = BigInt(Math.round(Number(currentOwed) * r));
             if (isGracePeriod) {
               amountMinor = interestMinor; // Pay only interest
-            } else if (schedule.amortizationMethod === "equal_principal_interest") {
+            } else if (fresh.amortizationMethod === "equal_principal_interest") {
               const compound = Math.pow(1 + r, N);
               const pmt = (Number(currentOwed) * r * compound) / (compound - 1);
               amountMinor = BigInt(Math.round(pmt));
@@ -634,132 +611,4 @@ export function firstLoanPaymentDate(dayOfMonth: number, anchor?: string): strin
     dayOfMonth,
     weekday: null,
   });
-}
-
-export interface LoanPeriodPaymentResult {
-  amountMinor: bigint;
-  /** Estimated interest portion of this period's payment (minor units) */
-  interestMinor: bigint;
-  isGrace: boolean;
-  period: number;
-}
-
-/**
- * Calculates the monthly payment amount and grace period status for a specific
- * calendar month (1–12) and target year, based on the loan schedule's nextRunDate,
- * completedPeriods, tiers, adjustments, and base interest rate.
- */
-export function calculateLoanPeriodPayment(params: {
-  amortizationMethod: string;
-  amountMinor: bigint;
-  rateMargin: string;
-  totalPeriods: number | null;
-  completedPeriods: number;
-  nextRunDate: string;
-  tiers: LoanTier[];
-  adjustments: LoanAdjustment[];
-  initialPrincipalMinor: bigint;
-  baseRate: number | string;
-  targetYear: number;
-  month: number; // 1-12
-}): LoanPeriodPaymentResult {
-  const {
-    amortizationMethod,
-    amountMinor,
-    rateMargin,
-    totalPeriods,
-    completedPeriods,
-    nextRunDate,
-    tiers,
-    adjustments,
-    initialPrincipalMinor,
-    baseRate,
-    targetYear,
-    month,
-  } = params;
-
-  // Determine base date from nextRunDate
-  const dParts = (nextRunDate || "2026-01-01").split("-");
-  const baseYear = parseInt(dParts[0] || "2026", 10);
-  const baseMonth = parseInt(dParts[1] || "1", 10);
-
-  // nextRunDate corresponds to period: completedPeriods + 1
-  const nextPeriod = (completedPeriods || 0) + 1;
-  const monthDiff = (targetYear - baseYear) * 12 + (month - baseMonth);
-  const period = nextPeriod + monthDiff;
-
-  const totalN = totalPeriods || 480;
-  if (period < 1 || period > totalN) {
-    return { amountMinor: 0n, interestMinor: 0n, isGrace: false, period };
-  }
-
-  if (amortizationMethod === "flat") {
-    return {
-      amountMinor: amountForPeriod(period, tiers, amountMinor),
-      interestMinor: 0n,
-      isGrace: false,
-      period,
-    };
-  }
-
-  const initialPrincipal = Math.abs(Number(initialPrincipalMinor) / 100);
-  if (initialPrincipal <= 0 || totalN <= 0) {
-    return { amountMinor: 0n, interestMinor: 0n, isGrace: false, period };
-  }
-
-  const graceTier = tiers.find((t) => t.isGracePeriod);
-  const graceUntilPeriod = graceTier ? graceTier.toPeriod : 0;
-  const isGrace = period <= graceUntilPeriod;
-
-  const margin = Number(rateMargin) || 0;
-  const adjTotal = totalAdjustmentForPeriod(period, adjustments);
-  const R = Number(baseRate) + margin + adjTotal;
-  const r = R / 100 / 12;
-
-  if (isGrace) {
-    const monthlyInterest = Math.round(initialPrincipal * r);
-    const minor = BigInt(monthlyInterest) * 100n;
-    return {
-      amountMinor: minor,
-      interestMinor: minor,
-      isGrace: true,
-      period,
-    };
-  }
-
-  const remainingN = totalN - graceUntilPeriod;
-  if (remainingN <= 0) {
-    return { amountMinor: 0n, interestMinor: 0n, isGrace: false, period };
-  }
-
-  const amortPeriod = Math.max(1, period - graceUntilPeriod);
-
-  if (amortizationMethod === "equal_principal_interest") {
-    if (r === 0) {
-      const pmt = Math.round(initialPrincipal / remainingN);
-      return { amountMinor: BigInt(pmt) * 100n, interestMinor: 0n, isGrace: false, period };
-    }
-    const compound = Math.pow(1 + r, remainingN);
-    const pmt = Math.round((initialPrincipal * r * compound) / (compound - 1));
-    const remPrincipal =
-      (initialPrincipal * (compound - Math.pow(1 + r, amortPeriod - 1))) / (compound - 1);
-    const monthlyInterest = Math.max(0, Math.round(remPrincipal * r));
-    return {
-      amountMinor: BigInt(pmt) * 100n,
-      interestMinor: BigInt(monthlyInterest) * 100n,
-      isGrace: false,
-      period,
-    };
-  } else {
-    const principalPortion = initialPrincipal / remainingN;
-    const remPrincipal = (initialPrincipal * (remainingN - (amortPeriod - 1))) / remainingN;
-    const interestPortion = Math.max(0, remPrincipal * r);
-    const pmt = Math.round(principalPortion + interestPortion);
-    return {
-      amountMinor: BigInt(pmt) * 100n,
-      interestMinor: BigInt(Math.round(interestPortion)) * 100n,
-      isGrace: false,
-      period,
-    };
-  }
 }

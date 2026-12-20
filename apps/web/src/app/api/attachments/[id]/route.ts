@@ -5,8 +5,9 @@ import { db, attachments } from "@acc/db";
 import { eq, and } from "drizzle-orm";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { getUploadDir } from "@/lib/uploads";
 
-const UPLOAD_DIR = path.resolve(process.cwd(), "uploads");
+const UPLOAD_DIR = getUploadDir();
 
 export async function GET(
   req: NextRequest,
@@ -42,10 +43,11 @@ export async function GET(
         "Content-Type": att.contentType,
         "Content-Disposition": `inline; filename*=UTF-8''${encodedName}`,
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
         "Cache-Control": "private, max-age=3600",
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Download error:", error);
     return NextResponse.json({ error: "讀取檔案失敗" }, { status: 500 });
   }

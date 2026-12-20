@@ -1,18 +1,17 @@
 "use client";
 
-import { AmountInput } from "@/components/AmountInput";
+import { useState } from "react";
 import { Amount } from "@/components/Amount";
 import { SkeletonList } from "@/components/Skeleton";
-import { fmtDate } from "@/lib/format";
-import { isAutoTransaction, transactionSourceLabel } from "@/lib/labels";
-import { trpc } from "@/lib/trpc";
 import { ZeroState } from "@/components/ZeroState";
-import { AccountOptions } from "@/components/AccountOptions";
-import { CategoryOptions } from "@/components/CategoryOptions";
-import { useState } from "react";
-import { niceConfirm } from "@/lib/confirm";
-
+import { EditTransactionModal } from "@/components/credit/EditCreditTransactionModal";
+import type { AccountOptionItem } from "@/components/AccountOptions";
+import type { CategoryOptionItem } from "@/components/CategoryOptions";
 import { getCategoryFullName } from "@/lib/categories";
+import { niceConfirm } from "@/lib/confirm";
+import { fmt, fmtDate } from "@/lib/format";
+import { transactionSourceLabel } from "@/lib/labels";
+import { trpc } from "@/lib/trpc";
 
 export type TransactionRow = {
   id: string;
@@ -25,22 +24,30 @@ export type TransactionRow = {
   source?: string | null;
   accountId: string;
   accountName: string;
+  accountType?: string | null;
   transferAccountId?: string | null;
   transferAccountName: string | null;
+  fundingAccountId?: string | null;
+  fundingAccountName?: string | null;
   categoryId: string | null;
   categoryName: string | null;
   isPaid?: boolean;
   statementMonth?: string | null;
+  reimbursableMinor?: bigint | null;
+  reimbursedAt?: Date | null;
+  reimbursedTxId?: string | null;
+  isReimbursement?: boolean;
+  expenseScope?: "allowance" | "category" | null;
   attachments?: { id: string; filename: string; contentType: string; sizeBytes: number }[];
+  einvoice?: {
+    id: string;
+    invoiceNumber: string;
+    invoiceDate: string;
+    sellerName: string;
+    totalAmountMinor: bigint;
+    items: { name: string; quantity: number; unitPriceTwd: number; amountTwd: number }[];
+  } | null;
 };
-
-function toDateInput(d: Date): string {
-  const dt = new Date(d);
-  const y = dt.getFullYear();
-  const m = String(dt.getMonth() + 1).padStart(2, "0");
-  const day = String(dt.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
 
 function TransactionItem({
   t,
@@ -48,55 +55,43 @@ function TransactionItem({
   categories,
   editing,
   onStartEdit,
-  onCancelEdit,
-  invalidate,
+  onDelete,
 }: {
   t: TransactionRow;
-  accounts: any[];
-  categories: any[];
+  accounts: AccountOptionItem[];
+  categories: CategoryOptionItem[];
   editing: boolean;
   onStartEdit: () => void;
-  onCancelEdit: () => void;
-  invalidate: () => Promise<unknown>;
+  onDelete: () => void;
 }) {
-  const auto = isAutoTransaction(t.source);
   const sourceLabel = transactionSourceLabel(t.source);
 
-  const [amount, setAmount] = useState(String(Number(t.amountMinor) / 100));
-  const [accountId, setAccountId] = useState(t.accountId);
-  const [transferAccountId, setTransferAccountId] = useState(t.transferAccountId ?? "");
-  const [categoryId, setCategoryId] = useState(t.categoryId ?? "");
-  const [occurredAt, setOccurredAt] = useState(toDateInput(t.occurredAt));
-  const [statementMonth, setStatementMonth] = useState(t.statementMonth ?? "");
-  const [note, setNote] = useState(t.note ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-
-  const update = trpc.transactions.update.useMutation({
-    onSuccess: async () => {
-      await invalidate();
-      onCancelEdit();
-    },
-    onError: (e) => setError(e.message),
-  });
-  const remove = trpc.transactions.delete.useMutation({
-    onSuccess: () => invalidate(),
-  });
-  const setPaid = trpc.transactions.setPaid.useMutation({
-    onSuccess: () => invalidate(),
-  });
-  const deleteAttachment = trpc.attachments.delete.useMutation({
-    onSuccess: () => invalidate(),
-  });
-
   return (
-    <div className={`ff3-card ff3-tx-row${editing ? " editing" : ""}`} style={{ marginBottom: 8, padding: "14px 18px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", flexWrap: "wrap", gap: 12 }}>
+    <div
+      className={`ff3-card ff3-tx-row${editing ? " editing" : ""}`}
+      style={{ marginBottom: 8, padding: "14px 18px" }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          width: "100%",
+          flexWrap: "wrap",
+          gap: 12,
+        }}
+      >
         <div
-          style={{ cursor: "pointer", display: "flex", flexDirection: "column", gap: 6, flex: 1, minWidth: 220 }}
-          onClick={() => (editing ? onCancelEdit() : onStartEdit())}
-          title="點擊展開編輯"
+          style={{
+            cursor: "pointer",
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+            flex: 1,
+            minWidth: 220,
+          }}
+          onClick={onStartEdit}
+          title="點擊編輯"
         >
           {/* Firefly Flow Pills */}
           <div className="ff3-tx-flow">
@@ -126,10 +121,26 @@ function TransactionItem({
                 </span>
               );
             })()}
-            {sourceLabel && <span className="ff3-badge" style={{ background: "rgba(255,255,255,0.08)", color: "var(--muted)" }}>{sourceLabel}</span>}
+            {sourceLabel && (
+              <span
+                className="ff3-badge"
+                style={{ background: "rgba(255,255,255,0.08)", color: "var(--muted)" }}
+              >
+                {sourceLabel}
+              </span>
+            )}
           </div>
 
-          <div style={{ fontSize: 12, color: "var(--muted)", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <div
+            style={{
+              fontSize: 12,
+              color: "var(--muted)",
+              display: "flex",
+              gap: 8,
+              alignItems: "center",
+              flexWrap: "wrap",
+            }}
+          >
             <span>{fmtDate(t.occurredAt)}</span>
             {t.note && <span style={{ color: "var(--fg)", fontWeight: 500 }}>• {t.note}</span>}
             {t.statementSummary && (
@@ -144,8 +155,141 @@ function TransactionItem({
                 • {t.statementSummary}
               </span>
             )}
+            {t.fundingAccountName && (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 3,
+                  background: "rgba(245, 158, 11, 0.14)",
+                  color: "#fcd34d",
+                  border: "1px solid rgba(245, 158, 11, 0.35)",
+                  borderRadius: 4,
+                  padding: "1px 6px",
+                  fontSize: 11,
+                  fontWeight: 600,
+                }}
+                title={`資金來源覆寫：由「${t.fundingAccountName}」支應（不影響實體扣款帳戶對帳）`}
+              >
+                💰 {t.fundingAccountName}
+              </span>
+            )}
+            {t.type === "expense" && t.expenseScope === "allowance" && (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 3,
+                  background: "rgba(168, 85, 247, 0.16)",
+                  color: "#d8b4fe",
+                  border: "1px solid rgba(168, 85, 247, 0.38)",
+                  borderRadius: 4,
+                  padding: "1px 6px",
+                  fontSize: 11,
+                  fontWeight: 600,
+                }}
+                title="歸屬個人零用金（保留原分類供零用金透視圖統計）"
+              >
+                👛 個人零用金
+              </span>
+            )}
+            {t.type === "expense" && t.expenseScope === "category" && t.accountName?.includes("現金") && (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 3,
+                  background: "rgba(56, 189, 248, 0.14)",
+                  color: "#7dd3fc",
+                  border: "1px solid rgba(56, 189, 248, 0.35)",
+                  borderRadius: 4,
+                  padding: "1px 6px",
+                  fontSize: 11,
+                  fontWeight: 600,
+                }}
+                title="此筆現金支出歸屬家庭／原大類預算（不計入個人零用金）"
+              >
+                🏠 家庭大類
+              </span>
+            )}
+            {t.type === "expense" && t.reimbursableMinor && t.reimbursableMinor > 0n && (() => {
+              const netMinor = t.amountMinor > t.reimbursableMinor ? t.amountMinor - t.reimbursableMinor : 0n;
+              const settled = Boolean(t.reimbursedAt);
+              return (
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    background: settled ? "rgba(16, 185, 129, 0.14)" : "rgba(245, 158, 11, 0.16)",
+                    color: settled ? "#34d399" : "#fbbf24",
+                    border: settled
+                      ? "1px solid rgba(16, 185, 129, 0.35)"
+                      : "1px solid rgba(245, 158, 11, 0.42)",
+                    borderRadius: 4,
+                    padding: "1px 6px",
+                    fontSize: 11,
+                    fontWeight: 600,
+                    fontFamily: "monospace",
+                  }}
+                  title={
+                    settled
+                      ? `已報帳核銷（${fmtDate(t.reimbursedAt!)}）：折抵 ${fmt(t.reimbursableMinor, t.currency)}，實付淨額 ${fmt(netMinor, t.currency)}`
+                      : `待報帳應收（保守不計入淨值）：預計折抵 ${fmt(t.reimbursableMinor, t.currency)}，預算與報表實付淨額 ${fmt(netMinor, t.currency)}`
+                  }
+                >
+                  {settled ? "✓ 已報帳" : "🧾 待報帳"} −{fmt(t.reimbursableMinor, t.currency)} → 淨 {fmt(netMinor, t.currency)}
+                </span>
+              );
+            })()}
+            {t.type === "income" && t.isReimbursement && (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  background: "rgba(56, 189, 248, 0.14)",
+                  color: "#7dd3fc",
+                  border: "1px solid rgba(56, 189, 248, 0.35)",
+                  borderRadius: 4,
+                  padding: "1px 6px",
+                  fontSize: 11,
+                  fontWeight: 600,
+                }}
+                title="報帳退款入帳：已加回銀行真實餘額，但不計入薪資／個人收入報表"
+              >
+                🧾 報帳入帳（不計入收入）
+              </span>
+            )}
+            {t.einvoice && (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  background: "rgba(16, 185, 129, 0.14)",
+                  color: "#34d399",
+                  border: "1px solid rgba(16, 185, 129, 0.3)",
+                  borderRadius: 4,
+                  padding: "1px 6px",
+                  fontSize: 11,
+                  fontWeight: 600,
+                }}
+                title={`${t.einvoice.sellerName}（${t.einvoice.invoiceNumber}）：${t.einvoice.items.map((it) => `${it.name} $${it.amountTwd}`).join("、")}`}
+              >
+                🧾 發票 {t.einvoice.items.length} 項
+              </span>
+            )}
             {t.attachments && t.attachments.length > 0 && (
-              <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginLeft: 4 }}>
+              <span
+                style={{
+                  display: "inline-flex",
+                  gap: 6,
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  marginLeft: 4,
+                }}
+              >
                 {t.attachments.map((att) => (
                   <a
                     key={att.id}
@@ -188,11 +332,22 @@ function TransactionItem({
 
           {(() => {
             const currentAccount = accounts?.find((a) => a.id === t.accountId);
-            const isCreditCard = currentAccount ? currentAccount.type === "credit" : (t as any).accountType === "credit";
+            const isCreditCard = currentAccount
+              ? currentAccount.type === "credit"
+              : t.accountType === "credit";
 
             if (!isCreditCard) {
               return (
-                <span style={{ fontSize: 11, padding: "3px 8px", background: "rgba(53, 196, 141, 0.12)", color: "var(--income)", borderRadius: 4, whiteSpace: "nowrap" }}>
+                <span
+                  style={{
+                    fontSize: 11,
+                    padding: "3px 8px",
+                    background: "rgba(53, 196, 141, 0.12)",
+                    color: "var(--income)",
+                    borderRadius: 4,
+                    whiteSpace: "nowrap",
+                  }}
+                >
                   ● 已扣款
                 </span>
               );
@@ -225,261 +380,20 @@ function TransactionItem({
             type="button"
             className="btn ghost"
             style={{ fontSize: 12, padding: "4px 8px" }}
-            onClick={() => (editing ? onCancelEdit() : onStartEdit())}
+            onClick={onStartEdit}
           >
-            {editing ? "收合" : "編輯"}
+            編輯
           </button>
           <button
             type="button"
             className="btn ghost"
             style={{ fontSize: 12, padding: "4px 8px", color: "var(--expense)" }}
-            onClick={async () => {
-              const ok = await niceConfirm("刪除交易", "確定要刪除這筆交易嗎？", "danger");
-              if (ok) remove.mutate({ id: t.id });
-            }}
+            onClick={onDelete}
           >
             刪除
           </button>
         </div>
       </div>
-
-      {editing && (
-        <div className="row-edit-panel">
-          {auto && (
-            <div className="muted" style={{ fontSize: 12 }}>
-              此筆由「{sourceLabel}」排程自動產生，修改僅影響這一筆，不會改動排程本身。
-            </div>
-          )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setError(null);
-              const selectedAcc = accounts?.find((a) => a.id === accountId);
-              const isCredit = selectedAcc ? selectedAcc.type === "credit" : false;
-              update.mutate({
-                id: t.id,
-                amount,
-                accountId,
-                transferAccountId: t.type === "transfer" ? (transferAccountId || null) : undefined,
-                categoryId: t.type === "transfer" ? undefined : categoryId || null,
-                occurredAt: new Date(`${occurredAt}T00:00:00`),
-                note: note || null,
-                statementMonth: isCredit ? (statementMonth || null) : null,
-              });
-            }}
-          >
-            <div className="grid cols-3">
-              <label>
-                金額
-                <AmountInput
-                  required
-                  value={amount}
-                  onChange={setAmount}
-                />
-              </label>
-              <label>
-                扣款帳戶
-                <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                  <AccountOptions accounts={accounts} />
-                </select>
-              </label>
-              {t.type === "transfer" ? (
-                <label>
-                  轉入帳戶
-                  <select value={transferAccountId} onChange={(e) => setTransferAccountId(e.target.value)}>
-                    <AccountOptions accounts={accounts} includeOther />
-                  </select>
-                </label>
-              ) : (
-                <label>
-                  分類
-                  <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-                    <CategoryOptions categories={categories} kind={t.type} />
-                  </select>
-                </label>
-              )}
-              <label>
-                日期
-                <input
-                  type="date"
-                  value={occurredAt}
-                  onChange={(e) => setOccurredAt(e.target.value)}
-                />
-              </label>
-              {(() => {
-                const acc = accounts?.find((a) => a.id === accountId);
-                if (acc?.type !== "credit") return null;
-                const bDay = acc.billingDay ?? 10;
-                const dt = new Date(`${occurredAt}T12:00:00`);
-                const y = dt.getFullYear();
-                const m = dt.getMonth();
-                const d = dt.getDate();
-                const defDate = d <= bDay ? new Date(y, m, 1) : new Date(y, m + 1, 1);
-                const prev = new Date(defDate.getFullYear(), defDate.getMonth() - 1, 1);
-                const next = new Date(defDate.getFullYear(), defDate.getMonth() + 1, 1);
-                const fmtKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-                const opts = [
-                  { key: fmtKey(prev), label: `${prev.getFullYear()}年${prev.getMonth() + 1}月帳單` },
-                  { key: fmtKey(defDate), label: `${defDate.getFullYear()}年${defDate.getMonth() + 1}月帳單 (推薦)` },
-                  { key: fmtKey(next), label: `${next.getFullYear()}年${next.getMonth() + 1}月帳單` },
-                ];
-                return (
-                  <label>
-                    帳單期數 (入帳月)
-                    <select
-                      value={statementMonth || fmtKey(defDate)}
-                      onChange={(e) => setStatementMonth(e.target.value)}
-                    >
-                      {opts.map((o) => (
-                        <option key={o.key} value={o.key}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                );
-              })()}
-            </div>
-            {t.statementSummary && (
-              <div
-                style={{
-                  padding: "7px 10px",
-                  borderRadius: 6,
-                  background: "rgba(99, 102, 241, 0.08)",
-                  border: "1px solid rgba(99, 102, 241, 0.22)",
-                  marginBottom: 8,
-                }}
-              >
-                <div style={{ fontSize: 11, color: "#a5b4fc", fontWeight: 600, marginBottom: 2 }}>
-                  帳單摘要（銀行原始紀錄 · 用於帳單重複比對，不受下方備註影響）
-                </div>
-                <div style={{ fontSize: 12.5, color: "var(--fg)", fontFamily: "monospace" }}>
-                  {t.statementSummary}
-                </div>
-              </div>
-            )}
-            <label>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                <span>交易備註（個人記錄）</span>
-                <span style={{ fontSize: 11, color: "var(--muted)", fontWeight: "normal" }}>按 Enter 儲存，Shift+Enter 換行</span>
-              </div>
-              <textarea
-                rows={2}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    e.currentTarget.form?.requestSubmit();
-                  }
-                }}
-                placeholder="自由補充這筆消費的個人說明（不會影響帳單去重或被覆蓋）..."
-                style={{
-                  width: "100%",
-                  padding: "8px 12px",
-                  borderRadius: 6,
-                  background: "rgba(255, 255, 255, 0.06)",
-                  border: "1px solid var(--border)",
-                  color: "var(--fg)",
-                  fontSize: 13,
-                  resize: "vertical",
-                  fontFamily: "inherit",
-                  lineHeight: 1.45,
-                }}
-              />
-            </label>
-
-            {/* Attachments management */}
-            <div style={{ marginTop: 12, marginBottom: 16, padding: "12px 14px", background: "rgba(255,255,255,0.03)", borderRadius: 8, border: "1px dashed var(--border)" }}>
-              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: "var(--fg)", display: "flex", alignItems: "center", gap: 6 }}>
-                單據 / PDF 附件
-              </div>
-
-              {t.attachments && t.attachments.length > 0 ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>
-                  {t.attachments.map((att) => (
-                    <div key={att.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "rgba(0,0,0,0.25)", padding: "6px 10px", borderRadius: 6, fontSize: 12 }}>
-                      <a
-                        href={`/api/attachments/${att.id}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{ color: "#38bdf8", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
-                        title="點擊在新分頁開啟"
-                      >
-                        {att.filename} <span style={{ color: "var(--muted)", fontSize: 11 }}>({(att.sizeBytes / 1024).toFixed(1)} KB)</span>
-                      </a>
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        style={{ fontSize: 11, padding: "2px 8px", color: "var(--expense)" }}
-                        disabled={deleteAttachment.isPending}
-                        onClick={async () => {
-                          const ok = await niceConfirm("移除附件", `確定要移除「${att.filename}」嗎？`, "danger");
-                          if (ok) {
-                            await deleteAttachment.mutateAsync({ id: att.id });
-                          }
-                        }}
-                      >
-                        刪除
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>目前無附帶單據</div>
-              )}
-
-              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                <label style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6, margin: 0, fontSize: 12, color: "var(--primary)", fontWeight: 500 }}>
-                  <span>＋ 上傳單據或 PDF</span>
-                  <input
-                    type="file"
-                    style={{ display: "none" }}
-                    accept=".pdf,.jpg,.jpeg,.png,.webp,.heic"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      setUploading(true);
-                      setUploadError(null);
-                      try {
-                        const formData = new FormData();
-                        formData.append("file", file);
-                        formData.append("transactionId", t.id);
-                        const res = await fetch("/api/attachments", {
-                          method: "POST",
-                          body: formData,
-                        });
-                        if (!res.ok) {
-                          const data = await res.json();
-                          throw new Error(data.error || "上傳失敗");
-                        }
-                        await invalidate();
-                      } catch (err: any) {
-                        setUploadError(err.message || "上傳失敗");
-                      } finally {
-                        setUploading(false);
-                        e.target.value = "";
-                      }
-                    }}
-                  />
-                </label>
-                {uploading && <span style={{ fontSize: 12, color: "var(--muted)" }}>上傳中…</span>}
-                {uploadError && <span style={{ fontSize: 12, color: "var(--expense)" }}>{uploadError}</span>}
-              </div>
-            </div>
-
-            {error && <div className="error">{error}</div>}
-            <div className="row-inline">
-              <button className="btn" type="submit" disabled={update.isPending}>
-                {update.isPending ? "儲存中…" : "儲存"}
-              </button>
-              <button type="button" className="btn ghost" onClick={onCancelEdit}>
-                取消
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 }
@@ -491,19 +405,30 @@ export function TransactionList({
   categories: categoriesProp,
   invalidate,
 }: {
-  data: TransactionRow[] | undefined;
+  data: TransactionRow[] | { items?: TransactionRow[] } | undefined;
   loading: boolean;
-  accounts?: any[];
-  categories?: any[];
+  accounts?: AccountOptionItem[];
+  categories?: CategoryOptionItem[];
   invalidate: () => Promise<unknown>;
 }) {
   const accountsQuery = trpc.accounts.list.useQuery(undefined, { enabled: !accountsProp });
   const categoriesQuery = trpc.categories.list.useQuery(undefined, { enabled: !categoriesProp });
-  const accounts = accountsProp || accountsQuery.data || [];
-  const categories = categoriesProp || categoriesQuery.data || [];
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const rawAccountsInput = accountsProp || accountsQuery.data;
+  const accountsList: AccountOptionItem[] = Array.isArray(rawAccountsInput)
+    ? rawAccountsInput
+    : ((rawAccountsInput as { data?: AccountOptionItem[] } | undefined)?.data ?? []);
+  const rawCategoriesInput = categoriesProp || categoriesQuery.data;
+  const categoriesList: CategoryOptionItem[] = Array.isArray(rawCategoriesInput)
+    ? rawCategoriesInput
+    : ((rawCategoriesInput as { data?: CategoryOptionItem[] } | undefined)?.data ?? []);
 
-  const rows: TransactionRow[] = Array.isArray(data) ? data : (data as any)?.items || [];
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const removeMutation = trpc.transactions.delete.useMutation({
+    onSuccess: () => invalidate(),
+  });
+
+  const rows: TransactionRow[] = Array.isArray(data) ? data : data?.items || [];
+  const editingTx = editingId ? rows.find((r) => r.id === editingId) ?? null : null;
 
   if (loading) return <SkeletonList rows={5} />;
   if (!rows || rows.length === 0) {
@@ -519,19 +444,32 @@ export function TransactionList({
   }
 
   return (
-    <div className="list">
-      {rows.map((t) => (
-        <TransactionItem
-          key={t.id}
-          t={t}
-          accounts={Array.isArray(accounts) ? accounts : (accounts as any)?.data ?? []}
-          categories={Array.isArray(categories) ? categories : (categories as any)?.data ?? []}
-          editing={editingId === t.id}
-          onStartEdit={() => setEditingId(t.id)}
-          onCancelEdit={() => setEditingId(null)}
-          invalidate={invalidate}
-        />
-      ))}
-    </div>
+    <>
+      <div className="list">
+        {rows.map((t) => (
+          <TransactionItem
+            key={t.id}
+            t={t}
+            accounts={accountsList}
+            categories={categoriesList}
+            editing={editingId === t.id}
+            onStartEdit={() => setEditingId(t.id)}
+            onDelete={async () => {
+              const ok = await niceConfirm("刪除交易", "確定要刪除這筆交易嗎？", "danger");
+              if (ok) removeMutation.mutate({ id: t.id });
+            }}
+          />
+        ))}
+      </div>
+
+      <EditTransactionModal
+        open={Boolean(editingTx)}
+        onClose={() => setEditingId(null)}
+        transaction={editingTx}
+        accounts={accountsList}
+        categories={categoriesList}
+        onSuccess={invalidate}
+      />
+    </>
   );
 }

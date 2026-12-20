@@ -94,7 +94,7 @@ export function LoanOverviewSummary({
     let anyInGrace = false;
 
     for (const s of activeLoans) {
-      const graceTier = s.tiers.find((t) => (t as any).isGracePeriod);
+      const graceTier = s.tiers.find((t) => Boolean(t.isGracePeriod));
       const graceUntil = graceTier ? graceTier.toPeriod : 0;
       const completed = s.completedPeriods || 0;
       if (completed < graceUntil) {

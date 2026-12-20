@@ -60,6 +60,14 @@ describe("advanceRecurringDate", () => {
         weekday: null,
       }),
     ).toBe("2027-01-01");
+    expect(
+      advanceRecurringDate("2024-02-29", {
+        frequency: "yearly",
+        interval: 1,
+        dayOfMonth: null,
+        weekday: null,
+      }),
+    ).toBe("2025-02-28");
   });
 });
 
@@ -73,6 +81,17 @@ describe("initialNextRunDate", () => {
         weekday: null,
       }),
     ).toBe("2026-03-25");
+  });
+
+  it("clamps day 31 to Feb 28 before comparing against anchor date", () => {
+    expect(
+      initialNextRunDate("2027-02-15", {
+        frequency: "monthly",
+        interval: 1,
+        dayOfMonth: 31,
+        weekday: null,
+      }),
+    ).toBe("2027-02-28");
   });
 
   it("rolls to next month if day already passed", () => {

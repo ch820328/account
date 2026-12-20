@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { cashDelta, findRefundedCreditPairIds, findSameCategoryDuplicateGroups } from "./reports";
+import {
+  cashDelta,
+  findRefundedCreditPairIds,
+  findSameCategoryDuplicateGroups,
+  isCashAllowanceInternalExpense,
+  netExpenseMinor,
+  resolveExpenseScope,
+} from "./reports";
 
 describe("cashDelta (month-end cash reconciliation)", () => {
   it("income to an asset account increases cash", () => {
@@ -150,5 +157,39 @@ describe("findSameCategoryDuplicateGroups", () => {
     expect(groups[0]!.isCrossAccount).toBe(true);
     expect(groups[0]!.minDiffDays).toBe(15);
     expect(groups[0]!.items.map((i) => i.id)).toEqual(["w-credit", "w-bank"]);
+  });
+});
+
+describe("netExpenseMinor", () => {
+  it("returns full amount when reimbursableMinor is null, undefined, or <= 0", () => {
+    expect(netExpenseMinor(1150000n, null)).toBe(1150000n);
+    expect(netExpenseMinor(1150000n, undefined)).toBe(1150000n);
+    expect(netExpenseMinor(1150000n, 0n)).toBe(1150000n);
+  });
+
+  it("subtracts reimbursableMinor for partial company reimbursement (e.g. 66% English class)", () => {
+    expect(netExpenseMinor(1150000n, 759000n)).toBe(391000n);
+  });
+
+  it("clamps at 0n when reimbursableMinor >= amountMinor", () => {
+    expect(netExpenseMinor(1150000n, 1150000n)).toBe(0n);
+    expect(netExpenseMinor(1150000n, 2000000n)).toBe(0n);
+  });
+});
+
+describe("resolveExpenseScope & isCashAllowanceInternalExpense", () => {
+  it("defaults cash accounts to allowance and non-cash accounts to category", () => {
+    expect(resolveExpenseScope("cash", null)).toBe("allowance");
+    expect(resolveExpenseScope("credit", null)).toBe("category");
+    expect(resolveExpenseScope("bank", undefined)).toBe("category");
+    expect(isCashAllowanceInternalExpense("cash", null)).toBe(true);
+    expect(isCashAllowanceInternalExpense("credit", null)).toBe(false);
+  });
+
+  it("honors explicit scope overrides in both directions", () => {
+    expect(resolveExpenseScope("cash", "category")).toBe("category");
+    expect(isCashAllowanceInternalExpense("cash", "category")).toBe(false);
+    expect(resolveExpenseScope("credit", "allowance")).toBe("allowance");
+    expect(isCashAllowanceInternalExpense("credit", "allowance")).toBe(false);
   });
 });

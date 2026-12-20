@@ -239,13 +239,277 @@ export async function checkLatestMofTaxRules(incomeYear: number = 2026): Promise
 
 export type TaxDeductionMode = "auto" | "itemized" | "standard";
 
+export type TaxMemberRelation = "self" | "spouse" | "child" | "parent" | "other";
+
+export const TAX_MEMBER_RELATION_LABELS: Record<TaxMemberRelation, string> = {
+  self: "本人",
+  spouse: "配偶",
+  child: "子女",
+  parent: "父母／長輩",
+  other: "其他親屬",
+};
+
 export interface TaxInsuranceMember {
   id: string;
   label: string;
+  /** Member relationship for age-based tax rules (<=6 child deduction, 70+ senior exemption) */
+  relation?: TaxMemberRelation;
+  /** Western calendar birth date (YYYY-MM-DD); when set, birthYear is derived from it */
+  birthDate?: string | null;
+  /** Western calendar birth year (e.g. 2022 = 民國 111 年次); null/undefined = unset */
+  birthYear?: number | null;
   /** Manual / additional annual commercial personal insurance premium (TWD), capped at $24,000/person */
   commercialTwd: number;
   /** Optional linked annual_budgets IDs whose TWD annual amounts are live-summed for this member */
   linkedBudgetIds?: string[];
+}
+
+export interface TaxHouseholdMemberStatus {
+  id: string;
+  label: string;
+  relation: TaxMemberRelation;
+  birthYear: number | null;
+  /** Age in `incomeYear` (`incomeYear - birthYear`), or null if birthYear unset */
+  age: number | null;
+  /** False when birthYear > incomeYear (planned future child not yet born in this income year) */
+  isBorn: boolean;
+  /** Eligible for 幼兒學前特別扣除額 (child aged 0..6 in incomeYear) */
+  isYoungChild: boolean;
+  /** Eligible for 115(2026)+ 未成年子女 1.5x 免稅額 (child aged 0..17 in incomeYear) */
+  isMinorChild: boolean;
+  /** Eligible for 年滿 70 歲 +50% 免稅額 (self/spouse/parent aged 70+ in incomeYear) */
+  isSenior70: boolean;
+  /** Aged 65+ in incomeYear (reference milestone for senior/LTC clauses) */
+  isAge65Plus: boolean;
+  /** Parent/grandparent aged 60+ in incomeYear (direct dependent eligibility threshold) */
+  isParent60Plus: boolean;
+}
+
+export interface ResolvedHouseholdForYear {
+  /** True when at least one active member has birthYear configured */
+  hasBirthYears: boolean;
+  /** True when totalMembers is auto-derived from the member roster */
+  membersAutoDerived: boolean;
+  /** True when elderlyCount (70+) is auto-derived from member birthYears */
+  elderlyAutoDerived: boolean;
+  /** True when youngChildrenCount (<=6) is auto-derived from member birthYears */
+  youngChildrenAutoDerived: boolean;
+  totalMembers: number;
+  elderlyCount: number;
+  /** Count of dependent children aged < 18 in `incomeYear` (qualifies for 1.5x exemption from 2026+) */
+  minorChildrenCount: number;
+  /** Effective count of minor children receiving the +50% exemption (0 before 2026) */
+  minorChildrenExemptionCount: number;
+  youngChildrenCount: number;
+  age65PlusCount: number;
+  members: TaxHouseholdMemberStatus[];
+}
+
+export function inferMemberRelation(
+  m: Pick<TaxInsuranceMember, "id" | "label" | "relation">,
+): TaxMemberRelation {
+  if (
+    m.relation === "self" ||
+    m.relation === "spouse" ||
+    m.relation === "child" ||
+    m.relation === "parent" ||
+    m.relation === "other"
+  ) {
+    return m.relation;
+  }
+  const id = (m.id || "").toLowerCase();
+  const label = (m.label || "").trim();
+  if (id === "self" || label.includes("本人")) return "self";
+  if (
+    id === "spouse" ||
+    label.includes("配偶") ||
+    label.includes("太太") ||
+    label.includes("先生") ||
+    label.includes("老婆") ||
+    label.includes("老公") ||
+    label.includes("妻") ||
+    label.includes("夫")
+  ) {
+    return "spouse";
+  }
+  if (
+    id.startsWith("child") ||
+    label.includes("子女") ||
+    label.includes("幼兒") ||
+    label.includes("小孩") ||
+    label.includes("兒") ||
+    label.includes("女") ||
+    label.includes("寶")
+  ) {
+    return "child";
+  }
+  if (
+    id.startsWith("dep") ||
+    label.includes("父母") ||
+    label.includes("直系") ||
+    label.includes("長輩") ||
+    label.includes("爸") ||
+    label.includes("媽") ||
+    label.includes("父") ||
+    label.includes("母") ||
+    label.includes("祖")
+  ) {
+    return "parent";
+  }
+  return "other";
+}
+
+export function normalizeBirthDate(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const m = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const yr = Number(m[1]);
+  const mo = Number(m[2]);
+  const dy = Number(m[3]);
+  if (yr < 1900 || yr > 2100 || mo < 1 || mo > 12 || dy < 1 || dy > 31) return null;
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
+export function normalizeBirthYear(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  if (typeof raw === "string") {
+    const bd = normalizeBirthDate(raw);
+    if (bd) return Number(bd.slice(0, 4));
+  }
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n)) return null;
+  // Support ROC year shorthand (e.g. 1..200 -> +1911) as well as Western calendar year (1900..2100)
+  const western = n >= 1 && n <= 200 ? n + 1911 : n;
+  if (western < 1900 || western > 2100) return null;
+  return western;
+}
+
+export function resolveHouseholdForYear(params: {
+  incomeYear: number;
+  marriedFilingJointly: boolean;
+  fallbackDependentsCount: number;
+  fallbackElderlyCount: number;
+  fallbackYoungChildrenCount: number;
+  members?: TaxInsuranceMember[] | null;
+}): ResolvedHouseholdForYear {
+  const {
+    incomeYear,
+    marriedFilingJointly,
+    fallbackDependentsCount,
+    fallbackElderlyCount,
+    fallbackYoungChildrenCount,
+    members,
+  } = params;
+  const minMembers = marriedFilingJointly ? 2 : 1;
+
+  const activeRaw = (members ?? []).filter((m) => {
+    const rel = inferMemberRelation(m);
+    if (!marriedFilingJointly && rel === "spouse") return false;
+    return true;
+  });
+
+  const statuses: TaxHouseholdMemberStatus[] = activeRaw.map((m) => {
+    const relation = inferMemberRelation(m);
+    const birthDate = normalizeBirthDate(m.birthDate);
+    const birthYear = birthDate ? Number(birthDate.slice(0, 4)) : normalizeBirthYear(m.birthYear);
+    const age = birthYear !== null ? incomeYear - birthYear : null;
+    const isBorn = birthYear === null || birthYear <= incomeYear;
+    const isYoungChild = isBorn && relation === "child" && age !== null && age >= 0 && age <= 6;
+    const isMinorChild = isBorn && relation === "child" && age !== null && age >= 0 && age < 18;
+    const isSenior70 =
+      isBorn &&
+      (relation === "self" || relation === "spouse" || relation === "parent") &&
+      age !== null &&
+      age >= 70;
+    const isAge65Plus = isBorn && age !== null && age >= 65;
+    const isParent60Plus = isBorn && relation === "parent" && age !== null && age >= 60;
+    return {
+      id: m.id,
+      label: m.label,
+      relation,
+      birthYear,
+      age,
+      isBorn,
+      isYoungChild,
+      isMinorChild,
+      isSenior70,
+      isAge65Plus,
+      isParent60Plus,
+    };
+  });
+
+  const hasBirthYears = statuses.some((m) => m.birthYear !== null);
+  const hasChildWithBirthYear = statuses.some((m) => m.relation === "child" && m.birthYear !== null);
+  const hasParent = statuses.some((m) => m.relation === "parent");
+  const hasParentWithBirthYear = statuses.some((m) => m.relation === "parent" && m.birthYear !== null);
+  const hasSelfOrSpouseWithBirthYear = statuses.some(
+    (m) => (m.relation === "self" || m.relation === "spouse") && m.birthYear !== null,
+  );
+
+  const membersAutoDerived = hasBirthYears && statuses.length > 0;
+  const totalMembers = membersAutoDerived
+    ? Math.max(minMembers, statuses.filter((m) => m.isBorn).length)
+    : Math.max(minMembers, Math.floor(fallbackDependentsCount || 1));
+
+  const youngChildrenAutoDerived = hasChildWithBirthYear;
+  const youngChildrenCount = youngChildrenAutoDerived
+    ? statuses.filter((m) => m.isYoungChild).length
+    : Math.max(0, Math.floor(fallbackYoungChildrenCount || 0));
+
+  const elderlyAutoDerived = hasParent ? hasParentWithBirthYear : hasSelfOrSpouseWithBirthYear;
+  const elderlyCount = elderlyAutoDerived
+    ? Math.min(totalMembers, statuses.filter((m) => m.isSenior70).length)
+    : Math.min(totalMembers, Math.max(0, Math.floor(fallbackElderlyCount || 0)));
+
+  // Minor children (<18): auto-derived when any child has a birthYear; otherwise fallback to youngChildrenCount (all <=6 are <18)
+  const rawMinorChildrenCount = hasChildWithBirthYear
+    ? statuses.filter((m) => m.isMinorChild).length
+    : youngChildrenCount;
+  const minorChildrenCount = Math.min(Math.max(0, totalMembers - elderlyCount), rawMinorChildrenCount);
+  // 115年度（2026年）起，受扶養未滿 18 歲未成年子女免稅額加碼 50%（不排富）
+  const minorChildrenExemptionCount = incomeYear >= 2026 ? minorChildrenCount : 0;
+
+  const age65PlusCount = statuses.filter((m) => m.isAge65Plus).length;
+
+  return {
+    hasBirthYears,
+    membersAutoDerived,
+    elderlyAutoDerived,
+    youngChildrenAutoDerived,
+    totalMembers,
+    elderlyCount,
+    minorChildrenCount,
+    minorChildrenExemptionCount,
+    youngChildrenCount,
+    age65PlusCount,
+    members: statuses,
+  };
+}
+
+export interface PriorEmployerYearConfig {
+  /** Income year this mid-year job-change adjustment applies to (never leaks to other years) */
+  year: number;
+  /** Display label, e.g. "SMCI（1–6月）＋ 7月空窗 ＋ 現職（8–12月）" */
+  label: string;
+  /** Months of current employer payroll counted in `year` (e.g. 5 for Aug–Dec) */
+  currentEmployerMonths: number;
+  /** Months of prior employer payroll counted in `year` (e.g. 6 for Jan–Jun) */
+  priorMonths: number;
+  /** Prior employer monthly gross salary (TWD) */
+  priorMonthlyGrossTwd: number;
+  /** Prior employer monthly labor insurance (TWD) */
+  priorMonthlyLaborInsTwd: number;
+  /** Prior employer monthly NHI premium (TWD) */
+  priorMonthlyHealthInsTwd: number;
+  /** Prior employer monthly tax-exempt pension self-contribution (TWD) */
+  priorMonthlyTaxExemptTwd: number;
+  /** Prior employer monthly withheld income tax (TWD) */
+  priorMonthlyWithheldTaxTwd: number;
+  /** Prior employer stock / bonus taxable income added to `year` bonus (TWD) */
+  priorBonusOrStockTwd: number;
+  /** Optional exact total annual NHI override for `year` (TWD, e.g. when dependents joined mid-year) */
+  annualHealthInsOverrideTwd?: number | null;
 }
 
 export interface TaiwanTaxDeductionConfig {
@@ -277,6 +541,8 @@ export interface TaiwanTaxDeductionConfig {
   educationTuitionCount: number;
   /** Property (房屋稅 / 地價稅) & Vehicle (牌照稅 / 燃料費) configuration */
   otherTaxes?: TaiwanOtherTaxesConfig;
+  /** Optional mid-year job change adjustment for a specific income year (e.g. 2026 SMCI -> Google) */
+  priorEmployer?: PriorEmployerYearConfig | null;
 }
 
 export type HouseTaxUsage = "single_self" | "self" | "non_self" | "commercial" | "other";
@@ -574,14 +840,18 @@ export function createDefaultDeductionConfig(
   marriedFilingJointly = true,
   youngChildrenCount = 1,
 ): TaiwanTaxDeductionConfig {
-  const members: TaxInsuranceMember[] = [{ id: "self", label: "本人", commercialTwd: 0 }];
+  const members: TaxInsuranceMember[] = [
+    { id: "self", label: "本人", relation: "self", birthYear: null, commercialTwd: 0 },
+  ];
   if (marriedFilingJointly) {
-    members.push({ id: "spouse", label: "配偶", commercialTwd: 0 });
+    members.push({ id: "spouse", label: "配偶", relation: "spouse", birthYear: null, commercialTwd: 0 });
   }
   for (let i = 1; i <= youngChildrenCount; i += 1) {
     members.push({
       id: `child_${i}`,
       label: youngChildrenCount === 1 ? "子女" : `子女 ${i}`,
+      relation: "child",
+      birthYear: null,
       commercialTwd: 0,
     });
   }
@@ -590,6 +860,8 @@ export function createDefaultDeductionConfig(
     members.push({
       id: `dep_${i}`,
       label: remaining === 1 ? "直系親屬（父母）" : `直系親屬 ${i}`,
+      relation: "parent",
+      birthYear: null,
       commercialTwd: 0,
     });
   }
@@ -632,19 +904,62 @@ export function normalizeDeductionConfig(
   const insuranceMembers: TaxInsuranceMember[] = rawMembers
     ? rawMembers
         .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
-        .map((m, idx) => ({
-          id: typeof m.id === "string" && m.id ? m.id : `m_${idx + 1}`,
-          label: typeof m.label === "string" && m.label.trim() ? m.label.trim() : `成員 ${idx + 1}`,
-          commercialTwd: num(m.commercialTwd, 0),
-          linkedBudgetIds: Array.isArray(m.linkedBudgetIds)
-            ? Array.from(
-                new Set(
-                  m.linkedBudgetIds.filter((id): id is string => typeof id === "string" && id.length > 0),
-                ),
-              )
-            : [],
-        }))
+        .map((m, idx) => {
+          const id = typeof m.id === "string" && m.id ? m.id : `m_${idx + 1}`;
+          const label =
+            typeof m.label === "string" && m.label.trim() ? m.label.trim() : `成員 ${idx + 1}`;
+          const birthDate = normalizeBirthDate(m.birthDate);
+          const birthYear = birthDate
+            ? Number(birthDate.slice(0, 4))
+            : normalizeBirthYear(m.birthYear);
+          return {
+            id,
+            label,
+            relation: inferMemberRelation({
+              id,
+              label,
+              relation: m.relation as TaxMemberRelation | undefined,
+            }),
+            birthDate,
+            birthYear,
+            commercialTwd: num(m.commercialTwd, 0),
+            linkedBudgetIds: Array.isArray(m.linkedBudgetIds)
+              ? Array.from(
+                  new Set(
+                    m.linkedBudgetIds.filter((bid): bid is string => typeof bid === "string" && bid.length > 0),
+                  ),
+                )
+              : [],
+          };
+        })
     : def.insuranceMembers;
+
+  const rawPrior = r.priorEmployer && typeof r.priorEmployer === "object"
+    ? (r.priorEmployer as Record<string, unknown>)
+    : null;
+  const priorYear = rawPrior ? Math.floor(Number(rawPrior.year)) : NaN;
+  const priorEmployer: PriorEmployerYearConfig | null =
+    rawPrior && Number.isFinite(priorYear) && priorYear >= 2000 && priorYear <= 2100
+      ? {
+          year: priorYear,
+          label:
+            typeof rawPrior.label === "string" && rawPrior.label.trim()
+              ? rawPrior.label.trim()
+              : `${priorYear} 前公司薪資調整`,
+          currentEmployerMonths: Math.min(12, Math.max(0, num(rawPrior.currentEmployerMonths, 12))),
+          priorMonths: Math.min(12, Math.max(0, num(rawPrior.priorMonths, 0))),
+          priorMonthlyGrossTwd: num(rawPrior.priorMonthlyGrossTwd, 0),
+          priorMonthlyLaborInsTwd: num(rawPrior.priorMonthlyLaborInsTwd, 0),
+          priorMonthlyHealthInsTwd: num(rawPrior.priorMonthlyHealthInsTwd, 0),
+          priorMonthlyTaxExemptTwd: num(rawPrior.priorMonthlyTaxExemptTwd, 0),
+          priorMonthlyWithheldTaxTwd: num(rawPrior.priorMonthlyWithheldTaxTwd, 0),
+          priorBonusOrStockTwd: num(rawPrior.priorBonusOrStockTwd, 0),
+          annualHealthInsOverrideTwd:
+            rawPrior.annualHealthInsOverrideTwd != null && Number.isFinite(Number(rawPrior.annualHealthInsOverrideTwd))
+              ? Math.max(0, Number(rawPrior.annualHealthInsOverrideTwd))
+              : null,
+        }
+      : null;
 
   return {
     mode,
@@ -667,6 +982,7 @@ export function normalizeDeductionConfig(
     longTermCareCount: Math.floor(num(r.longTermCareCount, 0)),
     educationTuitionCount: Math.floor(num(r.educationTuitionCount, 0)),
     otherTaxes: normalizeOtherTaxesConfig(r.otherTaxes),
+    priorEmployer,
   };
 }
 
@@ -737,6 +1053,7 @@ export interface ItemizedDeductionBreakdown {
 
 export interface TaiwanTaxResult {
   ruleSet: TaiwanTaxRuleSet;
+  resolvedHousehold: ResolvedHouseholdForYear;
   totalIncomeMinor: bigint;
   exemptionsMinor: bigint;
   standardDeductionMinor: bigint;
@@ -776,12 +1093,23 @@ export function calculateTaiwanTax(inputs: TaiwanTaxInputs): TaiwanTaxResult {
     : 0;
   const totalIncome = gross + bonus + gsu + other + spouseSalary;
 
-  // 1. Exemptions (general + 70+ senior 1.5x)
-  const totalMembers = Math.max(inputs.marriedFilingJointly ? 2 : 1, Math.floor(inputs.dependentsCount || 1));
-  const elderly = Math.min(totalMembers, Math.max(0, Math.floor(inputs.elderlyDependentsCount ?? 0)));
-  const general = totalMembers - elderly;
+  // 1. Resolve household members & age-based eligibility for this income year
+  const cfg = inputs.deductionConfig;
+  const resolvedHousehold = resolveHouseholdForYear({
+    incomeYear: rules.incomeYear,
+    marriedFilingJointly: inputs.marriedFilingJointly,
+    fallbackDependentsCount: inputs.dependentsCount,
+    fallbackElderlyCount: inputs.elderlyDependentsCount ?? 0,
+    fallbackYoungChildrenCount: inputs.youngChildrenCount,
+    members: cfg?.insuranceMembers,
+  });
+  const totalMembers = resolvedHousehold.totalMembers;
+  const elderly = resolvedHousehold.elderlyCount;
+  const minorChildrenExemption = resolvedHousehold.minorChildrenExemptionCount;
+  const general = Math.max(0, totalMembers - elderly - minorChildrenExemption);
   const exemptions =
-    general * rules.generalExemptionTwd + elderly * rules.seniorExemptionTwd;
+    general * rules.generalExemptionTwd +
+    (elderly + minorChildrenExemption) * rules.seniorExemptionTwd;
 
   // 2. Standard Deduction
   const standardDeduction = inputs.marriedFilingJointly
@@ -789,7 +1117,6 @@ export function calculateTaiwanTax(inputs: TaiwanTaxInputs): TaiwanTaxResult {
     : rules.standardDeductionSingleTwd;
 
   // 2b. Itemized Deductions & Additional Special Deductions (if configured)
-  const cfg = inputs.deductionConfig;
   const isSocialInsUncappedRule = rules.incomeYear >= 2026; // 115年度起：勞保/國保等社會保險比照健保無上限全額列舉
 
   const liveMortgageTwd = Math.max(0, toDollars(inputs.liveMortgageInterestMinor ?? 0n));
@@ -821,7 +1148,14 @@ export function calculateTaiwanTax(inputs: TaiwanTaxInputs): TaiwanTaxResult {
   let laborSocialInsUncapped = 0;
 
   if (cfg) {
-    const members = cfg.insuranceMembers ?? [];
+    const members = (cfg.insuranceMembers ?? []).filter((m) => {
+      const rel = inferMemberRelation(m);
+      if (!inputs.marriedFilingJointly && rel === "spouse") return false;
+      const bd = normalizeBirthDate(m.birthDate);
+      const by = bd ? Number(bd.slice(0, 4)) : normalizeBirthYear(m.birthYear);
+      if (by !== null && by > rules.incomeYear) return false;
+      return true;
+    });
     for (let idx = 0; idx < members.length; idx += 1) {
       const m = members[idx]!;
       const linkedTwd = (m.linkedBudgetIds ?? []).reduce((sum, id) => {
@@ -887,7 +1221,7 @@ export function calculateTaiwanTax(inputs: TaiwanTaxInputs): TaiwanTaxResult {
   const salaryDeduction = taxpayerSalaryDed + spouseSalaryDed;
 
   // 4. Preschool Child Deduction (6歲以下, 不排富: 1st $150k, 2nd+ $225k each)
-  const kids = Math.max(0, Math.floor(inputs.youngChildrenCount || 0));
+  const kids = resolvedHousehold.youngChildrenCount;
   const childDeduction =
     kids === 0
       ? 0
@@ -1005,6 +1339,7 @@ export function calculateTaiwanTax(inputs: TaiwanTaxInputs): TaiwanTaxResult {
 
   return {
     ruleSet: rules,
+    resolvedHousehold,
     totalIncomeMinor: toMinor(totalIncome),
     exemptionsMinor: toMinor(exemptions),
     standardDeductionMinor: toMinor(standardDeduction),

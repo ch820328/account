@@ -9,29 +9,39 @@ import {
   transactionTags,
   TRANSACTION_TYPES,
   attachments,
+  einvoices,
+  type EinvoiceLineItem,
   ACCOUNT_TYPES,
 } from "@acc/db";
 import {
   buildMonthTxFilter,
-  buildTransactionsCsv,
   categoryExpenseTotals,
-  findSameCategoryDuplicateGroups,
-  importAccountTransactions,
+  fxRateToBase,
+  getAccountingMonthBounds,
+  getAccountingMonthKey,
+  getBaseCurrency,
+  getTaipeiDateIso,
+  getUserPaydayDay,
   incomeExpenseTrend,
+  latestFxRates,
   monthCategoryTotals,
   monthlyBreakdown,
   annualBreakdown,
   monthlyHistory,
+  offsetMonthKey,
+  toBaseMinor,
   upcomingScheduled,
-  validateSplitsTotal,
 } from "@acc/core";
 import { fromDecimal } from "@acc/money";
 import { TRPCError } from "@trpc/server";
-import { type SQL, and, asc, desc, eq, gte, ilike, isNotNull, lt, lte, or, inArray, notInArray, ne, sql, isNull } from "drizzle-orm";
+import { type SQL, and, asc, desc, eq, gte, ilike, lt, lte, or, inArray, notInArray, ne, sql, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 
-const decimal = z.string().regex(/^\d+(\.\d+)?$/, "金額格式不正確");
+import { decimalSchema as decimal, monthKeySchema } from "./shared";
+import { computeAccountFlowSummary } from "./transactions-flow";
+import { transactionsMaintenanceProcedures } from "./transactions-maintenance";
+import { transactionsReimbursementProcedures } from "./transactions-reimbursements";
 
 
 
@@ -63,6 +73,7 @@ export const transactionsRouter = router({
           tagId: z.string().uuid().optional(),
           month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
           search: z.string().max(100).optional(),
+          cashOrAllowanceOnly: z.boolean().optional(),
         })
         .optional(),
     )
@@ -71,6 +82,10 @@ export const transactionsRouter = router({
         .select({ id: accounts.id, name: accounts.name })
         .from(accounts)
         .as("dest_accounts");
+      const fundingAccounts = ctx.db
+        .select({ id: accounts.id, name: accounts.name })
+        .from(accounts)
+        .as("funding_accounts");
 
       const conditions: (SQL | undefined)[] = [
         eq(transactions.userId, ctx.user.id),
@@ -89,9 +104,31 @@ export const transactionsRouter = router({
       }
       if (input?.type) conditions.push(eq(transactions.type, input.type));
       if (input?.categoryIds && input.categoryIds.length > 0) {
-        conditions.push(inArray(transactions.categoryId, input.categoryIds));
+        const childRows = await ctx.db
+          .select({ id: categories.id })
+          .from(categories)
+          .where(
+            and(
+              eq(categories.userId, ctx.user.id),
+              inArray(categories.parentId, input.categoryIds),
+            ),
+          );
+        const expandedIds = Array.from(
+          new Set([...input.categoryIds, ...childRows.map((r) => r.id)]),
+        );
+        conditions.push(inArray(transactions.categoryId, expandedIds));
       } else if (input?.categoryId) {
-        conditions.push(eq(transactions.categoryId, input.categoryId));
+        const childRows = await ctx.db
+          .select({ id: categories.id })
+          .from(categories)
+          .where(
+            and(
+              eq(categories.userId, ctx.user.id),
+              eq(categories.parentId, input.categoryId),
+            ),
+          );
+        const expandedIds = [input.categoryId, ...childRows.map((r) => r.id)];
+        conditions.push(inArray(transactions.categoryId, expandedIds));
       }
       if (input?.accountIds) {
         const ids = (Array.isArray(input.accountIds) ? input.accountIds : [input.accountIds]).filter(Boolean);
@@ -112,8 +149,19 @@ export const transactionsRouter = router({
       if (input?.excludeAccountTypes && input.excludeAccountTypes.length > 0) {
         conditions.push(notInArray(accounts.type, input.excludeAccountTypes));
       }
+      if (input?.cashOrAllowanceOnly) {
+        conditions.push(eq(transactions.type, "expense"));
+        conditions.push(
+          or(
+            eq(accounts.type, "cash"),
+            eq(transactions.expenseScope, "allowance"),
+            ilike(categories.name, "%零用%"),
+          ),
+        );
+      }
       if (input?.month) {
-        conditions.push(buildMonthTxFilter(input.month));
+        const paydayDay = await getUserPaydayDay(ctx.db, ctx.user.id);
+        conditions.push(buildMonthTxFilter(input.month, paydayDay));
       }
       if (input?.search) {
         conditions.push(
@@ -158,15 +206,23 @@ export const transactionsRouter = router({
           accountType: accounts.type,
           transferAccountId: transactions.transferAccountId,
           transferAccountName: destAccounts.name,
+          fundingAccountId: transactions.fundingAccountId,
+          fundingAccountName: fundingAccounts.name,
           categoryId: transactions.categoryId,
           categoryName: categories.name,
           isPaid: transactions.isPaid,
+          reimbursableMinor: transactions.reimbursableMinor,
+          reimbursedAt: transactions.reimbursedAt,
+          reimbursedTxId: transactions.reimbursedTxId,
+          isReimbursement: transactions.isReimbursement,
+          expenseScope: transactions.expenseScope,
           statementMonth: transactions.statementMonth,
         })
         .from(transactions)
         .innerJoin(accounts, eq(transactions.accountId, accounts.id))
         .leftJoin(categories, eq(transactions.categoryId, categories.id))
         .leftJoin(destAccounts, eq(transactions.transferAccountId, destAccounts.id))
+        .leftJoin(fundingAccounts, eq(transactions.fundingAccountId, fundingAccounts.id))
         .where(and(...conditions))
         .orderBy(desc(transactions.occurredAt))
         .limit(limit + 1)
@@ -182,14 +238,25 @@ export const transactionsRouter = router({
         };
       }
 
-      // Batch load attachments, tags, and split counts for the transactions
+      // Batch load attachments, tags, split counts, and matched e-invoices for the transactions
       const txIds = rows.map((r) => r.id);
       const attachmentsMap = new Map<string, { id: string; filename: string; contentType: string; sizeBytes: number }[]>();
       const tagsMap = new Map<string, { id: string; name: string; color: string }[]>();
       const splitCountMap = new Map<string, number>();
+      const einvoiceMap = new Map<
+        string,
+        {
+          id: string;
+          invoiceNumber: string;
+          invoiceDate: string;
+          sellerName: string;
+          totalAmountMinor: bigint;
+          items: EinvoiceLineItem[];
+        }
+      >();
 
       if (txIds.length > 0) {
-        const [attRows, tagRows, splitRows] = await Promise.all([
+        const [attRows, tagRows, splitRows, invRows] = await Promise.all([
           ctx.db
             .select({
               id: attachments.id,
@@ -218,6 +285,18 @@ export const transactionsRouter = router({
             .from(transactionSplits)
             .where(inArray(transactionSplits.transactionId, txIds))
             .groupBy(transactionSplits.transactionId),
+          ctx.db
+            .select({
+              id: einvoices.id,
+              matchedTransactionId: einvoices.matchedTransactionId,
+              invoiceNumber: einvoices.invoiceNumber,
+              invoiceDate: einvoices.invoiceDate,
+              sellerName: einvoices.sellerName,
+              totalAmountMinor: einvoices.totalAmountMinor,
+              items: einvoices.items,
+            })
+            .from(einvoices)
+            .where(and(eq(einvoices.userId, ctx.user.id), inArray(einvoices.matchedTransactionId, txIds))),
         ]);
 
         for (const att of attRows) {
@@ -239,6 +318,17 @@ export const transactionsRouter = router({
         for (const sp of splitRows) {
           splitCountMap.set(sp.transactionId, sp.cnt);
         }
+        for (const inv of invRows) {
+          if (!inv.matchedTransactionId) continue;
+          einvoiceMap.set(inv.matchedTransactionId, {
+            id: inv.id,
+            invoiceNumber: inv.invoiceNumber,
+            invoiceDate: inv.invoiceDate,
+            sellerName: inv.sellerName,
+            totalAmountMinor: inv.totalAmountMinor,
+            items: (inv.items as EinvoiceLineItem[]) ?? [],
+          });
+        }
       }
 
       const itemsWithAttachments = rows.map((r) => ({
@@ -246,6 +336,7 @@ export const transactionsRouter = router({
         attachments: attachmentsMap.get(r.id) ?? [],
         tags: tagsMap.get(r.id) ?? [],
         splitCount: splitCountMap.get(r.id) ?? 0,
+        einvoice: einvoiceMap.get(r.id) ?? null,
       }));
 
       return { items: itemsWithAttachments, nextCursor, hasMore: Boolean(nextCursor) };
@@ -265,6 +356,9 @@ export const transactionsRouter = router({
           transferAccountId: z.string().uuid().optional(),
           transferAmount: z.string().regex(/^\d+(\.\d+)?$/).optional(),
           statementMonth: z.string().regex(/^\d{4}-\d{2}$/).optional().nullable(),
+          reimbursableAmount: decimal.optional().nullable(),
+          isReimbursement: z.boolean().optional(),
+          expenseScope: z.enum(["allowance", "category"]).nullable().optional(),
         })
         .refine(
           (v) => v.type !== "transfer" || (v.transferAccountId && v.transferAccountId !== v.accountId),
@@ -314,6 +408,25 @@ export const transactionsRouter = router({
         }
       }
 
+      const reimbursableMinorRaw =
+        input.type === "expense" && input.reimbursableAmount
+          ? fromDecimal(input.reimbursableAmount, currency).amount
+          : null;
+      const reimbursableMinor =
+        reimbursableMinorRaw && reimbursableMinorRaw > 0n
+          ? reimbursableMinorRaw > amount
+            ? amount
+            : reimbursableMinorRaw
+          : null;
+
+      const occurredAt = input.occurredAt ?? new Date();
+      const baseCurrency = getBaseCurrency().toUpperCase();
+      let snapshotFxRate: string | null = null;
+      if (currency !== baseCurrency) {
+        const ratesAtTx = await latestFxRates(ctx.db, occurredAt);
+        snapshotFxRate = fxRateToBase(currency, baseCurrency, ratesAtTx);
+      }
+
       const [created] = await ctx.db
         .insert(transactions)
         .values({
@@ -325,9 +438,13 @@ export const transactionsRouter = router({
           amountMinor: amount,
           transferAmountMinor: transferAmountMinor,
           currency,
-          occurredAt: input.occurredAt ?? new Date(),
+          fxRateToBase: snapshotFxRate,
+          occurredAt,
           note: input.note,
           statementMonth: input.statementMonth ?? null,
+          reimbursableMinor,
+          isReimbursement: input.type === "income" ? Boolean(input.isReimbursement) : false,
+          expenseScope: input.type === "expense" ? (input.expenseScope ?? null) : null,
         })
         .returning();
       return created;
@@ -337,13 +454,18 @@ export const transactionsRouter = router({
     .input(
       z.object({
         id: z.string().uuid(),
+        type: z.enum(TRANSACTION_TYPES).optional(),
         amount: decimal.optional(),
         accountId: z.string().uuid().optional(),
         transferAccountId: z.string().uuid().nullable().optional(),
+        fundingAccountId: z.string().uuid().nullable().optional(),
         categoryId: z.string().uuid().nullable().optional(),
         occurredAt: z.date().optional(),
         note: z.string().max(500).nullable().optional(),
         statementMonth: z.string().regex(/^\d{4}-\d{2}$/).optional().nullable(),
+        reimbursableAmount: decimal.optional().nullable(),
+        isReimbursement: z.boolean().optional(),
+        expenseScope: z.enum(["allowance", "category"]).nullable().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -381,34 +503,98 @@ export const transactionsRouter = router({
         if (!cat) throw new TRPCError({ code: "NOT_FOUND", message: "找不到指定的分類" });
       }
 
+      const nextType = input.type ?? existing.type;
+      const nextAccountId = input.accountId ?? existing.accountId;
+
+      if (nextType === "transfer") {
+        const nextTransferAccId =
+          input.transferAccountId !== undefined
+            ? input.transferAccountId
+            : existing.transferAccountId;
+        if (nextTransferAccId && nextTransferAccId === nextAccountId) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "轉出與轉入帳戶不能相同" });
+        }
+      }
+
       const amountMinor = input.amount
         ? fromDecimal(input.amount, existing.currency).amount
         : existing.amountMinor;
 
+      const nextTransferAccountId =
+        nextType === "transfer"
+          ? input.transferAccountId !== undefined
+            ? input.transferAccountId
+            : existing.transferAccountId
+          : null;
+
+      const nextTransferAmountMinor =
+        nextType === "transfer"
+          ? existing.type === "transfer" && !input.amount && existing.transferAmountMinor != null
+            ? existing.transferAmountMinor
+            : amountMinor
+          : null;
+
+      const nextCategoryId =
+        nextType === "transfer"
+          ? null
+          : input.categoryId !== undefined
+            ? input.categoryId
+            : existing.categoryId;
+
+      let nextReimbursableMinor: bigint | null =
+        nextType === "expense" ? existing.reimbursableMinor : null;
+      if (input.reimbursableAmount !== undefined) {
+        if (nextType !== "expense" || !input.reimbursableAmount) {
+          nextReimbursableMinor = null;
+        } else {
+          const parsed = fromDecimal(input.reimbursableAmount, existing.currency).amount;
+          nextReimbursableMinor =
+            parsed > 0n ? (parsed > amountMinor ? amountMinor : parsed) : null;
+        }
+      } else if (nextReimbursableMinor && nextReimbursableMinor > amountMinor) {
+        nextReimbursableMinor = amountMinor;
+      }
+
+      const nextIsReimbursement =
+        nextType === "income"
+          ? input.isReimbursement !== undefined
+            ? input.isReimbursement
+            : existing.isReimbursement
+          : false;
+
       const [updated] = await ctx.db
         .update(transactions)
         .set({
+          type: nextType,
           amountMinor,
-          accountId: input.accountId ?? existing.accountId,
-          transferAccountId:
-            input.transferAccountId !== undefined
-              ? input.transferAccountId
-              : existing.transferAccountId,
-          categoryId:
-            input.categoryId !== undefined
-              ? existing.type === "transfer"
-                ? null
-                : input.categoryId
-              : existing.categoryId,
+          accountId: nextAccountId,
+          transferAccountId: nextTransferAccountId,
+          transferAmountMinor: nextTransferAmountMinor,
+          fundingAccountId:
+            input.fundingAccountId !== undefined
+              ? input.fundingAccountId
+              : existing.fundingAccountId,
+          categoryId: nextCategoryId,
           occurredAt: input.occurredAt ?? existing.occurredAt,
           note: input.note !== undefined ? input.note : existing.note,
           statementMonth:
             input.statementMonth !== undefined ? input.statementMonth : existing.statementMonth,
+          reimbursableMinor: nextReimbursableMinor,
+          reimbursedAt: nextReimbursableMinor ? existing.reimbursedAt : null,
+          isReimbursement: nextIsReimbursement,
+          expenseScope:
+            nextType === "expense"
+              ? input.expenseScope !== undefined
+                ? input.expenseScope
+                : existing.expenseScope
+              : null,
         })
         .where(and(eq(transactions.id, input.id), eq(transactions.userId, ctx.user.id)))
         .returning();
       return updated;
     }),
+
+  ...transactionsReimbursementProcedures,
 
   delete: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
@@ -434,310 +620,6 @@ export const transactionsRouter = router({
         summary: `${deleted.type} ${amount} ${deleted.currency}${deleted.note ? ` · ${deleted.note}` : deleted.statementSummary ? ` · ${deleted.statementSummary}` : ""}`,
       });
       return deleted;
-    }),
-
-  listTrash: protectedProcedure.query(async ({ ctx }) => {
-    return ctx.db
-      .select({
-        id: transactions.id,
-        type: transactions.type,
-        amountMinor: transactions.amountMinor,
-        currency: transactions.currency,
-        occurredAt: transactions.occurredAt,
-        statementSummary: transactions.statementSummary,
-        note: transactions.note,
-        deletedAt: transactions.deletedAt,
-        accountName: accounts.name,
-        categoryName: categories.name,
-      })
-      .from(transactions)
-      .innerJoin(accounts, eq(transactions.accountId, accounts.id))
-      .leftJoin(categories, eq(transactions.categoryId, categories.id))
-      .where(and(eq(transactions.userId, ctx.user.id), isNotNull(transactions.deletedAt)))
-      .orderBy(desc(transactions.deletedAt))
-      .limit(100);
-  }),
-
-  restore: protectedProcedure
-    .input(z.object({ id: z.string().uuid() }))
-    .mutation(async ({ ctx, input }) => {
-      const [restored] = await ctx.db
-        .update(transactions)
-        .set({ deletedAt: null })
-        .where(and(eq(transactions.id, input.id), eq(transactions.userId, ctx.user.id)))
-        .returning();
-      if (!restored) throw new TRPCError({ code: "NOT_FOUND", message: "找不到可還原的交易" });
-      await ctx.db.insert(auditLog).values({
-        userId: ctx.user.id,
-        action: "restore",
-        entity: "transaction",
-        summary: `還原交易 ${Math.round(Number(restored.amountMinor) / 100).toLocaleString()} ${restored.currency}${restored.note ? ` · ${restored.note}` : ""}`,
-      });
-      return restored;
-    }),
-
-  permanentDelete: protectedProcedure
-    .input(z.object({ id: z.string().uuid() }))
-    .mutation(async ({ ctx, input }) => {
-      const [deleted] = await ctx.db
-        .delete(transactions)
-        .where(and(eq(transactions.id, input.id), eq(transactions.userId, ctx.user.id)))
-        .returning();
-      if (!deleted) throw new TRPCError({ code: "NOT_FOUND", message: "找不到交易" });
-      return deleted;
-    }),
-
-  batchUpdate: protectedProcedure
-    .input(
-      z.object({
-        ids: z.array(z.string().uuid()).min(1).max(500),
-        categoryId: z.string().uuid().nullable().optional(),
-        accountId: z.string().uuid().optional(),
-        isPaid: z.boolean().optional(),
-        addTagId: z.string().uuid().optional(),
-      }),
-    )
-    .mutation(async ({ ctx, input }) => {
-      const updatedCount = await ctx.db.transaction(async (dbTx) => {
-        const patch: Partial<typeof transactions.$inferInsert> = {};
-        if (input.categoryId !== undefined) patch.categoryId = input.categoryId;
-        if (input.accountId !== undefined) patch.accountId = input.accountId;
-        if (input.isPaid !== undefined) patch.isPaid = input.isPaid;
-
-        let count = input.ids.length;
-        if (Object.keys(patch).length > 0) {
-          const updated = await dbTx
-            .update(transactions)
-            .set(patch)
-            .where(
-              and(
-                eq(transactions.userId, ctx.user.id),
-                inArray(transactions.id, input.ids),
-                isNull(transactions.deletedAt),
-              ),
-            )
-            .returning({ id: transactions.id });
-          count = updated.length;
-        }
-
-        if (input.addTagId) {
-          const ownedTxs = await dbTx
-            .select({ id: transactions.id })
-            .from(transactions)
-            .where(
-              and(
-                eq(transactions.userId, ctx.user.id),
-                inArray(transactions.id, input.ids),
-                isNull(transactions.deletedAt),
-              ),
-            );
-          for (const row of ownedTxs) {
-            await dbTx
-              .insert(transactionTags)
-              .values({ transactionId: row.id, tagId: input.addTagId })
-              .onConflictDoNothing();
-          }
-          count = ownedTxs.length;
-        }
-
-        await dbTx.insert(auditLog).values({
-          userId: ctx.user.id,
-          action: "batch_update",
-          entity: "transaction",
-          summary: `批次更新 ${count} 筆交易`,
-        });
-        return count;
-      });
-      return { updatedCount };
-    }),
-
-  batchDelete: protectedProcedure
-    .input(z.object({ ids: z.array(z.string().uuid()).min(1).max(500) }))
-    .mutation(async ({ ctx, input }) => {
-      const deleted = await ctx.db
-        .update(transactions)
-        .set({ deletedAt: new Date() })
-        .where(
-          and(
-            eq(transactions.userId, ctx.user.id),
-            inArray(transactions.id, input.ids),
-            isNull(transactions.deletedAt),
-          ),
-        )
-        .returning({ id: transactions.id });
-
-      await ctx.db.insert(auditLog).values({
-        userId: ctx.user.id,
-        action: "batch_delete",
-        entity: "transaction",
-        summary: `批次刪除（移至回收桶）${deleted.length} 筆交易`,
-      });
-      return { deletedCount: deleted.length };
-    }),
-
-  getSplits: protectedProcedure
-    .input(z.object({ transactionId: z.string().uuid() }))
-    .query(async ({ ctx, input }) => {
-      const [tx] = await ctx.db
-        .select({ id: transactions.id, amountMinor: transactions.amountMinor, currency: transactions.currency })
-        .from(transactions)
-        .where(and(eq(transactions.id, input.transactionId), eq(transactions.userId, ctx.user.id)))
-        .limit(1);
-      if (!tx) throw new TRPCError({ code: "NOT_FOUND", message: "找不到交易" });
-
-      const rows = await ctx.db
-        .select({
-          id: transactionSplits.id,
-          categoryId: transactionSplits.categoryId,
-          categoryName: categories.name,
-          amountMinor: transactionSplits.amountMinor,
-          note: transactionSplits.note,
-        })
-        .from(transactionSplits)
-        .leftJoin(categories, eq(transactionSplits.categoryId, categories.id))
-        .where(eq(transactionSplits.transactionId, input.transactionId))
-        .orderBy(asc(transactionSplits.createdAt));
-
-      return { transaction: tx, splits: rows };
-    }),
-
-  setSplits: protectedProcedure
-    .input(
-      z.object({
-        transactionId: z.string().uuid(),
-        splits: z.array(
-          z.object({
-            categoryId: z.string().uuid().nullable(),
-            amount: decimal,
-            note: z.string().max(200).nullable().optional(),
-          }),
-        ),
-      }),
-    )
-    .mutation(async ({ ctx, input }) => {
-      const [tx] = await ctx.db
-        .select({ id: transactions.id, amountMinor: transactions.amountMinor, currency: transactions.currency })
-        .from(transactions)
-        .where(and(eq(transactions.id, input.transactionId), eq(transactions.userId, ctx.user.id)))
-        .limit(1);
-      if (!tx) throw new TRPCError({ code: "NOT_FOUND", message: "找不到交易" });
-
-      if (input.splits.length === 0) {
-        await ctx.db
-          .delete(transactionSplits)
-          .where(eq(transactionSplits.transactionId, input.transactionId));
-        return { count: 0 };
-      }
-
-      const normalized = input.splits.map((s) => ({
-        categoryId: s.categoryId,
-        amountMinor: fromDecimal(s.amount, tx.currency).amount,
-        note: s.note?.trim() || null,
-      }));
-      const valid = validateSplitsTotal(tx.amountMinor, normalized);
-      if (!valid.ok) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: valid.error });
-      }
-
-      await ctx.db.transaction(async (dbTx) => {
-        await dbTx
-          .delete(transactionSplits)
-          .where(eq(transactionSplits.transactionId, input.transactionId));
-        await dbTx.insert(transactionSplits).values(
-          normalized.map((s) => ({
-            transactionId: input.transactionId,
-            categoryId: s.categoryId,
-            amountMinor: s.amountMinor,
-            note: s.note,
-          })),
-        );
-      });
-      return { count: normalized.length };
-    }),
-
-  exportData: protectedProcedure
-    .input(
-      z
-        .object({
-          month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
-          type: z.enum(TRANSACTION_TYPES).optional(),
-        })
-        .optional(),
-    )
-    .mutation(async ({ ctx, input }) => {
-      const destAccounts = ctx.db
-        .select({ id: accounts.id, name: accounts.name })
-        .from(accounts)
-        .as("dest_accounts");
-
-      const conds: (SQL | undefined)[] = [
-        eq(transactions.userId, ctx.user.id),
-        isNull(transactions.deletedAt),
-      ];
-      if (input?.month) conds.push(buildMonthTxFilter(input.month));
-      if (input?.type) conds.push(eq(transactions.type, input.type));
-
-      const [rows, txTagRows] = await Promise.all([
-        ctx.db
-          .select({
-            id: transactions.id,
-            occurredAt: transactions.occurredAt,
-            type: transactions.type,
-            accountName: accounts.name,
-            transferAccountName: destAccounts.name,
-            categoryName: categories.name,
-            amountMinor: transactions.amountMinor,
-            currency: transactions.currency,
-            statementSummary: transactions.statementSummary,
-            note: transactions.note,
-            source: transactions.source,
-            isPaid: transactions.isPaid,
-          })
-          .from(transactions)
-          .innerJoin(accounts, eq(transactions.accountId, accounts.id))
-          .leftJoin(categories, eq(transactions.categoryId, categories.id))
-          .leftJoin(destAccounts, eq(transactions.transferAccountId, destAccounts.id))
-          .where(and(...conds))
-          .orderBy(desc(transactions.occurredAt)),
-        ctx.db
-          .select({
-            transactionId: transactionTags.transactionId,
-            name: tags.name,
-          })
-          .from(transactionTags)
-          .innerJoin(tags, eq(transactionTags.tagId, tags.id))
-          .where(eq(tags.userId, ctx.user.id)),
-      ]);
-
-      const tagMap = new Map<string, string[]>();
-      for (const tr of txTagRows) {
-        const list = tagMap.get(tr.transactionId) ?? [];
-        list.push(`#${tr.name}`);
-        tagMap.set(tr.transactionId, list);
-      }
-
-      const exportRows = rows.map((r) => ({
-        occurredAt: r.occurredAt.toISOString(),
-        type: r.type,
-        accountName: r.accountName,
-        transferAccountName: r.transferAccountName,
-        categoryName: r.categoryName,
-        amountMinor: r.amountMinor,
-        currency: r.currency,
-        statementSummary: r.statementSummary,
-        note: r.note,
-        tags: tagMap.get(r.id) ?? [],
-        source: r.source,
-        isPaid: r.isPaid,
-      }));
-
-      const csv = buildTransactionsCsv(exportRows);
-      const json = JSON.stringify(
-        exportRows.map((r) => ({ ...r, amountMinor: r.amountMinor.toString() })),
-        null,
-        2,
-      );
-      return { count: exportRows.length, csv, json };
     }),
 
   setPaid: protectedProcedure
@@ -838,11 +720,12 @@ export const transactionsRouter = router({
   upcoming: protectedProcedure
     .input(z.object({ days: z.number().int().min(1).max(365).default(30) }).optional())
     .query(async ({ ctx, input }) => {
+      const paydayDay = await getUserPaydayDay(ctx.db, ctx.user.id);
       const scheduled = await upcomingScheduled(ctx.db, ctx.user.id, input?.days ?? 30);
 
-      const now = new Date();
-      const startObj = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0);
-      const endObj = new Date(now.getFullYear(), now.getMonth() + 2, 0, 23, 59, 59);
+      const curAcctMonth = getAccountingMonthKey(new Date(), paydayDay);
+      const startObj = getAccountingMonthBounds(curAcctMonth, paydayDay).start;
+      const endObj = getAccountingMonthBounds(offsetMonthKey(curAcctMonth, 2), paydayDay).start;
 
       const pastAutomated = await ctx.db
         .select()
@@ -850,6 +733,7 @@ export const transactionsRouter = router({
         .where(
           and(
             eq(transactions.userId, ctx.user.id),
+            isNull(transactions.deletedAt),
             or(
               eq(transactions.source, "recurring"),
               eq(transactions.source, "installment"),
@@ -862,11 +746,7 @@ export const transactionsRouter = router({
         );
 
       const paidItems = pastAutomated.map((t) => {
-        const d = t.occurredAt instanceof Date ? t.occurredAt : new Date(t.occurredAt);
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, "0");
-        const day = String(d.getDate()).padStart(2, "0");
-        const localDateStr = `${y}-${m}-${day}`;
+        const localDateStr = getTaipeiDateIso(t.occurredAt);
 
         return {
           date: localDateStr,
@@ -885,9 +765,9 @@ export const transactionsRouter = router({
       });
 
       const filteredScheduled = scheduled.filter((s) => {
-        const sMonth = s.date.slice(0, 7);
+        const sMonth = getAccountingMonthKey(s.date, paydayDay);
         const hasPaid = paidItems.some((p) => {
-          const pMonth = p.date.slice(0, 7);
+          const pMonth = getAccountingMonthKey(p.date, paydayDay);
           const kindMatch =
             p.kind === s.kind ||
             (s.kind === "expense" && p.kind === "transfer") ||
@@ -918,8 +798,8 @@ export const transactionsRouter = router({
     }),
 
   monthlySummary: protectedProcedure.query(async ({ ctx }) => {
-    const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const paydayDay = await getUserPaydayDay(ctx.db, ctx.user.id);
+    const startOfMonth = getAccountingMonthBounds(getAccountingMonthKey(new Date(), paydayDay), paydayDay).start;
 
     const rows = await ctx.db
       .select({
@@ -929,7 +809,11 @@ export const transactionsRouter = router({
       })
       .from(transactions)
       .where(
-        and(eq(transactions.userId, ctx.user.id), gte(transactions.occurredAt, startOfMonth)),
+        and(
+          eq(transactions.userId, ctx.user.id),
+          isNull(transactions.deletedAt),
+          gte(transactions.occurredAt, startOfMonth),
+        ),
       );
 
     const byCurrency = new Map<string, { income: bigint; expense: bigint }>();
@@ -1006,8 +890,8 @@ export const transactionsRouter = router({
     }),
 
   getInitialMonth: protectedProcedure.query(async ({ ctx }) => {
-    const now = new Date();
-    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const paydayDay = await getUserPaydayDay(ctx.db, ctx.user.id);
+    const currentMonth = getAccountingMonthKey(new Date(), paydayDay);
 
     const records = await ctx.db
       .select()
@@ -1019,18 +903,16 @@ export const transactionsRouter = router({
     const [firstTx] = await ctx.db
       .select({ occurredAt: transactions.occurredAt })
       .from(transactions)
-      .where(eq(transactions.userId, ctx.user.id))
+      .where(and(eq(transactions.userId, ctx.user.id), isNull(transactions.deletedAt)))
       .orderBy(asc(transactions.occurredAt))
       .limit(1);
 
     let startMonth = currentMonth;
     if (firstTx?.occurredAt) {
-      const d = new Date(firstTx.occurredAt);
-      startMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      startMonth = getAccountingMonthKey(firstTx.occurredAt, paydayDay);
     }
 
-    const twelveMonthsAgoDate = new Date(now.getFullYear(), now.getMonth() - 11, 1);
-    const twelveMonthsAgoStr = `${twelveMonthsAgoDate.getFullYear()}-${String(twelveMonthsAgoDate.getMonth() + 1).padStart(2, "0")}`;
+    const twelveMonthsAgoStr = offsetMonthKey(currentMonth, -11);
     if (startMonth < twelveMonthsAgoStr) {
       startMonth = twelveMonthsAgoStr;
     }
@@ -1070,109 +952,22 @@ export const transactionsRouter = router({
     };
   }),
 
-  auditDuplicates: protectedProcedure
-    .input(
-      z
-        .object({
-          windowDays: z.number().int().min(1).max(180).default(30),
-        })
-        .optional(),
-    )
-    .query(async ({ ctx, input }) => {
-      const windowDays = input?.windowDays ?? 30;
-      const [rows, allCats] = await Promise.all([
-        ctx.db
-          .select({
-            id: transactions.id,
-            type: transactions.type,
-            amountMinor: transactions.amountMinor,
-            currency: transactions.currency,
-            occurredAt: transactions.occurredAt,
-            statementMonth: transactions.statementMonth,
-            statementSummary: transactions.statementSummary,
-            note: transactions.note,
-            source: transactions.source,
-            accountId: transactions.accountId,
-            accountName: accounts.name,
-            accountType: accounts.type,
-            categoryId: transactions.categoryId,
-            categoryName: categories.name,
-          })
-          .from(transactions)
-          .innerJoin(accounts, eq(transactions.accountId, accounts.id))
-          .leftJoin(categories, eq(transactions.categoryId, categories.id))
-          .where(
-            and(
-              eq(transactions.userId, ctx.user.id),
-              ne(transactions.source, "payroll"),
-              isNull(transactions.deletedAt),
-            ),
-          ),
-        ctx.db
-          .select({ id: categories.id, name: categories.name, parentId: categories.parentId })
-          .from(categories)
-          .where(eq(categories.userId, ctx.user.id)),
-      ]);
+  ...transactionsMaintenanceProcedures,
 
-      const catById = new Map(allCats.map((c) => [c.id, c]));
-      const enriched = rows.map((r) => {
-        const cat = r.categoryId ? catById.get(r.categoryId) : undefined;
-        const parent = cat?.parentId ? catById.get(cat.parentId) : undefined;
-        return {
-          ...r,
-          parentCategoryName: parent?.name ?? null,
-        };
-      });
-
-      const groups = findSameCategoryDuplicateGroups(enriched, { windowDays });
-      const crossAccountGroups = groups.filter((g) => g.isCrossAccount).length;
-      const totalSuspiciousTxCount = groups.reduce((s, g) => s + g.items.length, 0);
-
-      return {
-        windowDays,
-        totalGroups: groups.length,
-        crossAccountGroups,
-        totalSuspiciousTxCount,
-        groups,
-      };
-    }),
-
-  importCsv: protectedProcedure
+  /**
+   * Account-centric 3-column flow summary for a given month:
+   * Col 1: Physical mother asset accounts (real bank total = mother + all virtual sub-accounts)
+   * Col 2: Virtual sub-accounts / envelopes (real balance, this month's inflow, this month's outflow)
+   * Col 3: Root expense categories (mapped via `tx.fundingAccountId ?? (credit ? defaultBank : tx.accountId)`)
+   */
+  accountFlowSummary: protectedProcedure
     .input(
       z.object({
-        accountId: z.string().uuid(),
-        isStatement: z.boolean().optional(),
-        statementMonth: z.string().regex(/^\d{4}-\d{2}$/).optional().nullable(),
-        hasPaymentRow: z.boolean().optional(),
-        transactions: z.array(
-          z.object({
-            occurredAt: z.string(),
-            amountMinor: z.string(),
-            type: z.enum(["income", "expense", "transfer"]).default("expense"),
-            statementSummary: z.string().optional(),
-            note: z.string().default(""),
-            currency: z.string().default("TWD"),
-            statementMonth: z.string().optional().nullable(),
-          })
-        ),
-      })
+        month: monthKeySchema,
+        baseCurrency: z.string().length(3).optional(),
+      }),
     )
-    .mutation(async ({ ctx, input }) => {
-      try {
-        return await importAccountTransactions(ctx.db, {
-          userId: ctx.user.id,
-          accountId: input.accountId,
-          rows: input.transactions,
-          defaultSource: "csv",
-          statementMonth: input.isStatement ? (input.statementMonth ?? null) : null,
-          settleBeforeStatementMonth: input.statementMonth ?? null,
-          markPriorStatementsPaid: Boolean(input.hasPaymentRow),
-        });
-      } catch (err) {
-        if ((err as Error).message === "找不到指定的帳戶") {
-          throw new TRPCError({ code: "NOT_FOUND", message: "找不到指定的帳戶" });
-        }
-        throw err;
-      }
+    .query(async ({ ctx, input }) => {
+      return computeAccountFlowSummary(ctx.db, ctx.user.id, input);
     }),
 });

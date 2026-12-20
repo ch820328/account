@@ -73,6 +73,7 @@ export function LineChart({
         height={H}
         role="img"
         style={{ display: "block" }}
+        data-fast-tooltip={`${fmt(BigInt(Math.round(min * 100)), currency)} ~ ${fmt(BigInt(Math.round(max * 100)), currency)}`}
       >
       <defs>
         <linearGradient id="lc-fill" x1="0" y1="0" x2="0" y2="1">
@@ -99,9 +100,6 @@ export function LineChart({
           </text>
         ) : null,
       )}
-      <title>
-        {fmt(BigInt(Math.round(min * 100)), currency)} ~ {fmt(BigInt(Math.round(max * 100)), currency)}
-      </title>
     </svg>
   </div>
 );
@@ -217,9 +215,8 @@ export function DonutChart({
           opacity: isOtherHovered ? 0.35 : 1,
           filter: isHovered ? "drop-shadow(0 0 8px rgba(255,255,255,0.35))" : undefined,
         }}
-      >
-        <title>{`${seg.label}: ${Math.round(frac * 100)}%${seg.formattedValue ? ` (${seg.formattedValue})` : ""}`}</title>
-      </circle>
+        data-fast-tooltip={`${seg.label}: ${Math.round(frac * 100)}%${seg.formattedValue ? ` (${seg.formattedValue})` : ""}`}
+      />
     );
   });
 
