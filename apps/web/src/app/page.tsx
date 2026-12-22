@@ -4,7 +4,7 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { keepPreviousData } from "@tanstack/react-query";
 import { trpc } from "@/lib/trpc";
-import { useSession } from "@/lib/auth-client";
+import { useAuthGuard } from "@/lib/use-auth-guard";
 import { accountingMonthForIso, formatAccountingMonthRange, todayAccountingYearMonth } from "@/lib/labels";
 
 import dynamic from "next/dynamic";
@@ -33,7 +33,7 @@ const CategoryTransactionsModal = dynamic(
 );
 
 export default function HomePage() {
-  const { data: session, isPending } = useSession();
+  const { ready, isPending } = useAuthGuard();
   const router = useRouter();
   const utils = trpc.useUtils();
 
@@ -67,23 +67,23 @@ export default function HomePage() {
   const balances = trpc.accounts.listWithBalances.useQuery(
     { month: selectedMonth },
     {
-      enabled: !!session?.user,
+      enabled: ready,
       staleTime: 60_000,
       placeholderData: keepPreviousData,
     }
   );
   const breakdown = trpc.transactions.monthlyBreakdown.useQuery(
     { month: selectedMonth, baseCurrency },
-    { enabled: !!session?.user, staleTime: 60_000, placeholderData: keepPreviousData }
+    { enabled: ready, staleTime: 60_000, placeholderData: keepPreviousData }
   );
   const monthCats = trpc.transactions.monthCategories.useQuery(
     { month: selectedMonth, baseCurrency },
-    { enabled: !!session?.user, staleTime: 60_000, placeholderData: keepPreviousData }
+    { enabled: ready, staleTime: 60_000, placeholderData: keepPreviousData }
   );
   const netWorth = trpc.netWorth.summary.useQuery(
     { baseCurrency },
     {
-      enabled: !!session?.user,
+      enabled: ready,
       staleTime: 60_000,
       placeholderData: keepPreviousData,
     }
@@ -95,13 +95,13 @@ export default function HomePage() {
   // Pending fixed budget items for the month (待確認固定支出)
   const pendingQuery = trpc.annualBudgets.pendingMonthlyItems.useQuery(
     { year: targetYear, month: targetMonth },
-    { enabled: !!session?.user, staleTime: 30_000, placeholderData: keepPreviousData }
+    { enabled: ready, staleTime: 30_000, placeholderData: keepPreviousData }
   );
 
   // Monthly budget & unscheduled (non-planned) expense summary
   const budgetsSummary = trpc.budgets.list.useQuery(
     { month: selectedMonth, baseCurrency },
-    { enabled: !!session?.user, staleTime: 60_000, placeholderData: keepPreviousData }
+    { enabled: ready, staleTime: 60_000, placeholderData: keepPreviousData }
   );
   const paydayDay = budgetsSummary.data?.compensation?.paydayOfMonth ?? 25;
 
@@ -113,7 +113,7 @@ export default function HomePage() {
   }, [budgetsSummary.data?.compensation?.paydayOfMonth]);
 
   const categories = trpc.categories.list.useQuery(undefined, {
-    enabled: !!session?.user,
+    enabled: ready,
     staleTime: 5 * 60_000,
   });
 
@@ -131,7 +131,7 @@ export default function HomePage() {
       month: selectedMonth,
       excludeAccountTypes: ["credit"],
     },
-    { enabled: !!session?.user, staleTime: 30_000, placeholderData: keepPreviousData }
+    { enabled: ready, staleTime: 30_000, placeholderData: keepPreviousData }
   );
 
   // Default to first credit card if none selected
@@ -148,7 +148,7 @@ export default function HomePage() {
       accountTypes: ["credit"],
       month: selectedMonth,
     },
-    { enabled: !!session?.user, staleTime: 30_000, placeholderData: keepPreviousData }
+    { enabled: ready, staleTime: 30_000, placeholderData: keepPreviousData }
   );
 
   // Right: 信用卡支出 (derived in-memory from allCreditExpenses for instant 0ms card switching)
@@ -160,7 +160,7 @@ export default function HomePage() {
 
   // Credit upcoming bills (60d window so viewing next month e.g. 2027-01 in mid-Dec includes 1/25 items)
   const upcomingBills = trpc.transactions.upcoming.useQuery({ days: 60 }, {
-    enabled: !!session?.user,
+    enabled: ready,
     staleTime: 30_000,
   });
 
@@ -355,7 +355,7 @@ export default function HomePage() {
 
   const isInitialLoading =
     isPending ||
-    !session?.user ||
+    !ready ||
     (balances.isLoading && !balances.data) ||
     (breakdown.isLoading && !breakdown.data);
 
