@@ -238,8 +238,11 @@ export const transactionsRouter = router({
         };
       }
 
-      // Batch load attachments, tags, split counts, and matched e-invoices for the transactions
+      // Batch load attachments, tags, split counts, matched e-invoices, and linked reimbursement income txs
       const txIds = rows.map((r) => r.id);
+      const reimbursedTxIds = Array.from(
+        new Set(rows.map((r) => r.reimbursedTxId).filter((id): id is string => Boolean(id))),
+      );
       const attachmentsMap = new Map<string, { id: string; filename: string; contentType: string; sizeBytes: number }[]>();
       const tagsMap = new Map<string, { id: string; name: string; color: string }[]>();
       const splitCountMap = new Map<string, number>();
@@ -254,9 +257,20 @@ export const transactionsRouter = router({
           items: EinvoiceLineItem[];
         }
       >();
+      const reimbursedTxMap = new Map<
+        string,
+        {
+          id: string;
+          occurredAt: Date;
+          note: string | null;
+          source: string | null;
+          amountMinor: bigint;
+          currency: string;
+        }
+      >();
 
       if (txIds.length > 0) {
-        const [attRows, tagRows, splitRows, invRows] = await Promise.all([
+        const [attRows, tagRows, splitRows, invRows, linkedReimbRows] = await Promise.all([
           ctx.db
             .select({
               id: attachments.id,
@@ -297,6 +311,25 @@ export const transactionsRouter = router({
             })
             .from(einvoices)
             .where(and(eq(einvoices.userId, ctx.user.id), inArray(einvoices.matchedTransactionId, txIds))),
+          reimbursedTxIds.length > 0
+            ? ctx.db
+                .select({
+                  id: transactions.id,
+                  occurredAt: transactions.occurredAt,
+                  note: transactions.note,
+                  source: transactions.source,
+                  amountMinor: transactions.amountMinor,
+                  currency: transactions.currency,
+                })
+                .from(transactions)
+                .where(
+                  and(
+                    eq(transactions.userId, ctx.user.id),
+                    isNull(transactions.deletedAt),
+                    inArray(transactions.id, reimbursedTxIds),
+                  ),
+                )
+            : Promise.resolve([]),
         ]);
 
         for (const att of attRows) {
@@ -329,6 +362,9 @@ export const transactionsRouter = router({
             items: (inv.items as EinvoiceLineItem[]) ?? [],
           });
         }
+        for (const rt of linkedReimbRows) {
+          reimbursedTxMap.set(rt.id, rt);
+        }
       }
 
       const itemsWithAttachments = rows.map((r) => ({
@@ -337,6 +373,7 @@ export const transactionsRouter = router({
         tags: tagsMap.get(r.id) ?? [],
         splitCount: splitCountMap.get(r.id) ?? 0,
         einvoice: einvoiceMap.get(r.id) ?? null,
+        reimbursedTx: r.reimbursedTxId ? (reimbursedTxMap.get(r.reimbursedTxId) ?? null) : null,
       }));
 
       return { items: itemsWithAttachments, nextCursor, hasMore: Boolean(nextCursor) };

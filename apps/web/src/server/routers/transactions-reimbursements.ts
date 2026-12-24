@@ -318,13 +318,14 @@ export const transactionsReimbursementProcedures = {
     };
   }),
 
-  /** Settle a pending reimbursable expense (either mark settled only, or also create a bank refund income tx). */
+  /** Settle a pending reimbursable expense (either mark settled only, optionally linked to an existing payroll/income tx, or create a bank refund income tx). */
   settleReimbursement: protectedProcedure
     .input(
       z.object({
         id: z.string().uuid(),
         mode: z.enum(["mark_only", "create_income"]),
         depositAccountId: z.string().uuid().optional(),
+        linkedTransactionId: z.string().uuid().optional(),
         settledAt: z.date().optional(),
         actualAmount: decimal.optional(),
       }),
@@ -351,14 +352,15 @@ export const transactionsReimbursementProcedures = {
           throw new TRPCError({ code: "CONFLICT", message: "此筆報帳已完成核銷，請勿重複提交" });
         }
 
-        const settledDate = input.settledAt ?? new Date();
         const finalReimbMinor = input.actualAmount
           ? fromDecimal(input.actualAmount, existing.currency).amount
           : existing.reimbursableMinor;
         const clampedReimbMinor =
           finalReimbMinor > existing.amountMinor ? existing.amountMinor : finalReimbMinor;
 
-        let createdIncomeId: string | null = null;
+        let settledDate = input.settledAt ?? new Date();
+        let linkedTxId: string | null = null;
+
         if (input.mode === "create_income") {
           if (!input.depositAccountId) {
             throw new TRPCError({ code: "BAD_REQUEST", message: "請選擇報帳入帳的銀行帳戶" });
@@ -385,7 +387,31 @@ export const transactionsReimbursementProcedures = {
               isReimbursement: true,
             })
             .returning();
-          createdIncomeId = inc?.id ?? null;
+          linkedTxId = inc?.id ?? null;
+        } else if (input.linkedTransactionId) {
+          const [linkedTx] = await dbTx
+            .select({
+              id: transactions.id,
+              occurredAt: transactions.occurredAt,
+              type: transactions.type,
+            })
+            .from(transactions)
+            .where(
+              and(
+                eq(transactions.id, input.linkedTransactionId),
+                eq(transactions.userId, ctx.user.id),
+                eq(transactions.type, "income"),
+                isNull(transactions.deletedAt),
+              ),
+            )
+            .limit(1);
+          if (!linkedTx) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "找不到指定的入帳／薪資交易" });
+          }
+          linkedTxId = linkedTx.id;
+          if (!input.settledAt) {
+            settledDate = linkedTx.occurredAt;
+          }
         }
 
         const [updated] = await dbTx
@@ -393,12 +419,12 @@ export const transactionsReimbursementProcedures = {
           .set({
             reimbursableMinor: clampedReimbMinor,
             reimbursedAt: settledDate,
-            reimbursedTxId: createdIncomeId,
+            reimbursedTxId: linkedTxId,
           })
           .where(and(eq(transactions.id, existing.id), eq(transactions.userId, ctx.user.id)))
           .returning();
 
-        return { updated, createdIncomeId };
+        return { updated, createdIncomeId: input.mode === "create_income" ? linkedTxId : null };
       });
     }),
 

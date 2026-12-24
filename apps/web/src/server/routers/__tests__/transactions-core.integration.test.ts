@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { db, transactions } from "@acc/db";
+import { generateDuePayrolls } from "@acc/core";
 import {
   createIsolatedTestUser,
   snapshotRealUsersCounts,
@@ -226,5 +228,70 @@ describe("Integration: Accounts, Transactions, CSV Dedup, Refunds, Audit, Trash 
 
     const res2 = await ctx.caller.transactions.toggleMonthConfirmation({ month: "2026-11", confirmed: false });
     expect(res2?.confirmed).toBe(false);
+  });
+
+  it("links reimbursement settlement to an existing payroll transaction without double-counting income", async () => {
+    const exp = await ctx.caller.transactions.create({
+      accountId: creditId,
+      categoryId: foodCatId,
+      type: "expense",
+      amount: "11141",
+      reimbursableAmount: "7427",
+      occurredAt: new Date("2026-08-13T12:00:00+08:00"),
+      note: "AmazingTalker",
+    });
+
+    const [payrollTx] = await db
+      .insert(transactions)
+      .values({
+        userId: ctx.userId,
+        accountId: bankId,
+        categoryId: salaryCatId,
+        type: "income",
+        amountMinor: 17788000n,
+        currency: "TWD",
+        occurredAt: new Date("2026-12-24T12:00:00+08:00"),
+        note: "月薪 (實領入帳)｜2026/12 應領 $201,241（含學習補助 $7,421）",
+        source: "payroll",
+      })
+      .returning();
+
+    const history = await ctx.caller.payroll.history();
+    expect(history.some((p) => p.id === payrollTx!.id && p.paidDate === "2026-12-24")).toBe(true);
+
+    // Rejects invalid/non-income linkedTransactionId
+    await expect(
+      ctx.caller.transactions.settleReimbursement({
+        id: exp!.id,
+        mode: "mark_only",
+        linkedTransactionId: exp!.id,
+      }),
+    ).rejects.toThrow(/找不到指定的入帳/);
+
+    // Settle linked to payroll tx (defaults settledAt to payroll occurredAt when omitted)
+    const settled = await ctx.caller.transactions.settleReimbursement({
+      id: exp!.id,
+      mode: "mark_only",
+      linkedTransactionId: payrollTx!.id,
+      actualAmount: "7421",
+    });
+    expect(settled.createdIncomeId).toBeNull();
+    expect(settled.updated?.reimbursedTxId).toBe(payrollTx!.id);
+    expect(settled.updated?.reimbursableMinor).toBe(742100n);
+
+    const pendingAfter = await ctx.caller.transactions.pendingReimbursements();
+    expect(pendingAfter.items.some((it) => it.id === exp!.id)).toBe(false);
+
+    // Note: 2026-08 is calendar month in payday rules
+    const listAug = await ctx.caller.transactions.list({ month: "2026-08", accountIds: creditId });
+    const row = listAug.items.find((t) => t.id === exp!.id);
+    expect(row?.reimbursedTxId).toBe(payrollTx!.id);
+    expect(row?.reimbursedTx?.source).toBe("payroll");
+
+    // Unsettle clears linkage without deleting payroll tx
+    await ctx.caller.transactions.unsettleReimbursement({ id: exp!.id });
+    const historyAfter = await ctx.caller.payroll.history();
+    expect(historyAfter.some((p) => p.id === payrollTx!.id)).toBe(true);
+    expect((await generateDuePayrolls(db, "2020-01-01")).processed).toBeGreaterThanOrEqual(0);
   });
 });

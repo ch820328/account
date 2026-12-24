@@ -12,6 +12,16 @@ interface DashboardPendingReimbursementsProps {
   onSettled?: () => void | Promise<unknown>;
 }
 
+/** Extract an explicit subsidy amount (e.g. `學習補助 $7,421`) from a payroll note for quick-fill. */
+function extractSubsidyHint(note: string | null | undefined): { label: string; rawAmount: string } | null {
+  if (!note) return null;
+  const match = note.match(/((?:學習|教育|醫療|進修|交通)?補助)[^$\d]{0,8}\$?([\d,]+)/);
+  if (!match?.[1] || !match[2]) return null;
+  const normalized = match[2].replace(/,/g, "");
+  if (!normalized || Number(normalized) <= 0) return null;
+  return { label: match[1], rawAmount: normalized };
+}
+
 export function DashboardPendingReimbursements({ onSettled }: DashboardPendingReimbursementsProps) {
   const utils = trpc.useUtils();
   const pendingQuery = trpc.transactions.pendingReimbursements.useQuery();
@@ -20,9 +30,14 @@ export function DashboardPendingReimbursements({ onSettled }: DashboardPendingRe
   const [settlingId, setSettlingId] = useState<string | null>(null);
   const [mode, setMode] = useState<"mark_only" | "create_income">("mark_only");
   const [depositAccountId, setDepositAccountId] = useState("");
+  const [linkedPayrollTxId, setLinkedPayrollTxId] = useState("");
   const [actualAmount, setActualAmount] = useState("");
   const [settledDate, setSettledDate] = useState(() => todayIso());
   const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const payrollHistoryQuery = trpc.payroll.history.useQuery(undefined, {
+    enabled: Boolean(settlingId),
+  });
 
   const settleMutation = trpc.transactions.settleReimbursement.useMutation({
     onSuccess: async () => {
@@ -48,6 +63,9 @@ export function DashboardPendingReimbursements({ onSettled }: DashboardPendingRe
     (a) => !a.archived && (a.type === "bank" || a.type === "cash"),
   );
   const activeItem = data.items.find((it) => it.id === settlingId) ?? null;
+  const payrollRecords = (payrollHistoryQuery.data ?? []).slice(0, 12);
+  const selectedPayroll = payrollRecords.find((p) => p.id === linkedPayrollTxId) ?? null;
+  const subsidyHint = mode === "mark_only" ? extractSubsidyHint(selectedPayroll?.note) : null;
 
   const openSettleModal = (item: (typeof data.items)[number]) => {
     setSettlingId(item.id);
@@ -55,7 +73,16 @@ export function DashboardPendingReimbursements({ onSettled }: DashboardPendingRe
     setActualAmount(minorToDecimalInput(item.reimbursableMinor, item.currency));
     setSettledDate(todayIso());
     setDepositAccountId(bankAccounts[0]?.id ?? "");
+    setLinkedPayrollTxId("");
     setErrMsg(null);
+  };
+
+  const handleSelectPayrollTx = (txId: string) => {
+    setLinkedPayrollTxId(txId);
+    const chosen = payrollRecords.find((p) => p.id === txId);
+    if (chosen) {
+      setSettledDate(chosen.paidDate);
+    }
   };
 
   const handleConfirmSettle = (e: React.FormEvent) => {
@@ -70,6 +97,7 @@ export function DashboardPendingReimbursements({ onSettled }: DashboardPendingRe
       id: activeItem.id,
       mode,
       depositAccountId: mode === "create_income" ? depositAccountId : undefined,
+      linkedTransactionId: mode === "mark_only" && linkedPayrollTxId ? linkedPayrollTxId : undefined,
       settledAt: parseTaipeiDateNoon(settledDate),
       actualAmount: actualAmount.trim() || undefined,
     });
@@ -278,11 +306,106 @@ export function DashboardPendingReimbursements({ onSettled }: DashboardPendingRe
               </label>
             </div>
 
+            {mode === "mark_only" && (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                  padding: "10px 12px",
+                  borderRadius: 8,
+                  background: "rgba(15, 23, 42, 0.55)",
+                  border: "1px solid var(--border)",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: "#cbd5e1" }}>
+                    對照並綁定薪資單（可選，會自動帶入發薪日並記錄關聯）
+                  </label>
+                  {selectedPayroll?.attachments[0] && (
+                    <a
+                      href={`/api/attachments/${selectedPayroll.attachments[0].id}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ fontSize: 11.5, color: "#7dd3fc", textDecoration: "underline", whiteSpace: "nowrap" }}
+                    >
+                      開啟薪資單 PDF ↗
+                    </a>
+                  )}
+                </div>
+
+                <select
+                  value={linkedPayrollTxId}
+                  onChange={(e) => handleSelectPayrollTx(e.target.value)}
+                  disabled={payrollHistoryQuery.isLoading}
+                  style={{ width: "100%", padding: "8px 10px", fontSize: 12.5 }}
+                >
+                  <option value="">
+                    {payrollHistoryQuery.isLoading
+                      ? "讀取近期薪資紀錄中…"
+                      : "不綁定特定薪資交易（僅標記核銷結案）"}
+                  </option>
+                  {payrollRecords.map((p) => {
+                    const hint = extractSubsidyHint(p.note);
+                    const prefix = hint ? "✨ " : "";
+                    const hintTag = hint ? `（含${hint.label} $${Number(hint.rawAmount).toLocaleString()}）` : "";
+                    const pdfTag = p.hasPayslipPdf ? " [PDF]" : "";
+                    return (
+                      <option key={p.id} value={p.id}>
+                        {`${prefix}${p.monthKey} (${p.paidDate}) · ${p.accountName} · 實發 ${fmt(p.amountMinor, p.currency)}${hintTag}${pdfTag}`}
+                      </option>
+                    );
+                  })}
+                </select>
+
+                {selectedPayroll && (
+                  <div
+                    style={{
+                      padding: "8px 10px",
+                      borderRadius: 6,
+                      background: "rgba(16, 185, 129, 0.08)",
+                      border: "1px solid rgba(16, 185, 129, 0.28)",
+                      fontSize: 11.5,
+                      color: "#cbd5e1",
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: "#6ee7b7", marginBottom: 2 }}>
+                      對應薪資入帳明細（{selectedPayroll.paidDate} · {selectedPayroll.accountName}）
+                    </div>
+                    <div style={{ wordBreak: "break-word" }}>
+                      {selectedPayroll.note || `實領入帳 ${fmt(selectedPayroll.amountMinor, selectedPayroll.currency)}`}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <div>
-                <label style={{ display: "block", fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>
-                  實際核銷金額 ({activeItem.currency})
-                </label>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                  <label style={{ fontSize: 12, color: "var(--muted)" }}>
+                    實際核銷金額 ({activeItem.currency})
+                  </label>
+                  {subsidyHint && actualAmount.trim() !== subsidyHint.rawAmount && (
+                    <button
+                      type="button"
+                      onClick={() => setActualAmount(subsidyHint.rawAmount)}
+                      style={{
+                        padding: "1px 6px",
+                        borderRadius: 4,
+                        border: "1px solid rgba(16, 185, 129, 0.45)",
+                        background: "rgba(16, 185, 129, 0.14)",
+                        color: "#6ee7b7",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      帶入{subsidyHint.label} ${Number(subsidyHint.rawAmount).toLocaleString()}
+                    </button>
+                  )}
+                </div>
                 <AmountInput
                   value={actualAmount}
                   onChange={setActualAmount}

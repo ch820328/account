@@ -36,6 +36,14 @@ export type TransactionRow = {
   reimbursableMinor?: bigint | null;
   reimbursedAt?: Date | null;
   reimbursedTxId?: string | null;
+  reimbursedTx?: {
+    id: string;
+    occurredAt: Date;
+    note: string | null;
+    source: string | null;
+    amountMinor: bigint;
+    currency: string;
+  } | null;
   isReimbursement?: boolean;
   expenseScope?: "allowance" | "category" | null;
   attachments?: { id: string; filename: string; contentType: string; sizeBytes: number }[];
@@ -215,6 +223,8 @@ function TransactionItem({
             {t.type === "expense" && t.reimbursableMinor && t.reimbursableMinor > 0n && (() => {
               const netMinor = t.amountMinor > t.reimbursableMinor ? t.amountMinor - t.reimbursableMinor : 0n;
               const settled = Boolean(t.reimbursedAt);
+              const linkedPayroll = settled && t.reimbursedTx?.source === "payroll";
+              const linkedDateLabel = t.reimbursedTx ? fmtDate(t.reimbursedTx.occurredAt) : null;
               return (
                 <span
                   style={{
@@ -234,11 +244,11 @@ function TransactionItem({
                   }}
                   title={
                     settled
-                      ? `已報帳核銷（${fmtDate(t.reimbursedAt!)}）：折抵 ${fmt(t.reimbursableMinor, t.currency)}，實付淨額 ${fmt(netMinor, t.currency)}`
+                      ? `已報帳核銷（${fmtDate(t.reimbursedAt!)}${linkedPayroll && linkedDateLabel ? ` · 關聯 ${linkedDateLabel} 薪資單` : ""}）：折抵 ${fmt(t.reimbursableMinor, t.currency)}，實付淨額 ${fmt(netMinor, t.currency)}${t.reimbursedTx?.note ? `\n對應入帳：${t.reimbursedTx.note}` : ""}`
                       : `待報帳應收（保守不計入淨值）：預計折抵 ${fmt(t.reimbursableMinor, t.currency)}，預算與報表實付淨額 ${fmt(netMinor, t.currency)}`
                   }
                 >
-                  {settled ? "✓ 已報帳" : "🧾 待報帳"} −{fmt(t.reimbursableMinor, t.currency)} → 淨 {fmt(netMinor, t.currency)}
+                  {settled ? (linkedPayroll ? `✓ 已隨 ${linkedDateLabel} 薪資核銷` : "✓ 已報帳") : "🧾 待報帳"} −{fmt(t.reimbursableMinor, t.currency)} → 淨 {fmt(netMinor, t.currency)}
                 </span>
               );
             })()}
