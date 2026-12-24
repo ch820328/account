@@ -11,20 +11,27 @@ export function usePersistentTab<T extends string>(
   storageKey: string,
   validTabs: readonly T[],
   defaultTab: T,
-  paramName = "tab"
+  paramName = "tab",
+  enabled = true,
+  aliases?: Readonly<Record<string, T>>,
 ): [T, (newTab: T) => void] {
+  const resolveTab = useCallback(
+    (raw: string | null): T | null => {
+      if (!raw) return null;
+      const mapped = aliases?.[raw] ?? (raw as T);
+      return validTabs.includes(mapped) ? mapped : null;
+    },
+    [validTabs, aliases],
+  );
+
   const [tab, setTabState] = useState<T>(() => {
     if (typeof window !== "undefined") {
       try {
         const urlParams = new URLSearchParams(window.location.search);
-        const urlVal = urlParams.get(paramName) as T | null;
-        if (urlVal && validTabs.includes(urlVal)) {
-          return urlVal;
-        }
-        const stored = localStorage.getItem(storageKey) as T | null;
-        if (stored && validTabs.includes(stored)) {
-          return stored;
-        }
+        const urlResolved = resolveTab(urlParams.get(paramName));
+        if (urlResolved) return urlResolved;
+        const storedResolved = resolveTab(localStorage.getItem(storageKey));
+        if (storedResolved) return storedResolved;
       } catch {
         // ignore storage/url errors
       }
@@ -33,18 +40,26 @@ export function usePersistentTab<T extends string>(
   });
 
   useEffect(() => {
+    if (!enabled) return;
     try {
       const urlParams = new URLSearchParams(window.location.search);
-      const urlVal = urlParams.get(paramName) as T | null;
-      if (urlVal && validTabs.includes(urlVal)) {
-        setTabState(urlVal);
-        localStorage.setItem(storageKey, urlVal);
-      } else {
-        const stored = localStorage.getItem(storageKey) as T | null;
-        if (stored && validTabs.includes(stored)) {
-          setTabState(stored);
+      const rawUrl = urlParams.get(paramName);
+      const urlResolved = resolveTab(rawUrl);
+      if (urlResolved) {
+        setTabState(urlResolved);
+        localStorage.setItem(storageKey, urlResolved);
+        // Normalize legacy alias in URL (e.g. ?tab=categories -> ?tab=envelopes)
+        if (rawUrl && rawUrl !== urlResolved) {
           const url = new URL(window.location.href);
-          url.searchParams.set(paramName, stored);
+          url.searchParams.set(paramName, urlResolved);
+          window.history.replaceState(null, "", url.toString());
+        }
+      } else {
+        const storedResolved = resolveTab(localStorage.getItem(storageKey));
+        if (storedResolved) {
+          setTabState(storedResolved);
+          const url = new URL(window.location.href);
+          url.searchParams.set(paramName, storedResolved);
           window.history.replaceState(null, "", url.toString());
         }
       }
@@ -55,10 +70,10 @@ export function usePersistentTab<T extends string>(
     const handlePopState = () => {
       try {
         const urlParams = new URLSearchParams(window.location.search);
-        const urlVal = urlParams.get(paramName) as T | null;
-        if (urlVal && validTabs.includes(urlVal)) {
-          setTabState(urlVal);
-          localStorage.setItem(storageKey, urlVal);
+        const urlResolved = resolveTab(urlParams.get(paramName));
+        if (urlResolved) {
+          setTabState(urlResolved);
+          localStorage.setItem(storageKey, urlResolved);
         }
       } catch {
         // ignore
@@ -67,7 +82,7 @@ export function usePersistentTab<T extends string>(
 
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [storageKey, validTabs, defaultTab, paramName]);
+  }, [storageKey, validTabs, defaultTab, paramName, enabled, resolveTab]);
 
   const setTab = useCallback(
     (newTab: T) => {

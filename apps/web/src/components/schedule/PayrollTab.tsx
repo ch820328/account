@@ -399,7 +399,7 @@ export function PayrollTab() {
   const savedHireDate = assumptions.data?.hireDate ?? null;
   const savedPerfCutoff = assumptions.data?.perfCutoffMmdd ?? "12-31";
 
-  // Live 5-year salary + bonus projection computed from top-level Google SWE settings
+  // Live 5-year salary + bonus projection computed from top-level compensation settings
   const raisePreviewYears = useMemo(() => {
     if (!activeProfile) return [];
     const baseYear = new Date().getFullYear();
@@ -444,8 +444,21 @@ export function PayrollTab() {
       const postGross = Math.round(baseSalary * cumFactor) + fixedAllowances;
       const prevInc = Math.max(0, prevGross - monthlyGross);
       const postInc = Math.max(0, postGross - monthlyGross);
-      const prevNet = monthlyNet + prevInc * 0.95;
-      const postNet = monthlyNet + postInc * 0.95;
+      // Estimate marginal take-home retention by annual income bracket instead of hardcoded 95% (T4-4)
+      const estAnnualGross = postGross * 12;
+      const marginalTaxRate =
+        estAnnualGross > 5_000_000
+          ? 0.40
+          : estAnnualGross > 2_660_000
+            ? 0.30
+            : estAnnualGross > 1_330_000
+              ? 0.20
+              : estAnnualGross > 590_000
+                ? 0.12
+                : 0.05;
+      const raiseNetFactor = 1 - marginalTaxRate;
+      const prevNet = monthlyNet + prevInc * raiseNetFactor;
+      const postNet = monthlyNet + postInc * raiseNetFactor;
       const annualGross = Math.round(prevGross * preMonths + postGross * postMonths);
       const annualNet = Math.round(prevNet * preMonths + postNet * postMonths);
       const bonusAmt = Math.round(annualGross * (savedBonusRatePct / 100) * proration.factor);
@@ -623,7 +636,7 @@ export function PayrollTab() {
         )}
       </div>
 
-      {/* Section 1.5: Display-only 5-Year Salary & Bonus Forecast (Computed from Top-Level Google SWE Rules) */}
+      {/* Section 1.5: Display-only 5-Year Salary & Bonus Forecast (Computed from Top-Level Compensation Rules) */}
       {raisePreviewYears.length > 0 && (
         <div
           className="card"
@@ -647,7 +660,7 @@ export function PayrollTab() {
             >
               <span>未來 5 年月薪與獎金試算</span>
               <span className="muted" style={{ fontSize: 12, fontWeight: 500 }}>
-                （依上方 Google SWE 設定：{savedRaiseMonth} 月調薪 {savedRaisePct}% · {savedBonusMonth} 月獎金 {savedBonusRatePct}% · 考績結算 {savedPerfCutoff.replace("-", "/")}）
+                （依上方薪酬規則設定：{savedRaiseMonth} 月調薪 {savedRaisePct}% · {savedBonusMonth} 月獎金 {savedBonusRatePct}% · 考績結算 {savedPerfCutoff.replace("-", "/")}）
               </span>
             </div>
           </div>

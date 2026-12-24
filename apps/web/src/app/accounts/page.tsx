@@ -491,7 +491,7 @@ export default function AccountsPage() {
       <div className="container">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12, marginBottom: 16 }}>
           <div>
-            <h2 style={{ margin: 0 }}>帳戶與資產負債中心</h2>
+            <h1 style={{ margin: 0 }}>帳戶與資產負債中心</h1>
             <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
               一站管理台幣／外幣活存與信用卡、房貸借貸排程、以及總淨值與投資持股。
             </p>

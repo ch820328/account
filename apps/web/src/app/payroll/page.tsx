@@ -19,10 +19,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { usePersistentTab } from "@/lib/use-persistent-tab";
 
-type JobTab = "google_swe";
+type JobTab = "primary";
 type SubTab = "payroll" | "rsu";
 
-const VALID_JOB_TABS = ["google_swe"] as const;
+const VALID_JOB_TABS = ["primary"] as const;
 const VALID_SUB_TABS = ["payroll", "rsu"] as const;
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
@@ -57,7 +57,7 @@ export default function PayrollPage() {
   const router = useRouter();
   const utils = trpc.useUtils();
 
-  const [jobTab, setJobTab] = usePersistentTab<JobTab>("tab:payroll:job", VALID_JOB_TABS, "google_swe");
+  const [jobTab, setJobTab] = usePersistentTab<JobTab>("tab:payroll:job", VALID_JOB_TABS, "primary");
   const [subTab, setSubTab] = usePersistentTab<SubTab>("tab:payroll", VALID_SUB_TABS, "payroll");
 
   const assumptionsQuery = trpc.budgets.getCompensationAssumptions.useQuery(undefined, {
@@ -81,7 +81,7 @@ export default function PayrollPage() {
         utils.rsu.list.invalidate(),
       ]);
       setDraft(null);
-      setSavedNotice("已儲存 Google SWE 職位設定與發薪結算日，薪資單、GSU、月度／年度預算已同步重算");
+      setSavedNotice("已儲存職位薪酬設定與發薪結算日，薪資單、GSU、月度／年度預算已同步重算");
       setTimeout(() => setSavedNotice(null), 4000);
     },
     onError: (err) => {
@@ -272,23 +272,23 @@ export default function PayrollPage() {
             marginBottom: 16,
           }}
         >
-          <h2 style={{ margin: 0, whiteSpace: "nowrap" }}>薪資管理</h2>
+          <h1 style={{ margin: 0, whiteSpace: "nowrap" }}>薪資管理</h1>
 
-          {/* Level 1: Employer / Role Tab (Google SWE) */}
+          {/* Level 1: Employer / Role Tab */}
           <div className="seg" style={{ margin: 0 }}>
             <button
               type="button"
-              className={jobTab === "google_swe" ? "active" : ""}
-              onClick={() => setJobTab("google_swe")}
+              className={jobTab === "primary" ? "active" : ""}
+              onClick={() => setJobTab("primary")}
               style={{ fontWeight: 700, padding: "7px 16px" }}
             >
-              Google SWE
+              主要職位
             </button>
           </div>
         </div>
 
-        {/* Google SWE Top-Level Compensation Rules Card */}
-        {jobTab === "google_swe" && (
+        {/* Top-Level Compensation Rules Card */}
+        {jobTab === "primary" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
             <div
               className="card"
@@ -324,7 +324,7 @@ export default function PayrollPage() {
                     flexWrap: "wrap",
                   }}
                 >
-                  <span>Google SWE 薪酬規則設定</span>
+                  <span>薪酬規則設定</span>
                   <span className="muted" style={{ fontSize: 12, fontWeight: 500 }}>
                     每月 {form.paydayDay} 號發薪結算 · 考績結算 {form.cutoffMonth}/{form.cutoffDay} · {form.bonusMonth}月獎金 {form.bonusRatePct}% ·{" "}
                     {form.raiseMonth}月調薪 {form.annualRaisePct}% ·{" "}

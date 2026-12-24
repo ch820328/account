@@ -2,25 +2,37 @@
 
 import React, { useState, useMemo, useRef, useEffect } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { trpc } from "@/lib/trpc";
-import { fmt, fmtCompact as fmtCompactShared } from "@/lib/format";
+import { fmt, fmtCompact as fmtCompactShared, toErrorMessage } from "@/lib/format";
+import { niceToast } from "@/lib/confirm";
+import { currencyExponent } from "@acc/money";
 import { todayAccountingYearMonth } from "@/lib/labels";
 import {
   getPillarColor,
   stripCategoryIcon,
 } from "@acc/core/pillars";
 import { type BudgetInflowSource } from "@acc/core/category-envelopes";
-import { BudgetPoolSankey } from "./BudgetPoolSankey";
-import {
-  MonthlyPoolBalanceChart,
-  type MonthlyPoolDataPoint,
-} from "./MonthlyPoolBalanceChart";
-import {
-  CategoryMasterCashflowChart,
-} from "./CategoryMasterCashflowChart";
-import { CategoryBudgetComparisonSection } from "./CategoryBudgetComparisonSection";
-import { PoolGsuVestingPanel } from "./PoolGsuVestingPanel";
-import { CategoryEnvelopeCard } from "./CategoryEnvelopeCard";
+import type { MonthlyPoolDataPoint } from "./MonthlyPoolBalanceChart";
+
+const BudgetPoolSankey = dynamic(
+  () => import("./BudgetPoolSankey").then((m) => m.BudgetPoolSankey),
+);
+const MonthlyPoolBalanceChart = dynamic(
+  () => import("./MonthlyPoolBalanceChart").then((m) => m.MonthlyPoolBalanceChart),
+);
+const CategoryMasterCashflowChart = dynamic(
+  () => import("./CategoryMasterCashflowChart").then((m) => m.CategoryMasterCashflowChart),
+);
+const CategoryBudgetComparisonSection = dynamic(
+  () => import("./CategoryBudgetComparisonSection").then((m) => m.CategoryBudgetComparisonSection),
+);
+const PoolGsuVestingPanel = dynamic(
+  () => import("./PoolGsuVestingPanel").then((m) => m.PoolGsuVestingPanel),
+);
+const CategoryEnvelopeCard = dynamic(
+  () => import("./CategoryEnvelopeCard").then((m) => m.CategoryEnvelopeCard),
+);
 import {
   buildMasterBudgetPoints,
   buildMonthlyPoolPoints,
@@ -69,6 +81,7 @@ export function MajorCategoryBudgetsManager({
   const [savedBadgeMap, setSavedBadgeMap] = useState<Record<string, "saved">>({});
   const [switchingFundingId, setSwitchingFundingId] = useState<string | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const editingInputsRef = useRef<Record<string, string>>({});
   const overrideDraftsRef = useRef<
@@ -77,6 +90,20 @@ export function MajorCategoryBudgetsManager({
   const budgetSaveTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const overrideSaveTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const badgeTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  // Clear pending debounce timers and unsaved drafts whenever switching targetYear
+  // to prevent cross-year budget overwrites from stale closures (T3-1 / BC-01).
+  useEffect(() => {
+    Object.values(budgetSaveTimersRef.current).forEach(clearTimeout);
+    Object.values(overrideSaveTimersRef.current).forEach(clearTimeout);
+    budgetSaveTimersRef.current = {};
+    overrideSaveTimersRef.current = {};
+    editingInputsRef.current = {};
+    overrideDraftsRef.current = {};
+    setEditingInputs({});
+    setOverrideDrafts({});
+    setSaveError(null);
+  }, [propYear]);
 
   useEffect(() => {
     const budgetTimers = budgetSaveTimersRef.current;
@@ -107,43 +134,61 @@ export function MajorCategoryBudgetsManager({
 
   const setFundingSourceMutation = trpc.annualBudgets.setFundingSource.useMutation({
     onSuccess: async () => {
+      setSaveError(null);
       await Promise.all([
         utils.budgets.list.invalidate(),
         utils.annualBudgets.list.invalidate(),
       ]);
       setSwitchingFundingId(null);
     },
-    onError: () => {
+    onError: (err) => {
       setSwitchingFundingId(null);
+      const msg = toErrorMessage(err, "切換資金來源失敗");
+      setSaveError(msg);
+      niceToast(msg, "error");
     },
   });
 
   const refreshQuotesMutation = trpc.budgets.refreshMarketQuotes.useMutation({
     onSuccess: async () => {
+      setSaveError(null);
       await Promise.all([utils.budgets.list.invalidate(), utils.rsu.list.invalidate()]);
+    },
+    onError: (err) => {
+      const msg = toErrorMessage(err, "更新即時報價失敗");
+      setSaveError(msg);
+      niceToast(msg, "error");
     },
   });
 
   const setBatchMutation = trpc.budgets.setBatch.useMutation({
     onSuccess: async () => {
+      setSaveError(null);
       await utils.budgets.list.invalidate();
       setSavingId(null);
     },
-    onError: () => {
+    onError: (err) => {
       setSavingId(null);
+      const msg = toErrorMessage(err, "儲存年度預算失敗，已保留草稿");
+      setSaveError(msg);
+      niceToast(msg, "error");
     },
   });
 
   const setMonthlyOverridesMutation = trpc.budgets.setMonthlyOverrides.useMutation({
     onSuccess: async () => {
+      setSaveError(null);
       await Promise.all([
         utils.budgets.list.invalidate(),
         utils.transactions.accountFlowSummary.invalidate(),
       ]);
       setSavingOverrideId(null);
     },
-    onError: () => {
+    onError: (err) => {
       setSavingOverrideId(null);
+      const msg = toErrorMessage(err, "儲存月份調整失敗，已保留草稿");
+      setSaveError(msg);
+      niceToast(msg, "error");
     },
   });
 
@@ -193,9 +238,10 @@ export function MajorCategoryBudgetsManager({
   const totalMonthExpectedMinor = data?.totalBudgetMinor ?? 0n;
   const totalMonthActualMinor = data?.totalActualMinor ?? 0n;
 
+  // Align execution rate denominator with full 3-pool annual budget shown beside it (T3-2 / BC-02)
   const ytdUsagePct =
-    totalSalaryBudgetMinor > 0n
-      ? (Number(totalYtdActualMinor) / Number(totalSalaryBudgetMinor)) * 100
+    totalAnnualBudgetMinor > 0n
+      ? (Number(totalYtdActualMinor) / Number(totalAnnualBudgetMinor)) * 100
       : 0;
 
   // Comparison chart rows preserve the canonical category order (食、衣、住、行、育、樂 -> 家庭扶養、醫療保險 -> 其他)
@@ -243,14 +289,16 @@ export function MajorCategoryBudgetsManager({
   const parseInputAmount = (categoryId: string, defaultMinor: bigint): number =>
     resolveGroupInputAmount(editingInputs, categoryId, defaultMinor);
 
-  const commitGroupBudget = async (g: (typeof groups)[number], rawVal: string) => {
+  const currencyDivisor = 10 ** currencyExponent(currency);
+
+  const commitGroupBudget = async (g: (typeof groups)[number], rawVal: string, yearToSave = targetYear) => {
     const timer = budgetSaveTimersRef.current[g.parentId];
     if (timer) {
       clearTimeout(timer);
       delete budgetSaveTimersRef.current[g.parentId];
     }
     const annualVal = Math.max(0, Math.round(Number(rawVal.trim().replace(/,/g, "")) || 0));
-    const currentSavedVal = Math.round(Number(g.annualBudgetMinor) / 100);
+    const currentSavedVal = Math.round(Number(g.annualBudgetMinor) / currencyDivisor);
     if (annualVal === currentSavedVal) {
       if (editingInputsRef.current[g.parentId] === rawVal) {
         delete editingInputsRef.current[g.parentId];
@@ -267,7 +315,7 @@ export function MajorCategoryBudgetsManager({
     setSavingId(g.parentId);
     try {
       await setBatchMutation.mutateAsync({
-        year: targetYear,
+        year: yearToSave,
         items: [{ categoryId: g.parentId, amount: String(annualVal) }],
       });
       if (editingInputsRef.current[g.parentId] === rawVal) {
@@ -279,6 +327,9 @@ export function MajorCategoryBudgetsManager({
         });
       }
       flashSavedBadge(g.parentId);
+    } catch (err) {
+      const msg = toErrorMessage(err, "儲存年度預算失敗，已保留草稿");
+      setSaveError(msg);
     } finally {
       setSavingId((cur) => (cur === g.parentId ? null : cur));
     }
@@ -288,28 +339,46 @@ export function MajorCategoryBudgetsManager({
     if (budgetSaveTimersRef.current[g.parentId]) {
       clearTimeout(budgetSaveTimersRef.current[g.parentId]);
     }
+    const capturedYear = targetYear;
     budgetSaveTimersRef.current[g.parentId] = setTimeout(() => {
-      void commitGroupBudget(g, nextVal);
+      void commitGroupBudget(g, nextVal, capturedYear);
     }, 600);
   };
 
   const firstVestMonth = refreshRsuConfig?.firstVestMonth ?? 4;
 
-  // Shared 12-Month Running Balance & Monthly Breakdown points (used by both Allocation & Categories tabs)
-  const monthlyPoints: MonthlyPoolDataPoint[] = buildMonthlyPoolPoints({
-    targetYear,
-    groups,
-    rsuGrants: rsuGrantsQuery.data ?? [],
-    editingInputs,
-    annualRsuMinor,
-    rsuTotalShares,
-    firstVestMonth,
-    bonusMonth,
-    raiseMonth,
-    preRaiseMonthlyNetMinor,
-    postRaiseMonthlyNetMinor,
-    annualBonusMinor,
-  });
+  // Shared 12-Month Running Balance & Monthly Breakdown points (memoized to avoid full-page recompute on keystroke)
+  const monthlyPoints: MonthlyPoolDataPoint[] = useMemo(
+    () =>
+      buildMonthlyPoolPoints({
+        targetYear,
+        groups,
+        rsuGrants: rsuGrantsQuery.data ?? [],
+        editingInputs,
+        annualRsuMinor,
+        rsuTotalShares,
+        firstVestMonth,
+        bonusMonth,
+        raiseMonth,
+        preRaiseMonthlyNetMinor,
+        postRaiseMonthlyNetMinor,
+        annualBonusMinor,
+      }),
+    [
+      targetYear,
+      groups,
+      rsuGrantsQuery.data,
+      editingInputs,
+      annualRsuMinor,
+      rsuTotalShares,
+      firstVestMonth,
+      bonusMonth,
+      raiseMonth,
+      preRaiseMonthlyNetMinor,
+      postRaiseMonthlyNetMinor,
+      annualBonusMinor,
+    ],
+  );
 
   const resolveCategoryOverrides = (
     g: (typeof groups)[number],
@@ -326,6 +395,7 @@ export function MajorCategoryBudgetsManager({
   const commitMonthlyOverrides = async (
     g: (typeof groups)[number],
     draftForGroup: Record<number, { amount?: string; source?: BudgetInflowSource }> | undefined,
+    yearToSave = targetYear,
   ) => {
     const timer = overrideSaveTimersRef.current[g.parentId];
     if (timer) {
@@ -341,7 +411,7 @@ export function MajorCategoryBudgetsManager({
       if (eff) {
         payload[String(m)] = {
           source: eff.source,
-          amount: eff.amountMinor !== undefined ? Math.round(Number(eff.amountMinor) / 100) : null,
+          amount: eff.amountMinor !== undefined ? Math.round(Number(eff.amountMinor) / currencyDivisor) : null,
         };
       }
     }
@@ -350,7 +420,7 @@ export function MajorCategoryBudgetsManager({
     try {
       await setMonthlyOverridesMutation.mutateAsync({
         categoryId: g.parentId,
-        year: targetYear,
+        year: yearToSave,
         overrides: payload,
       });
       if (overrideDraftsRef.current[g.parentId] === draftForGroup) {
@@ -362,6 +432,9 @@ export function MajorCategoryBudgetsManager({
         });
       }
       flashSavedBadge(`override:${g.parentId}`);
+    } catch (err) {
+      const msg = toErrorMessage(err, "儲存月份調整失敗，已保留草稿");
+      setSaveError(msg);
     } finally {
       setSavingOverrideId((cur) => (cur === g.parentId ? null : cur));
     }
@@ -374,27 +447,49 @@ export function MajorCategoryBudgetsManager({
     if (overrideSaveTimersRef.current[g.parentId]) {
       clearTimeout(overrideSaveTimersRef.current[g.parentId]);
     }
+    const capturedYear = targetYear;
     overrideSaveTimersRef.current[g.parentId] = setTimeout(() => {
-      void commitMonthlyOverrides(g, nextDraft);
+      void commitMonthlyOverrides(g, nextDraft, capturedYear);
     }, 600);
   };
 
-  // Top Master Chart points for Tab 2: 3 separate income-remaining step lines (薪/獎/股) + cumulative allocated budget background
-  const masterBudgetPoints = buildMasterBudgetPoints({
-    groups,
-    monthlyPoints,
-    editingInputs,
-    overrideDrafts,
-    bonusMonth,
-    firstVestMonth,
-    raiseMonth,
-    preRaiseMonthlyNetMinor,
-    postRaiseMonthlyNetMinor,
-    annualBonusMinor,
-  });
+  // Top Master Chart points for Tab 2 (memoized)
+  const masterBudgetPoints = useMemo(
+    () =>
+      buildMasterBudgetPoints({
+        groups,
+        monthlyPoints,
+        editingInputs,
+        overrideDrafts,
+        bonusMonth,
+        firstVestMonth,
+        raiseMonth,
+        preRaiseMonthlyNetMinor,
+        postRaiseMonthlyNetMinor,
+        annualBonusMinor,
+      }),
+    [
+      groups,
+      monthlyPoints,
+      editingInputs,
+      overrideDrafts,
+      bonusMonth,
+      firstVestMonth,
+      raiseMonth,
+      preRaiseMonthlyNetMinor,
+      postRaiseMonthlyNetMinor,
+      annualBonusMinor,
+    ],
+  );
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      {saveError && (
+        <div className="feedback-banner feedback-banner--error" role="alert" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <span>{saveError}</span>
+          <button type="button" className="btn ghost sm" onClick={() => setSaveError(null)}>關閉</button>
+        </div>
+      )}
       {/* Top 3-Pool Interactive Income & Budget Allocation Center (月薪 / 獎金 / GSU) */}
       {showAllocation && (() => {
         // Compute live 3-pool breakdown per category using monthlyOverridesJson + auto bonus/GSU items
@@ -451,7 +546,7 @@ export function MajorCategoryBudgetsManager({
             : primaryGrant && primaryGrant.unitPrice > 0
               ? primaryGrant.unitPrice * primaryGrant.fxRateToBase
               : 0;
-        const primarySymbol = primaryGrant?.symbol ?? "GOOG";
+        const primarySymbol = primaryGrant?.symbol ?? "RSU";
         const gsuSharesToSell =
           perShareBaseTwd > 0 ? Number(liveStockBudgetMinor) / 100 / perShareBaseTwd : 0;
         const gsuSharesRemaining = Math.max(0, rsuTotalShares - gsuSharesToSell);
@@ -615,7 +710,7 @@ export function MajorCategoryBudgetsManager({
                     alignItems: "center",
                     gap: 6,
                   }}
-                  title="前往「薪資管理 → Google SWE」統一調整入職日、考績結算日、獎金、調薪與年度 Refresh GSU"
+                  title="前往「薪資管理」統一調整入職日、考績結算日、獎金、調薪與年度 Refresh GSU"
                 >
                   <span>薪酬設定：</span>
                   <span>{raiseMonth}月調薪 {annualRaisePct}%</span>
@@ -831,7 +926,24 @@ export function MajorCategoryBudgetsManager({
                   {rsuBreakdown.length > 0 ? (
                     rsuBreakdown.map((r) => (
                       <div key={r.grantId}>
-                        {r.isDummy ? "" : ""}
+                        {r.isDummy && (
+                          <span
+                            style={{
+                              display: "inline-block",
+                              fontSize: 9.5,
+                              fontWeight: 700,
+                              padding: "0 5px",
+                              marginRight: 5,
+                              borderRadius: 4,
+                              background: "rgba(168, 85, 247, 0.22)",
+                              border: "1px solid rgba(192, 132, 252, 0.4)",
+                              color: "#e9d5ff",
+                              verticalAlign: "middle",
+                            }}
+                          >
+                            模擬
+                          </span>
+                        )}
                         {r.symbol} {r.totalShares}股 · {r.priceCurrency === "USD" ? "US$" : "$"}
                         {r.unitPrice.toFixed(2)}
                         {r.priceCurrency !== currency ? ` × ${r.fxRateToBase.toFixed(2)}` : ""}
@@ -1255,18 +1367,49 @@ export function MajorCategoryBudgetsManager({
 
       {/* Major Category Annual Envelope Cards */}
       <div>
-        <h4 style={{ margin: "4px 0 12px", fontSize: 16, fontWeight: 700, display: "flex", alignItems: "center", gap: 8 }}>
-          各大類「年度總預算」設定與動態分配
-        </h4>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, margin: "4px 0 12px" }}>
+          <h4 style={{ margin: 0, fontSize: 16, fontWeight: 700, display: "flex", alignItems: "center", gap: 8 }}>
+            各大類「年度總預算」設定與動態分配
+          </h4>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button
+              type="button"
+              className="btn ghost sm"
+              onClick={() => {
+                const next: Record<string, boolean> = {};
+                for (const grp of groups) {
+                  const committed = grp.ytdActualMinor + grp.upcomingKnownMinor;
+                  const salBudget = grp.salaryAnnualBudgetMinor ?? grp.annualBudgetMinor;
+                  next[grp.parentName] = salBudget > 0n && committed > salBudget;
+                }
+                setExpandedGroups(next);
+              }}
+            >
+              僅展開超支項
+            </button>
+            <button
+              type="button"
+              className="btn ghost sm"
+              onClick={() => {
+                const allOpen = groups.every((grp) => expandedGroups[grp.parentName] === true);
+                const next: Record<string, boolean> = {};
+                for (const grp of groups) next[grp.parentName] = !allOpen;
+                setExpandedGroups(next);
+              }}
+            >
+              {groups.every((grp) => expandedGroups[grp.parentName] === true) ? "全部折疊" : "全部展開"}
+            </button>
+          </div>
+        </div>
 
         <div className="major-budget-cards-grid">
           {groups.map((g) => {
             const liveTotalBudgetMinor = g.isAutoCalculatedBudget
               ? g.annualBudgetMinor
-              : BigInt(parseInputAmount(g.parentId, g.annualBudgetMinor)) * 100n;
+              : BigInt(parseInputAmount(g.parentId, g.annualBudgetMinor)) * BigInt(currencyDivisor);
             const liveAlloc = getLiveCategoryAllocation(g, liveTotalBudgetMinor);
             const fullMonthlySchedule = getFullMonthlySchedule(g);
-            const isExpanded = expandedGroups[g.parentName] ?? true;
+            const isExpanded = expandedGroups[g.parentName] ?? false;
 
             return (
               <CategoryEnvelopeCard
@@ -1277,6 +1420,7 @@ export function MajorCategoryBudgetsManager({
                 selectedMonthIdx={selectedMonthIdx}
                 annualPayrollNetMinor={annualPayrollNetMinor}
                 annualBonusMinor={annualBonusMinor}
+                annualRsuMinor={annualRsuMinor}
                 editingVal={editingInputs[g.parentId]}
                 liveTotalBudgetMinor={liveTotalBudgetMinor}
                 liveAlloc={liveAlloc}
@@ -1339,19 +1483,27 @@ export function MajorCategoryBudgetsManager({
                     clearTimeout(overrideSaveTimersRef.current[g.parentId]);
                     delete overrideSaveTimersRef.current[g.parentId];
                   }
-                  delete overrideDraftsRef.current[g.parentId];
                   setSavingOverrideId(g.parentId);
-                  setOverrideDrafts((prev) => {
-                    const next = { ...prev };
-                    delete next[g.parentId];
-                    return next;
-                  });
-                  await setMonthlyOverridesMutation.mutateAsync({
-                    categoryId: g.parentId,
-                    year: targetYear,
-                    overrides: {},
-                  });
-                  flashSavedBadge(`override:${g.parentId}`);
+                  try {
+                    await setMonthlyOverridesMutation.mutateAsync({
+                      categoryId: g.parentId,
+                      year: targetYear,
+                      overrides: {},
+                    });
+                    // Only clear local draft after server confirms reset (T3-6 / BC-04)
+                    delete overrideDraftsRef.current[g.parentId];
+                    setOverrideDrafts((prev) => {
+                      const next = { ...prev };
+                      delete next[g.parentId];
+                      return next;
+                    });
+                    flashSavedBadge(`override:${g.parentId}`);
+                  } catch (err) {
+                    const msg = toErrorMessage(err, "重設月份調整失敗，已保留草稿");
+                    setSaveError(msg);
+                  } finally {
+                    setSavingOverrideId((cur) => (cur === g.parentId ? null : cur));
+                  }
                 }}
                 onSetFundingSource={(id, pool) => {
                   setSwitchingFundingId(id);

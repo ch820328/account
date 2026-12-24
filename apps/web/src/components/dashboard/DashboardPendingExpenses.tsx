@@ -27,7 +27,10 @@ export function DashboardPendingExpenses({
   const targetMonth = Number(monthStr) || new Date().getMonth() + 1;
 
   const utils = trpc.useUtils();
-  const accountsQuery = trpc.accounts.listWithBalances.useQuery();
+  const accountsQuery = trpc.accounts.listWithBalances.useQuery(
+    { month: currentMonth },
+    { staleTime: 60_000 },
+  );
   const pendingQuery = trpc.annualBudgets.pendingMonthlyItems.useQuery(
     { year: targetYear, month: targetMonth },
     { staleTime: 10_000 }
@@ -47,6 +50,8 @@ export function DashboardPendingExpenses({
         utils.transactions.monthCategories.invalidate(),
         utils.accounts.listWithBalances.invalidate(),
         utils.annualBudgets.list.invalidate(),
+        utils.budgets.list.invalidate(),
+        utils.netWorth.summary.invalidate(),
       ]);
       if (onSettled) onSettled();
     },

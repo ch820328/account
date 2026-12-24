@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { trpc } from "@/lib/trpc";
 import { todayIso } from "@/lib/labels";
+import { minorToDecimalInput } from "@/lib/format";
 import { niceToast } from "@/lib/confirm";
 import { BillEntryTab } from "./bill-cycle/BillEntryTab";
 import { BillHistoryTab } from "./bill-cycle/BillHistoryTab";
@@ -242,7 +243,7 @@ export function BillCycleModal({
 
   function handleStartEdit(bill: BillItem) {
     setEditingBillId(bill.id);
-    setAmount(String(Number(bill.amountMinor) / 100));
+    setAmount(minorToDecimalInput(BigInt(bill.amountMinor), "TWD"));
     setStartDate(bill.startDate || "");
     setEndDate(bill.endDate || "");
     setPaidAt(bill.paidDate || todayIso());

@@ -145,11 +145,8 @@ export function CategoryBudgetComparisonSection({
           return (
             <div
               key={row.id}
+              className="category-comparison-row"
               style={{
-                display: "grid",
-                gridTemplateColumns: "minmax(130px, 180px) 1fr minmax(230px, 280px)",
-                alignItems: "center",
-                gap: 16,
                 padding: "10px 14px",
                 borderRadius: 10,
                 background: isOver ? "rgba(239, 68, 68, 0.06)" : "rgba(255, 255, 255, 0.025)",

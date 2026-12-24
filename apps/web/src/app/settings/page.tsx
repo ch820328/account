@@ -22,6 +22,10 @@ export default function SettingsPage() {
 
   const [tokenName, setTokenName] = useState("");
   const [newlyCreatedToken, setNewlyCreatedToken] = useState<string | null>(null);
+  const [tokenCopied, setTokenCopied] = useState(false);
+  const [jobActionNotice, setJobActionNotice] = useState<string | null>(null);
+  const [jobActionError, setJobActionError] = useState<string | null>(null);
+  const [runningJobName, setRunningJobName] = useState<string | null>(null);
   const [paydayNotice, setPaydayNotice] = useState<string | null>(null);
   const [paydayError, setPaydayError] = useState<string | null>(null);
 
@@ -38,12 +42,13 @@ export default function SettingsPage() {
     onSuccess: async (_data, vars) => {
       setPaydayError(null);
       await Promise.all([
-        utils.budgets.invalidate(),
-        utils.annualBudgets.invalidate(),
-        utils.transactions.invalidate(),
-        utils.accounts.invalidate(),
-        utils.netWorth.invalidate(),
-        utils.payroll.invalidate(),
+        utils.budgets.list.invalidate(),
+        utils.budgets.getCompensationAssumptions.invalidate(),
+        utils.annualBudgets.list.invalidate(),
+        utils.transactions.list.invalidate(),
+        utils.transactions.monthlyBreakdown.invalidate(),
+        utils.transactions.monthCategories.invalidate(),
+        utils.accounts.listWithBalances.invalidate(),
       ]);
       setPaydayNotice(`已儲存發薪日為每月 ${vars.paydayDay} 號，所有月度／年度預算已同步切換`);
       setTimeout(() => setPaydayNotice(null), 4000);
@@ -59,9 +64,26 @@ export default function SettingsPage() {
   const createToken = trpc.security.createToken.useMutation({
     onSuccess: (res) => {
       setNewlyCreatedToken(res.plainToken);
+      setTokenCopied(false);
       setTokenName("");
       utils.security.listTokens.invalidate();
       utils.security.auditLog.invalidate();
+    },
+  });
+  const runJobNow = trpc.security.runJobNow.useMutation({
+    onSuccess: async (res, vars) => {
+      setRunningJobName(null);
+      setJobActionError(null);
+      setJobActionNotice(`${JOB_LABELS[vars.name] ?? vars.name}完成：${res.message}`);
+      await Promise.all([
+        utils.security.jobRuns.invalidate(),
+        utils.security.auditLog.invalidate(),
+      ]);
+      setTimeout(() => setJobActionNotice(null), 5000);
+    },
+    onError: (err) => {
+      setRunningJobName(null);
+      setJobActionError(err.message || "手動重跑排程失敗");
     },
   });
   const revokeToken = trpc.security.revokeToken.useMutation({
@@ -73,7 +95,11 @@ export default function SettingsPage() {
   const restoreTx = trpc.transactions.restore.useMutation({
     onSuccess: () => {
       utils.transactions.listTrash.invalidate();
-      utils.transactions.invalidate();
+      utils.transactions.list.invalidate();
+      utils.transactions.monthlyBreakdown.invalidate();
+      utils.accounts.listWithBalances.invalidate();
+      utils.budgets.list.invalidate();
+      utils.netWorth.summary.invalidate();
       utils.security.auditLog.invalidate();
     },
   });
@@ -137,7 +163,7 @@ export default function SettingsPage() {
     <>
       <div className="container">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-          <h2 style={{ marginTop: 0, marginBottom: 0 }}>設定與系統安全</h2>
+          <h1 style={{ marginTop: 0, marginBottom: 0 }}>設定與系統安全</h1>
           <ExportDataButtons />
         </div>
 
@@ -254,7 +280,7 @@ export default function SettingsPage() {
         <div className="section-title">主動財務雷達（即時掃描預覽）</div>
         <div className="card">
           <div className="muted" style={{ fontSize: 12, marginBottom: 10 }}>
-            背景 Worker 每日 09:00 會自動將以下提醒推送至 `ALERT_WEBHOOK_URL`（Discord / Slack）：信用卡繳款／結帳日、大類預算 80%/100%、訂閱漲價偵測、GSU 即將歸屬、月初上月對帳提醒。
+            背景 Worker 每日 09:00 會自動將以下提醒推送至已設定的通知 Webhook（Discord / Slack）：信用卡繳款／結帳日、大類預算 80%/100%、訂閱漲價偵測、GSU 即將歸屬、月初上月對帳提醒。
           </div>
           {radar.isLoading ? (
             <div className="muted" style={{ fontSize: 13 }}>掃描中…</div>
@@ -313,8 +339,37 @@ export default function SettingsPage() {
                 fontSize: 12.5,
               }}
             >
-              <div style={{ fontWeight: 700, color: "#4ade80", marginBottom: 4 }}>
-                請立即複製此 Token（只會顯示一次，資料庫僅儲存 SHA-256 雜湊）：
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+                <div style={{ fontWeight: 700, color: "#4ade80" }}>
+                  請立即複製此 Token（只會顯示一次，資料庫僅儲存 SHA-256 雜湊）：
+                </div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(newlyCreatedToken);
+                        setTokenCopied(true);
+                        setTimeout(() => setTokenCopied(false), 2500);
+                      } catch {
+                        // Clipboard API unavailable
+                      }
+                    }}
+                  >
+                    {tokenCopied ? "已複製" : "一鍵複製"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    onClick={() => {
+                      setNewlyCreatedToken(null);
+                      setTokenCopied(false);
+                    }}
+                  >
+                    關閉明文
+                  </button>
+                </div>
               </div>
               <code style={{ display: "block", wordBreak: "break-all", padding: "6px 8px", background: "rgba(0,0,0,0.3)", borderRadius: 6 }}>
                 {newlyCreatedToken}
@@ -344,9 +399,13 @@ export default function SettingsPage() {
                   <div className="meta">
                     <span className="primary">
                       {t.name} <code style={{ fontSize: 11, marginLeft: 6 }}>{t.tokenPrefix}…</code>
+                      {t.isExpired && (
+                        <span className="badge expense" style={{ marginLeft: 6 }}>已過期</span>
+                      )}
                     </span>
                     <span className="secondary">
                       建立於 {new Date(t.createdAt).toLocaleString("zh-TW")}
+                      {" · "}有效至 {new Date(t.expiresAt).toLocaleDateString("zh-TW")}
                       {t.lastUsedAt ? ` · 上次使用 ${new Date(t.lastUsedAt).toLocaleString("zh-TW")}` : " · 尚未使用"}
                     </span>
                   </div>
@@ -466,28 +525,61 @@ export default function SettingsPage() {
 
         {/* Background Worker Job Runs */}
         <div className="section-title">背景工作</div>
+        {jobActionNotice && (
+          <div className="feedback-banner feedback-banner--success" style={{ marginBottom: 10 }}>
+            {jobActionNotice}
+          </div>
+        )}
+        {jobActionError && (
+          <div className="feedback-banner feedback-banner--error" style={{ marginBottom: 10 }}>
+            {jobActionError}
+          </div>
+        )}
         {!jobs.data?.length ? (
           <div className="muted">尚無執行紀錄（每日排程執行後會出現）。</div>
         ) : (
           <div className="list">
-            {jobs.data.map((j) => (
-              <div className="row" key={j.name}>
-                <div className="meta">
-                  <span className="primary">
-                    {JOB_LABELS[j.name] ?? j.name}
-                    <span
-                      className={`badge ${j.status === "success" ? "income" : j.status === "error" ? "expense" : "muted-badge"}`}
-                    >
-                      {j.status === "success" ? "成功" : j.status === "error" ? "失敗" : j.status}
+            {jobs.data.map((j) => {
+              const runnableJob =
+                j.name === "fx-refresh" ||
+                j.name === "price-refresh" ||
+                j.name === "net-worth-snapshot" ||
+                j.name === "recurring-generate" ||
+                j.name === "financial-radar"
+                  ? j.name
+                  : null;
+              return (
+                <div className="row" key={j.name}>
+                  <div className="meta">
+                    <span className="primary">
+                      {JOB_LABELS[j.name] ?? j.name}
+                      <span
+                        className={`badge ${j.status === "success" ? "income" : j.status === "error" ? "expense" : "muted-badge"}`}
+                      >
+                        {j.status === "success" ? "成功" : j.status === "error" ? "失敗" : j.status}
+                      </span>
                     </span>
-                  </span>
-                  <span className="secondary">
-                    {new Date(j.ranAt).toLocaleString("zh-TW")}
-                    {j.message ? ` · ${j.message}` : ""}
-                  </span>
+                    <span className="secondary">
+                      {new Date(j.ranAt).toLocaleString("zh-TW")}
+                      {j.message ? ` · ${j.message}` : ""}
+                    </span>
+                  </div>
+                  {runnableJob && (
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      disabled={runJobNow.isPending}
+                      onClick={() => {
+                        setRunningJobName(runnableJob);
+                        runJobNow.mutate({ name: runnableJob });
+                      }}
+                    >
+                      {runningJobName === runnableJob ? "執行中…" : "立即重跑"}
+                    </button>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 

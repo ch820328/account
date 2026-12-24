@@ -1,7 +1,9 @@
 import React from "react";
 import type { BudgetItem } from "../types";
+import { resolveAnnualBudgetBaseAmounts } from "@acc/core/category-envelopes";
 import { getAccountIcon } from "./MatrixTypes";
 import { niceConfirm } from "@/lib/confirm";
+import { currencyExponent } from "@acc/money";
 
 interface MatrixRollingSectionProps {
   rollingItems: BudgetItem[];
@@ -116,7 +118,11 @@ export function MatrixRollingSection({
       </tr>
 
       {rollingItems.map((b) => {
-        const annual = Number(b.annualAmountMinor) / 100;
+        const { isForeign, annualBaseMajor: annual, spentBaseMajor: spentVal } =
+          resolveAnnualBudgetBaseAmounts(b);
+        const itemCur = (b.currency || "TWD").toUpperCase();
+        const origDivisor = 10 ** currencyExponent(itemCur);
+        const origAnnual = Number(b.annualAmountMinor) / origDivisor;
         const baseMonthly = Math.round(annual / 12);
 
         return (
@@ -225,12 +231,12 @@ export function MatrixRollingSection({
               </div>
               <div style={{ fontSize: 10, color: "#a5b4fc", fontWeight: 500 }}>
                 ${baseMonthly.toLocaleString()}/月
+                {isForeign ? ` (${itemCur} ${origAnnual.toLocaleString()}/年)` : ""}
               </div>
             </td>
 
             {/* Cumulative Actual vs Budget Variance Column */}
             {(() => {
-              const spentVal = Number(b.spentAmountMinor) / 100;
               const recordedPastMonthsCount = b.months.filter(
                 (m) => (m.month < currentMonthIdx && Number(m.actualMinor) > 0) ||
                        (m.month === currentMonthIdx && Number(m.actualMinor) > 0)

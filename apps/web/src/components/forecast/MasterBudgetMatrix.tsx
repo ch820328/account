@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { resolveAnnualBudgetBaseAmounts } from "@acc/core/category-envelopes";
+import { currencyExponent } from "@acc/money";
 import type { BudgetItem } from "./types";
 import { parseMonthsList } from "./MonthSelector";
 import { BillCycleModal } from "./BillCycleModal";
@@ -176,7 +177,7 @@ export function MasterBudgetMatrix({
         return aMonths.length - bMonths.length;
       }
       if (sortBy === "amount") {
-        return Number(b.annualAmountMinor - a.annualAmountMinor);
+        return resolveAnnualBudgetBaseAmounts(b).annualBaseMajor - resolveAnnualBudgetBaseAmounts(a).annualBaseMajor;
       }
       return a.name.localeCompare(b.name, "zh-Hant");
     });
@@ -227,9 +228,10 @@ export function MasterBudgetMatrix({
     const rate = isForeign ? (b.fxRate || 1) : 1;
     let recordedPeriodsForItem = 0;
 
+    const itemDivisor = 10 ** currencyExponent(b.currency || "TWD");
     for (const m of b.months) {
       const isTarget = mList.includes(m.month);
-      const actualVal = Math.ceil(Number(m.actualMinor) / 100);
+      const actualVal = Math.ceil(Number(m.actualMinor) / itemDivisor);
       const actualValInBase = isForeign ? Math.ceil(actualVal * rate) : actualVal;
       const isPast = m.month < currentMonthIdx;
 
@@ -265,10 +267,11 @@ export function MasterBudgetMatrix({
     const baseMonthlyInBase = Math.ceil(annualInBase / 12);
     const rate = isForeign ? (b.fxRate || 1) : 1;
 
+    const itemDivisor = 10 ** currencyExponent(b.currency || "TWD");
     for (const m of b.months) {
-      const actualVal = Math.ceil(Number(m.actualMinor) / 100);
+      const actualVal = Math.ceil(Number(m.actualMinor) / itemDivisor);
       const actualValInBase = isForeign ? Math.ceil(actualVal * rate) : actualVal;
-      const effectiveVal = Math.ceil(Number(m.effectiveMinor) / 100);
+      const effectiveVal = Math.ceil(Number(m.effectiveMinor) / itemDivisor);
       const effectiveValInBase = isForeign ? Math.ceil(effectiveVal * rate) : effectiveVal;
       const isPast = m.month < currentMonthIdx;
 

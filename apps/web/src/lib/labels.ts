@@ -1,4 +1,4 @@
-import { LIABILITY_ACCOUNT_TYPES } from "@acc/db/schema";
+import { LIABILITY_ACCOUNT_TYPES } from "@acc/db/constants";
 import {
   getAccountingMonthBounds,
   getAccountingMonthKey,

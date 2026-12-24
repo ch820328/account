@@ -113,6 +113,44 @@ export function FastTooltip() {
       restoreTracked();
     };
 
+    const handleFocusIn = (e: FocusEvent) => {
+      const el = getTooltipTarget(e.target);
+      if (!el) return;
+      if (el === trackedEl) return;
+
+      restoreTracked();
+
+      const rawTitle = el.getAttribute("title");
+      const rawData = el.getAttribute("data-fast-tooltip");
+      const text = (rawTitle ?? rawData ?? "").trim();
+      if (!text) return;
+
+      if (rawTitle !== null) {
+        el.setAttribute("data-fast-tooltip-orig", rawTitle);
+        el.removeAttribute("title");
+      }
+
+      const rect = el.getBoundingClientRect();
+      trackedEl = el;
+      lastX = rect.left + rect.width / 2;
+      lastY = rect.bottom;
+      isShowing = true;
+      setTooltip({ text, x: lastX, y: lastY });
+    };
+
+    const handleFocusOut = (e: FocusEvent) => {
+      if (!trackedEl) return;
+      const related = e.relatedTarget;
+      if (related instanceof Node && trackedEl.contains(related)) return;
+      restoreTracked();
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        restoreTracked();
+      }
+    };
+
     const handleDismiss = () => {
       restoreTracked();
     };
@@ -120,8 +158,10 @@ export function FastTooltip() {
     document.addEventListener("pointerover", handlePointerOver, true);
     document.addEventListener("pointermove", handlePointerMove, true);
     document.addEventListener("pointerout", handlePointerOut, true);
+    document.addEventListener("focusin", handleFocusIn, true);
+    document.addEventListener("focusout", handleFocusOut, true);
     document.addEventListener("pointerdown", handleDismiss, true);
-    document.addEventListener("keydown", handleDismiss, true);
+    document.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("scroll", handleDismiss, true);
     window.addEventListener("blur", handleDismiss);
 
@@ -130,8 +170,10 @@ export function FastTooltip() {
       document.removeEventListener("pointerover", handlePointerOver, true);
       document.removeEventListener("pointermove", handlePointerMove, true);
       document.removeEventListener("pointerout", handlePointerOut, true);
+      document.removeEventListener("focusin", handleFocusIn, true);
+      document.removeEventListener("focusout", handleFocusOut, true);
       document.removeEventListener("pointerdown", handleDismiss, true);
-      document.removeEventListener("keydown", handleDismiss, true);
+      document.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("scroll", handleDismiss, true);
       window.removeEventListener("blur", handleDismiss);
     };

@@ -78,40 +78,37 @@ export const verification = pgTable("verification", {
 /* Domain enums (kept as text + runtime unions for portability).       */
 /* ------------------------------------------------------------------ */
 
-export const ACCOUNT_TYPES = [
-  "cash",
-  "bank",
-  "credit",
-  "broker",
-  "wallet",
-  "loan",
-  "mortgage",
-] as const;
-export const LIABILITY_ACCOUNT_TYPES = ["credit", "loan", "mortgage"] as const;
-export const CATEGORY_KINDS = ["income", "expense"] as const;
-export const TRANSACTION_TYPES = ["income", "expense", "transfer"] as const;
-/** Recurring rules can also model scheduled transfers between accounts. */
-export const RECURRING_KINDS = ["income", "expense", "transfer"] as const;
-/** Where a transaction came from — manual entry vs an automated schedule. */
-export const TRANSACTION_SOURCES = [
-  "manual",
-  "recurring",
-  "payroll",
-  "installment",
-  "loan",
-  "rsu",
-  "csv",
-  "quick_api",
-  "reconciliation",
-] as const;
-export const RULE_MATCH_TYPES = ["contains", "regex"] as const;
-export const FREQUENCIES = ["daily", "weekly", "monthly", "yearly"] as const;
-export const PAYROLL_LINE_KINDS = ["earning", "deduction"] as const;
-export const RSU_VEST_STATUSES = ["pending", "vested", "sold"] as const;
-export const MARKETS = ["TW", "US"] as const;
-export const INSTRUMENT_TYPES = ["stock", "etf", "fund", "crypto"] as const;
-/** Personal IOU ledger entry kinds (money lent to / borrowed from a person). */
-export const LOAN_LEDGER_KINDS = ["lend", "collect", "borrow", "repay"] as const;
+import {
+  ACCOUNT_TYPES,
+  CATEGORY_KINDS,
+  FREQUENCIES,
+  INSTRUMENT_TYPES,
+  LIABILITY_ACCOUNT_TYPES,
+  LOAN_LEDGER_KINDS,
+  MARKETS,
+  PAYROLL_LINE_KINDS,
+  RECURRING_KINDS,
+  RSU_VEST_STATUSES,
+  RULE_MATCH_TYPES,
+  TRANSACTION_SOURCES,
+  TRANSACTION_TYPES,
+} from "./constants";
+
+export {
+  ACCOUNT_TYPES,
+  CATEGORY_KINDS,
+  FREQUENCIES,
+  INSTRUMENT_TYPES,
+  LIABILITY_ACCOUNT_TYPES,
+  LOAN_LEDGER_KINDS,
+  MARKETS,
+  PAYROLL_LINE_KINDS,
+  RECURRING_KINDS,
+  RSU_VEST_STATUSES,
+  RULE_MATCH_TYPES,
+  TRANSACTION_SOURCES,
+  TRANSACTION_TYPES,
+};
 
 /* ------------------------------------------------------------------ */
 /* Finance domain tables.                                              */
@@ -641,12 +638,12 @@ export const taxEstimates = pgTable(
     bonusIncomeMinor: bigint("bonus_income_minor", { mode: "bigint" }).notNull().default(sql`0`),
     stockGsuIncomeMinor: bigint("stock_gsu_income_minor", { mode: "bigint" }).notNull().default(sql`0`),
     otherIncomeMinor: bigint("other_income_minor", { mode: "bigint" }).notNull().default(sql`0`),
-    dependentsCount: integer("dependents_count").notNull().default(4),
+    dependentsCount: integer("dependents_count").notNull().default(1),
     elderlyDependentsCount: integer("elderly_dependents_count").notNull().default(0),
-    marriedFilingJointly: boolean("married_filing_jointly").notNull().default(true),
+    marriedFilingJointly: boolean("married_filing_jointly").notNull().default(false),
     spouseHasSalary: boolean("spouse_has_salary").notNull().default(false),
     spouseSalaryMinor: bigint("spouse_salary_minor", { mode: "bigint" }).notNull().default(sql`0`),
-    youngChildrenCount: integer("young_children_count").notNull().default(1),
+    youngChildrenCount: integer("young_children_count").notNull().default(0),
     autoSyncIncome: boolean("auto_sync_income").notNull().default(true),
     withheldTaxMinor: bigint("withheld_tax_minor", { mode: "bigint" }).notNull().default(sql`0`),
     calculatedTaxMinor: bigint("calculated_tax_minor", { mode: "bigint" }).notNull().default(sql`0`),

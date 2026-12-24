@@ -209,11 +209,11 @@ export function buildThreePoolSankeyModel({
     creditSchedByCat.set(scf.parentCategoryId, (creditSchedByCat.get(scf.parentCategoryId) ?? 0n) + scf.amountMinor);
   }
 
-  const hireDateStr = budgetData.hireDate ?? "2026-07-20";
-  const [hireY, hireM] = hireDateStr.split("-").map(Number);
+  const hireDateStr = budgetData.hireDate ?? null;
+  const [hireY, hireM] = hireDateStr ? hireDateStr.split("-").map(Number) : [0, 0];
   const isHireYear = Boolean(hireY && hireM && targetYear === hireY);
-  // Start rollover cleanly from August (the first full month after 7/20 hire date)
-  const rolloverStartMonth = isHireYear ? Math.min(8, targetMonth) : 1;
+  // Start rollover cleanly from the first full month after hireDate when set
+  const rolloverStartMonth = isHireYear ? Math.min(Math.min(12, hireM! + 1), targetMonth) : 1;
 
   const comp = budgetData.compensation;
   const preRaiseMonthlyNetMinor = comp?.preRaiseMonthlyNetMinor ?? budgetData.monthlyExpectedIncomeMinor ?? 0n;

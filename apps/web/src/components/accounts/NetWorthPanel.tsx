@@ -5,6 +5,7 @@ import { Amount } from "@/components/Amount";
 import { LineChart } from "@/components/Charts";
 import { Skeleton, SkeletonCard, SkeletonNetWorthPage, SkeletonTabPanel } from "@/components/Skeleton";
 import { useSession } from "@/lib/auth-client";
+import { currencyExponent } from "@acc/money";
 import { fmt, toMajor } from "@/lib/format";
 import { accountSideLabel } from "@/lib/labels";
 import { trpc } from "@/lib/trpc";
@@ -273,9 +274,13 @@ export function NetWorthPanel({ embedded = false }: { embedded?: boolean }) {
                         <span style={{ fontSize: 14 }}>{s.label}</span>
                       </div>
                       <div style={{ textAlign: "right" }}>
-                        <div style={{ fontSize: 14, fontWeight: 600 }}>{fmt(BigInt(Math.round(s.value * 100)), base)}</div>
+                        <div style={{ fontSize: 14, fontWeight: 600 }}>
+                          {fmt(BigInt(Math.round(s.value * 10 ** currencyExponent(base))), base)}
+                        </div>
                         <div className="muted" style={{ fontSize: 12 }}>
-                          {((s.value / toMajor(allocationSegments.total + allocationSegments.liabilities, base)) * 100).toFixed(1)}%
+                          {allocationSegments.total > 0n
+                            ? ((s.value / toMajor(allocationSegments.total, base)) * 100).toFixed(1)
+                            : "0.0"}%
                         </div>
                       </div>
                     </div>

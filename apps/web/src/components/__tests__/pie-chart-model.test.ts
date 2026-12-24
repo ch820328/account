@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildUnifiedGroups, toMinor, type BudgetGroupLike, type ParentCategoryGroup } from "../pie-chart-model";
+import {
+  buildUnifiedGroups,
+  computePieChartIncomeMetrics,
+  toMinor,
+  type BudgetGroupLike,
+  type ParentCategoryGroup,
+} from "../pie-chart-model";
 
 describe("pie-chart-model", () => {
   it("converts major amounts to bigint minor units respecting currency exponent", () => {
@@ -58,5 +64,37 @@ describe("pie-chart-model", () => {
     // Annual budget 120,000 - prior 10,000 - monthly budget 6,000 = 104,000
     expect(food.ownAnnualHeadroomMajor).toBe(104000);
     expect(food.annualRemainingAfterMajor).toBe(103000);
+  });
+
+  it("does not inject any hardcoded fallback salary when a month has no recorded income", () => {
+    const metrics = computePieChartIncomeMetrics({
+      incomeMinor: 0n,
+      actualIncomeMinor: 0n,
+      grandTotal: 45000,
+      divisor: 100,
+    });
+
+    expect(metrics.hasRecordedIncome).toBe(false);
+    expect(metrics.effectiveIncomeMajor).toBe(0);
+    expect(metrics.surplusMajor).toBe(-45000);
+    expect(metrics.hasSurplus).toBe(false);
+    expect(metrics.deficitMajor).toBe(45000);
+    expect(metrics.savingsRate).toBeNull();
+  });
+
+  it("computes surplus and savings rate accurately from recorded income", () => {
+    const metrics = computePieChartIncomeMetrics({
+      incomeMinor: 20000000n, // 200,000
+      actualIncomeMinor: 0n,
+      grandTotal: 80000,
+      divisor: 100,
+    });
+
+    expect(metrics.hasRecordedIncome).toBe(true);
+    expect(metrics.effectiveIncomeMajor).toBe(200000);
+    expect(metrics.surplusMajor).toBe(120000);
+    expect(metrics.hasSurplus).toBe(true);
+    expect(metrics.deficitMajor).toBe(0);
+    expect(metrics.savingsRate).toBeCloseTo(60);
   });
 });

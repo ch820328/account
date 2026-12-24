@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/lib/auth-client";
+import { ModalDialog } from "@/components/ModalDialog";
 
 interface CommandRouteItem {
   id: string;
@@ -27,7 +28,7 @@ const COMMAND_ITEMS: readonly CommandRouteItem[] = [
   { id: "accounts", label: "活存與信用卡", description: "銀行餘額、信用卡帳單與調撥", href: "/accounts", icon: "🏦", keywords: "accounts bank credit card 帳戶 銀行 信用卡" },
   { id: "lending", label: "房貸與借貸", description: "房貸本息試算與親友借貸往來", href: "/accounts?tab=lending", icon: "🏠", keywords: "lending mortgage loan 房貸 借貸" },
   { id: "networth", label: "淨值與投資持股", description: "總淨資產趨勢、持股再平衡與 DCA", href: "/accounts?tab=networth", icon: "📈", keywords: "net worth stock dca 淨值 投資 持股" },
-  { id: "reports", label: "月度對帳與年度報表", description: "月度核對編輯與全年度決算", href: "/reports", icon: "📋", keywords: "reports monthly annual 報表 對帳 年度" },
+  { id: "reports", label: "月度對帳與年度報表", description: "月度核對編輯與全年度決算", href: "/reports", icon: "📑", keywords: "reports monthly annual 報表 對帳 年度" },
   { id: "audit", label: "疑似重複查帳", description: "掃描同金額同分類與跨帳戶重複消費", href: "/reports?tab=audit", icon: "🔎", keywords: "audit duplicate 查帳 重複" },
   { id: "categories", label: "分類與自動規則", description: "大類子分類與關鍵字規則設定", href: "/categories", icon: "🏷️", keywords: "categories rules 分類 規則" },
   { id: "settings", label: "系統設定", description: "安全防護、匯出備份與 Token", href: "/settings", icon: "⚙️", keywords: "settings export token 設定" },
@@ -115,20 +116,15 @@ export function CommandPalette() {
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="快速跳轉指令列"
-      onClick={() => setOpen(false)}
-      style={{
-        position: "fixed",
-        inset: 0,
+    <ModalDialog
+      isOpen={open}
+      onClose={() => setOpen(false)}
+      ariaLabel="快速跳轉指令列"
+      initialFocusRef={inputRef}
+      backdropStyle={{
         zIndex: 1200,
-        background: "rgba(4, 8, 15, 0.72)",
-        backdropFilter: "blur(6px)",
-        display: "flex",
+        backgroundColor: "rgba(4, 8, 15, 0.72)",
         alignItems: "flex-start",
-        justifyContent: "center",
         padding: "min(14vh, 110px) 16px 24px",
       }}
     >
@@ -240,6 +236,6 @@ export function CommandPalette() {
           )}
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

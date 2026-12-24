@@ -44,6 +44,31 @@ export function isOtherCategory(name: string): boolean {
 }
 
 /**
+ * Match a cleaned category name to a canonical expense pillar without single-char
+ * false positives (e.g. "住院醫療" must NOT match single-char "住", "零食" must NOT match "食").
+ */
+function matchExpensePillar(clean: string): ExpensePillarDef | undefined {
+  // Pass 1: exact match against any pillar key
+  for (const p of EXPENSE_PILLARS) {
+    if (clean === p.key) return p;
+  }
+  // Pass 2: multi-character pillar keys (length >= 2) allow substring matching
+  for (const p of EXPENSE_PILLARS) {
+    if (p.key === "其他") continue;
+    if (p.key.length >= 2 && clean.includes(p.key)) return p;
+  }
+  // Pass 3: single-character pillars match only when separated as a leading token (e.g. "食 (餐飲)", "住·房租")
+  for (const p of EXPENSE_PILLARS) {
+    if (p.key.length === 1) {
+      if (clean.startsWith(`${p.key} `) || clean.startsWith(`${p.key}（`) || clean.startsWith(`${p.key}(`) || clean.startsWith(`${p.key}·`) || clean.startsWith(`${p.key}/`)) {
+        return p;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
  * Canonical sort index for top-level expense pillars.
  * Known pillars sort first (0..10), custom user categories sort at 500,
  * and "其他" always sorts last at 900.
@@ -51,20 +76,17 @@ export function isOtherCategory(name: string): boolean {
 export function getPillarSortIndex(name: string): number {
   const clean = stripCategoryIcon(name);
   if (isOtherCategory(clean)) return 900;
-  for (const p of EXPENSE_PILLARS) {
-    if (p.key === "其他") continue;
-    if (clean === p.key || clean.includes(p.key)) return p.sortIndex;
-  }
+  const matched = matchExpensePillar(clean);
+  if (matched && matched.key !== "其他") return matched.sortIndex;
   return 500;
 }
 
 /** Canonical display color for an expense pillar name. */
 export function getPillarColor(name: string): string {
   const clean = stripCategoryIcon(name);
-  for (const p of EXPENSE_PILLARS) {
-    if (clean === p.key || clean.includes(p.key)) return p.color;
-  }
-  return "#94a3b8";
+  if (isOtherCategory(clean)) return PILLAR_COLORS["其他"] ?? "#64748b";
+  const matched = matchExpensePillar(clean);
+  return matched ? matched.color : "#94a3b8";
 }
 
 /**
@@ -103,6 +125,22 @@ export function parseTargetMonths(
 
 /** Format a Date or ISO string as local "YYYY-MM-DD" without UTC date shifting. */
 export function formatLocalDateIso(d: Date | string): string {
+  if (typeof d === "string") {
+    const trimmed = d.trim();
+    // Pure YYYY-MM-DD strings must NOT be passed directly to `new Date(str)`,
+    // which parses as UTC midnight and shifts backward 1 day in negative UTC offsets.
+    const dateOnlyMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnlyMatch) {
+      const y = Number(dateOnlyMatch[1]);
+      const m = Number(dateOnlyMatch[2]);
+      const day = Number(dateOnlyMatch[3]);
+      const probe = new Date(y, m - 1, day);
+      if (probe.getFullYear() === y && probe.getMonth() === m - 1 && probe.getDate() === day) {
+        return trimmed;
+      }
+      return "";
+    }
+  }
   const dt = typeof d === "string" ? new Date(d) : d;
   if (Number.isNaN(dt.getTime())) return "";
   const y = dt.getFullYear();

@@ -9,6 +9,7 @@ import { currencyExponent } from "@acc/money";
 import {
   toMinor,
   buildUnifiedGroups,
+  computePieChartIncomeMetrics,
   type SubCategoryItem,
   type ParentCategoryGroup,
   type HierarchyPieChartProps,
@@ -80,28 +81,23 @@ export function HierarchyPieChart({
     return groups.reduce((s, g) => s + g.budgetMajor, 0);
   }, [budgetsQuery.data?.totalBudgetMinor, divisor, groups]);
 
-  const rawIncomeMinor =
-    incomeMinor && incomeMinor > 0n
-      ? incomeMinor
-      : actualIncomeMinor && actualIncomeMinor > 0n
-      ? actualIncomeMinor
-      : 0n;
-
-  const effectiveIncomeMajor = useMemo(() => {
-    if (rawIncomeMinor > 0n) {
-      return Number(rawIncomeMinor) / divisor;
-    }
-    if (currency === "TWD" && grandTotal > 0) {
-      return 170200;
-    }
-    return grandTotal;
-  }, [rawIncomeMinor, divisor, currency, grandTotal]);
-
-  const isFallbackIncome = rawIncomeMinor === 0n && currency === "TWD" && grandTotal > 0;
-  const surplusMajor = effectiveIncomeMajor - grandTotal;
-  const hasSurplus = surplusMajor > 0;
-  const deficitMajor = surplusMajor < 0 ? Math.abs(surplusMajor) : 0;
-  const savingsRate = effectiveIncomeMajor > 0 ? (surplusMajor / effectiveIncomeMajor) * 100 : 0;
+  const {
+    hasRecordedIncome,
+    effectiveIncomeMajor,
+    surplusMajor,
+    hasSurplus,
+    deficitMajor,
+    savingsRate,
+  } = useMemo(
+    () =>
+      computePieChartIncomeMetrics({
+        incomeMinor,
+        actualIncomeMinor,
+        grandTotal,
+        divisor,
+      }),
+    [incomeMinor, actualIncomeMinor, grandTotal, divisor],
+  );
   const budgetUsagePct = totalBudgetMajor > 0 ? (grandTotal / totalBudgetMajor) * 100 : 0;
 
   const toggleExpand = (pName: string) => {
@@ -458,7 +454,7 @@ export function HierarchyPieChart({
           budgetUsagePct={budgetUsagePct}
           surplusMajor={surplusMajor}
           hasSurplus={hasSurplus}
-          isFallbackIncome={isFallbackIncome}
+          hasRecordedIncome={hasRecordedIncome}
           savingsRate={savingsRate}
           centerTitle={centerTitle}
           subtitle={subtitle}
@@ -620,7 +616,9 @@ export function HierarchyPieChart({
                       pct: effectiveIncomeMajor > 0 ? (plannedSurplusMajor / effectiveIncomeMajor) * 100 : 0,
                       subtitle: useBudgetSplit
                         ? `已被非預期支出動用 ${fmt(toMinor(unexpectedSpentMajor, currency), currency)} · 淨剩餘 ${fmt(toMinor(Math.max(0, netFreeSurplusMajor), currency), currency)}`
-                        : `儲蓄率 ${savingsRate.toFixed(1)}%`,
+                        : savingsRate !== null
+                        ? `儲蓄率 ${savingsRate.toFixed(1)}%`
+                        : "尚無收入紀錄",
                       x: (col0X + col1X) / 2,
                       y: surNodeY + surNodeH / 2,
                     });
@@ -906,7 +904,7 @@ export function HierarchyPieChart({
                 setHoveredGroupIdx(null);
                 setHoveredSubKey(null);
                 setHoveredFlow({
-                  title: isFallbackIncome ? "常態實領月薪 (Net Pay)" : "當月實領收入 (Net Pay)",
+                  title: hasRecordedIncome ? "當月實領收入 (Net Pay)" : "當月實領收入 (尚無紀錄)",
                   amountMajor: effectiveIncomeMajor,
                   x: col0X + nodeW + 40,
                   y: incomeNodeY + incomeNodeH / 2,
@@ -1047,7 +1045,7 @@ export function HierarchyPieChart({
                       ? effectiveIncomeMajor > 0
                         ? (plannedSurplusMajor / effectiveIncomeMajor) * 100
                         : 0
-                      : savingsRate,
+                      : savingsRate ?? 0,
                     subtitle: useBudgetSplit
                       ? `非預期花費 −${fmt(toMinor(unexpectedSpentMajor, currency), currency)} → 淨剩餘 ${fmt(toMinor(netFreeSurplusMajor, currency), currency)}`
                       : undefined,

@@ -10,7 +10,7 @@ import {
   transactions,
 } from "@acc/db";
 import { convert, fromDecimal, money, multiply } from "@acc/money";
-import { and, desc, eq, gte, inArray, isNull, lte, ne } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNull, lte, ne } from "drizzle-orm";
 import { getAccountBalances } from "./balances";
 import { getBaseCurrency } from "./currency";
 import {
@@ -30,8 +30,10 @@ export interface NetWorthBreakdown {
   liabilitiesMinor: bigint;
   cashAndBankMinor: bigint;
   investmentsMinor: bigint;
-  /** Personal lending ledger, when included in net worth (else 0). */
+  /** Personal lending + unsettled reimbursable AR (assets). */
   receivableMinor: bigint;
+  /** Unsettled reimbursable expenses (代墊款應收帳款 AR) folded into receivableMinor & assetsMinor. */
+  reimbursableArMinor: bigint;
   payableMinor: bigint;
   accounts: {
     accountId: string;
@@ -301,6 +303,32 @@ export async function computeNetWorth(
     liabilitiesMinor += payableMinor;
   }
 
+  // Fold unsettled reimbursable expenses (代墊款應收帳款 AR) into Assets so Balance Sheet & P&L reconcile (T5-4).
+  const unsettledReimbursables = await db
+    .select({
+      reimbursableMinor: transactions.reimbursableMinor,
+      currency: transactions.currency,
+      fxRateToBase: transactions.fxRateToBase,
+    })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        eq(transactions.type, "expense"),
+        gt(transactions.reimbursableMinor, 0n),
+        isNull(transactions.reimbursedAt),
+        isNull(transactions.deletedAt),
+      ),
+    );
+  let reimbursableArMinor = 0n;
+  for (const r of unsettledReimbursables) {
+    if (r.reimbursableMinor && r.reimbursableMinor > 0n) {
+      reimbursableArMinor += toBaseMinor(r.reimbursableMinor, r.currency, base, rates, r.fxRateToBase);
+    }
+  }
+  receivableMinor += reimbursableArMinor;
+  assetsMinor += reimbursableArMinor;
+
   const paydayDay = await getUserPaydayDay(db, userId);
   const startOfMonth = getAccountingMonthBounds(getAccountingMonthKey(new Date(), paydayDay), paydayDay).start;
 
@@ -359,6 +387,7 @@ export async function computeNetWorth(
     cashAndBankMinor,
     investmentsMinor,
     receivableMinor,
+    reimbursableArMinor,
     payableMinor,
     accounts: accountRows,
     holdings: holdingsOut,

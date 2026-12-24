@@ -1,8 +1,9 @@
 "use client";
 
 import { CategoryOptions } from "@/components/CategoryOptions";
-import { fmt } from "@/lib/format";
+import { fmt, minorToDecimalInput } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
+import { currencyExponent } from "@acc/money";
 import { useEffect, useState } from "react";
 
 interface SplitLineDraft {
@@ -47,7 +48,7 @@ export function SplitAndTagModal({
         setLines(
           splitsQuery.data.splits.map((s) => ({
             categoryId: s.categoryId ?? "",
-            amount: String(Number(s.amountMinor) / 100),
+            amount: minorToDecimalInput(s.amountMinor, currency),
             note: s.note ?? "",
           })),
         );
@@ -69,9 +70,11 @@ export function SplitAndTagModal({
   const saveTags = trpc.tags.setForTransaction.useMutation();
   const saveSplits = trpc.transactions.setSplits.useMutation();
 
-  const totalMajor = Number(amountMinor) / 100;
+  const exp = currencyExponent(currency);
+  const divisor = 10 ** exp;
+  const totalMajor = Number(amountMinor) / divisor;
   const splitSum = lines.reduce((s, l) => s + (parseFloat(l.amount) || 0), 0);
-  const remaining = Math.round((totalMajor - splitSum) * 100) / 100;
+  const remaining = Math.round((totalMajor - splitSum) * divisor) / divisor;
 
   async function handleSaveAll() {
     setErr(null);

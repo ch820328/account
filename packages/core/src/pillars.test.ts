@@ -54,8 +54,17 @@ describe("pillars & shared domain helpers", () => {
     expect(parseTargetMonths(null, { fallbackAllMonths: true })).toHaveLength(12);
   });
 
-  it("formats local ISO dates cleanly", () => {
+  it("does not misclassify compound names like 住院醫療 or 零食 as single-char pillars", () => {
+    expect(getPillarSortIndex("住院醫療")).toBe(500);
+    expect(getPillarColor("住院醫療")).toBe("#94a3b8");
+    expect(getPillarSortIndex("零食點心")).toBe(500);
+    expect(getPillarSortIndex("食 (外食)")).toBe(0);
+  });
+
+  it("formats local ISO dates cleanly without shifting pure YYYY-MM-DD strings", () => {
     expect(formatLocalDateIso(new Date(2026, 8, 5))).toBe("2026-09-05");
+    expect(formatLocalDateIso("2026-09-05")).toBe("2026-09-05");
+    expect(formatLocalDateIso("2026-02-31")).toBe("");
     expect(formatLocalDateIso("invalid-date")).toBe("");
   });
 

@@ -321,14 +321,14 @@ export function SkeletonDashboard() {
   );
 }
 
-/** Budgets (/budgets) skeleton: header + 6 KPI strip + 6-tab bar + panel area. */
+/** Budgets (/budgets) skeleton: header + 5 KPI strip + 5-tab bar + panel area. */
 export function SkeletonBudgetsPage() {
   return (
     <div className="container" style={{ maxWidth: 1480, paddingBottom: 60 }}>
       <SkeletonPageHeader rightWidth={190} />
-      <SkeletonStatGrid count={6} minWidth={195} />
+      <SkeletonStatGrid count={5} minWidth={195} />
 
-      {/* 6 Annual Tabs */}
+      {/* 5 Annual Tabs */}
       <div
         style={{
           display: "grid",
@@ -337,7 +337,7 @@ export function SkeletonBudgetsPage() {
           marginBottom: 18,
         }}
       >
-        {Array.from({ length: 6 }).map((_, i) => (
+        {Array.from({ length: 5 }).map((_, i) => (
           <Skeleton key={i} width="100%" height={42} radius={9} />
         ))}
       </div>
@@ -353,7 +353,7 @@ export function SkeletonPayrollPage() {
     <div className="container" style={{ maxWidth: 1400, paddingBottom: 60 }}>
       <SkeletonPageHeader rightWidth={150} />
 
-      {/* 2-Zone Google SWE Compensation Rules Panel */}
+      {/* 2-Zone Compensation Rules Panel */}
       <div
         className="ff3-card"
         style={{

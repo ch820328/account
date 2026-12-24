@@ -436,7 +436,16 @@ export default function EinvoicesPage() {
                 }}
               >
                 <div
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={isExpanded}
                   onClick={() => setExpandedId(isExpanded ? null : inv.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setExpandedId(isExpanded ? null : inv.id);
+                    }
+                  }}
                   style={{
                     display: "flex",
                     justifyContent: "space-between",

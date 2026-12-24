@@ -9,6 +9,7 @@ import { offsetMonthKey, todayAccountingYearMonth, todayIso } from "@/lib/labels
 import { trpc } from "@/lib/trpc";
 import { useSearchParams } from "next/navigation";
 import { fmt } from "@/lib/format";
+import { convertToBaseMinor } from "@/components/dashboard/credit-summary";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { CreditTransactionGroupedList } from "@/components/CreditTransactionGroupedList";
@@ -98,6 +99,14 @@ function TransactionsInner() {
   const currentAcctMonth = useMemo(() => todayAccountingYearMonth(paydayDay), [paydayDay]);
   const tagsQuery = trpc.tags.list.useQuery(undefined, { enabled: ready });
   const upcoming = trpc.transactions.upcoming.useQuery(undefined, { enabled: ready });
+  const fxRatesQuery = trpc.accounts.activeFxRates.useQuery(undefined, { enabled: ready, staleTime: 5 * 60_000 });
+  const fxRatesMap = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of fxRatesQuery.data?.rates ?? []) {
+      m.set(r.currency.toUpperCase(), r.rate);
+    }
+    return m;
+  }, [fxRatesQuery.data?.rates]);
   const utils = trpc.useUtils();
 
   const allAccounts = useMemo(() => accounts.data ?? [], [accounts.data]);
@@ -147,7 +156,7 @@ function TransactionsInner() {
   // Query 2: Split view - Left Panel (General Expenses) - Show all without pagination
   const generalFilters = useMemo(
     () => ({
-      limit: 1000,
+      limit: 5000,
       type: "expense" as const,
       accountIds: generalAccountId ? [generalAccountId] : undefined,
       excludeAccountTypes: generalAccountId ? undefined : (["credit"] as Array<"credit">),
@@ -173,7 +182,7 @@ function TransactionsInner() {
   // Query 3: Split view - Right Panel (Credit Card Expenses) - Show all without pagination
   const creditFilters = useMemo(
     () => ({
-      limit: 1000,
+      limit: 5000,
       accountIds: creditCardId ? [creditCardId] : undefined,
       accountTypes: creditCardId ? undefined : (["credit"] as Array<"credit">),
       categoryId: categoryId || undefined,
@@ -190,7 +199,7 @@ function TransactionsInner() {
   // Query 4: All credit cards expenses & refunds across the month (for grand total 加總 and per-card amounts)
   const allCreditList = trpc.transactions.list.useQuery(
     {
-      limit: 1000,
+      limit: 5000,
       accountTypes: ["credit"],
       categoryId: categoryId || undefined,
       month: month || undefined,
@@ -225,71 +234,78 @@ function TransactionsInner() {
     });
   }, [upcoming.data, creditAccounts, month]);
 
-  // Selected card net expense calculations (charges minus refunds)
-  const actualCreditExpenseMinor = useMemo(() => {
-    if (!creditList.data?.items) return 0n;
-    return creditList.data.items.reduce((acc, t) => {
-      if (t.type === "expense") return acc + BigInt(t.amountMinor);
-      if (t.type === "income") return acc - BigInt(t.amountMinor);
-      return acc;
-    }, 0n);
-  }, [creditList.data?.items]);
-
-  const upcomingCreditExpenseMinor = useMemo(() => {
-    return creditUpcoming.reduce((acc, u) => {
-      if (!u.paid && u.kind === "expense") {
-        return acc + BigInt(u.amountMinor);
-      }
-      return acc;
-    }, 0n);
-  }, [creditUpcoming]);
-
-  const totalCreditExposureMinor = actualCreditExpenseMinor + upcomingCreditExpenseMinor;
-
-  // Grand total calculations for ALL credit cards (信用卡淨支出加總，自動扣除退刷)
-  const allCardsActualExpenseMinor = useMemo(() => {
-    if (!allCreditList.data?.items) return 0n;
-    return allCreditList.data.items.reduce((acc, t) => {
-      if (t.type === "expense") return acc + BigInt(t.amountMinor);
-      if (t.type === "income") return acc - BigInt(t.amountMinor);
-      return acc;
-    }, 0n);
-  }, [allCreditList.data?.items]);
-
-  const allCardsUpcomingExpenseMinor = useMemo(() => {
-    return allCreditUpcoming.reduce((acc, u) => {
-      if (!u.paid && u.kind === "expense") {
-        return acc + BigInt(u.amountMinor);
-      }
-      return acc;
-    }, 0n);
-  }, [allCreditUpcoming]);
-
-  const allCardsTotalExposureMinor = allCardsActualExpenseMinor + allCardsUpcomingExpenseMinor;
-
-  // Map of cardId -> net actual expense (charges minus refunds)
-  const cardTotalsMap = useMemo(() => {
-    const map: Record<string, bigint> = {};
-    if (allCreditList.data?.items) {
-      for (const t of allCreditList.data.items) {
-        if (!t.accountId) continue;
-        if (t.type === "expense") {
-          map[t.accountId] = (map[t.accountId] || 0n) + BigInt(t.amountMinor);
-        } else if (t.type === "income") {
-          map[t.accountId] = (map[t.accountId] || 0n) - BigInt(t.amountMinor);
-        }
-      }
-    }
-    return map;
-  }, [allCreditList.data?.items]);
-
   const creditCurrency = useMemo(() => {
     if (creditCardId) {
       const card = creditAccounts.find((c) => c.id === creditCardId);
       if (card?.currency) return card.currency;
     }
-    return creditList.data?.items?.[0]?.currency || "TWD";
-  }, [creditCardId, creditAccounts, creditList.data?.items]);
+    return fxRatesQuery.data?.base || "TWD";
+  }, [creditCardId, creditAccounts, fxRatesQuery.data?.base]);
+
+  // Selected card net expense calculations (convert cross-currency minor units into creditCurrency — T3-4)
+  const actualCreditExpenseMinor = useMemo(() => {
+    if (!creditList.data?.items) return 0n;
+    return creditList.data.items.reduce((acc, t) => {
+      const amt = convertToBaseMinor(t.amountMinor, t.currency, creditCurrency, fxRatesMap);
+      if (t.type === "expense") return acc + amt;
+      if (t.type === "income") return acc - amt;
+      return acc;
+    }, 0n);
+  }, [creditList.data?.items, creditCurrency, fxRatesMap]);
+
+  const upcomingCreditExpenseMinor = useMemo(() => {
+    return creditUpcoming.reduce((acc, u) => {
+      if (!u.paid && u.kind === "expense") {
+        return acc + convertToBaseMinor(u.amountMinor, u.currency, creditCurrency, fxRatesMap);
+      }
+      return acc;
+    }, 0n);
+  }, [creditUpcoming, creditCurrency, fxRatesMap]);
+
+  const totalCreditExposureMinor = actualCreditExpenseMinor + upcomingCreditExpenseMinor;
+
+  const baseCurrency = fxRatesQuery.data?.base || "TWD";
+
+  // Grand total calculations for ALL credit cards converted to baseCurrency (never blindly sum raw minor units)
+  const allCardsActualExpenseMinor = useMemo(() => {
+    if (!allCreditList.data?.items) return 0n;
+    return allCreditList.data.items.reduce((acc, t) => {
+      const amt = convertToBaseMinor(t.amountMinor, t.currency, baseCurrency, fxRatesMap);
+      if (t.type === "expense") return acc + amt;
+      if (t.type === "income") return acc - amt;
+      return acc;
+    }, 0n);
+  }, [allCreditList.data?.items, baseCurrency, fxRatesMap]);
+
+  const allCardsUpcomingExpenseMinor = useMemo(() => {
+    return allCreditUpcoming.reduce((acc, u) => {
+      if (!u.paid && u.kind === "expense") {
+        return acc + convertToBaseMinor(u.amountMinor, u.currency, baseCurrency, fxRatesMap);
+      }
+      return acc;
+    }, 0n);
+  }, [allCreditUpcoming, baseCurrency, fxRatesMap]);
+
+  const allCardsTotalExposureMinor = allCardsActualExpenseMinor + allCardsUpcomingExpenseMinor;
+
+  // Map of cardId -> net actual expense converted to card's currency (charges minus refunds)
+  const cardTotalsMap = useMemo(() => {
+    const cardCurrencyById = new Map(creditAccounts.map((c) => [c.id, c.currency || baseCurrency]));
+    const map: Record<string, bigint> = {};
+    if (allCreditList.data?.items) {
+      for (const t of allCreditList.data.items) {
+        if (!t.accountId) continue;
+        const targetCur = cardCurrencyById.get(t.accountId) || baseCurrency;
+        const amt = convertToBaseMinor(t.amountMinor, t.currency, targetCur, fxRatesMap);
+        if (t.type === "expense") {
+          map[t.accountId] = (map[t.accountId] || 0n) + amt;
+        } else if (t.type === "income") {
+          map[t.accountId] = (map[t.accountId] || 0n) - amt;
+        }
+      }
+    }
+    return map;
+  }, [allCreditList.data?.items, creditAccounts, baseCurrency, fxRatesMap]);
 
   const monthOptions = useMemo(() => {
     const options: { value: string; label: string }[] = [];
@@ -340,7 +356,7 @@ function TransactionsInner() {
           }}
         >
           <div>
-            <h2 style={{ margin: "0 0 4px" }}>交易紀錄</h2>
+            <h1 style={{ margin: "0 0 4px" }}>交易紀錄</h1>
             <p className="muted" style={{ margin: 0 }}>
               左右雙欄對帳模式：左側掌握一般日常支出，右側隨時切換信用卡請款明細。
             </p>

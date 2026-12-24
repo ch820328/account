@@ -4,12 +4,22 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { trpc } from "@/lib/trpc";
 import { fmt } from "@/lib/format";
+import { currencyExponent } from "@acc/money";
 import { Amount } from "@/components/Amount";
 import { CategoryOptions } from "@/components/CategoryOptions";
 import { CategoryPickerModal } from "@/components/CategoryPickerModal";
 import { EditTransactionModal, type EditableTransaction } from "@/components/credit/EditCreditTransactionModal";
 import { partitionRefundedCreditPairs } from "@/lib/credit-refunds";
 import { accountingMonthForIso } from "@/lib/labels";
+import {
+  detectFinalInstallments,
+  summarizeCreditTransactionsByCard,
+} from "./credit-summary";
+
+function getCurrentYearMonth(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
 
 export interface UpcomingBillItem {
   date: string;
@@ -94,7 +104,7 @@ export function DashboardStatDetailModal({
   isOpen,
   onClose,
   initialType = "actual_expense",
-  selectedMonth = "2026-09",
+  selectedMonth = getCurrentYearMonth(),
   baseCurrency = "TWD",
   actualExpenseMinor,
   expectedExpenseMinor,
@@ -163,7 +173,7 @@ export function DashboardStatDetailModal({
   const expensesQuery = trpc.transactions.list.useQuery(
     {
       month: selectedMonth,
-      limit: 500,
+      limit: 5000,
     },
     { enabled: isOpen && (activeTab === "actual_expense" || activeTab === "credit" || activeTab === "unscheduled_expense") }
   );
@@ -194,9 +204,9 @@ export function DashboardStatDetailModal({
   });
 
   // Query pending monthly budget items
-  const selectedParts = (selectedMonth || "2026-09").split("-");
+  const selectedParts = (selectedMonth || getCurrentYearMonth()).split("-");
   const currentYearNum = Number(selectedParts[0]) || undefined;
-  const currentMonthNum = Number(selectedParts[1] || 9);
+  const currentMonthNum = Number(selectedParts[1]) || new Date().getMonth() + 1;
   const pendingBudgetsQuery = trpc.annualBudgets.pendingMonthlyItems.useQuery(
     { year: currentYearNum, month: currentMonthNum },
     { enabled: isOpen && activeTab === "expected_expense" }
@@ -222,6 +232,24 @@ export function DashboardStatDetailModal({
     const list = expensesQuery.data?.items ?? [];
     return partitionRefundedCreditPairs(list);
   }, [expensesQuery.data?.items]);
+
+  // All active credit card expense items for the selected month (unaffected by search filter)
+  const allCreditItems = useMemo(() => {
+    const list = expensesQuery.data?.items ?? [];
+    return list.filter(
+      (t) => t.type === "expense" && !refundedExpenseIds.has(t.id) && t.accountType === "credit",
+    );
+  }, [expensesQuery.data?.items, refundedExpenseIds]);
+
+  const creditCardSummaries = useMemo(
+    () => summarizeCreditTransactionsByCard(allCreditItems, baseCurrency, fxRatesMap),
+    [allCreditItems, baseCurrency, fxRatesMap],
+  );
+
+  const finalInstallmentsSummary = useMemo(
+    () => detectFinalInstallments(allCreditItems, baseCurrency, fxRatesMap),
+    [allCreditItems, baseCurrency, fxRatesMap],
+  );
 
   // Filtered active expense items (excluding refunded credit card charge pairs)
   const expenseItems = useMemo(() => {
@@ -1287,38 +1315,100 @@ export function DashboardStatDetailModal({
           {/* TAB 4: CREDIT (信用卡全卡帳單與分期負擔) */}
           {activeTab === "credit" && (
             <div>
-              {/* Card Summary Boxes */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12, marginBottom: 16 }}>
-                <div style={{ padding: "14px 18px", borderRadius: 10, background: "rgba(99, 102, 241, 0.12)", border: "1px solid rgba(99, 102, 241, 0.25)" }}>
-                  <div style={{ fontSize: 12, color: "#c7d2fe" }}><span style={{ color: "#818cf8" }}>●</span> 中國信託商業銀行</div>
-                  <div style={{ fontSize: 22, fontWeight: 800, color: "#818cf8", fontFamily: "monospace", margin: "4px 0" }}>
-                    $ 77,036
-                  </div>
-                  <div style={{ fontSize: 11, color: "var(--muted)" }}>
-                    含日立冰箱 $8,083、綜所稅 $8,305、書桌 $3,174 等
-                  </div>
+              {/* Dynamic Card Summary Boxes */}
+              {expensesQuery.isLoading ? (
+                <div style={{ padding: 16, color: "var(--muted)", marginBottom: 16 }}>載入信用卡消費明細中...</div>
+              ) : creditCardSummaries.length > 0 ? (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12, marginBottom: 16 }}>
+                  {creditCardSummaries.map((card, idx) => {
+                    const palette =
+                      idx % 2 === 0
+                        ? {
+                            bg: "rgba(99, 102, 241, 0.12)",
+                            border: "1px solid rgba(99, 102, 241, 0.25)",
+                            title: "#c7d2fe",
+                            accent: "#818cf8",
+                          }
+                        : {
+                            bg: "rgba(59, 130, 246, 0.12)",
+                            border: "1px solid rgba(59, 130, 246, 0.25)",
+                            title: "#bfdbfe",
+                            accent: "#60a5fa",
+                          };
+                    return (
+                      <div
+                        key={card.key}
+                        style={{
+                          padding: "14px 18px",
+                          borderRadius: 10,
+                          background: palette.bg,
+                          border: palette.border,
+                        }}
+                      >
+                        <div style={{ fontSize: 12, color: palette.title, display: "flex", justifyContent: "space-between", gap: 8 }}>
+                          <span>
+                            <span style={{ color: palette.accent }}>●</span> {card.accountName}
+                          </span>
+                          <span style={{ opacity: 0.8 }}>{card.count} 筆</span>
+                        </div>
+                        <div style={{ fontSize: 22, fontWeight: 800, color: palette.accent, fontFamily: "monospace", margin: "4px 0" }}>
+                          {fmt(card.totalBaseMinor, baseCurrency)}
+                        </div>
+                        {card.topItems.length > 0 && (
+                          <div
+                            style={{
+                              fontSize: 11,
+                              color: "var(--muted)",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                            title={card.topItems.map((item) => `${item.label} ${fmt(item.baseMinor, baseCurrency)}`).join("、")}
+                          >
+                            主要項目：
+                            {card.topItems.map((item) => `${item.label} ${fmt(item.baseMinor, baseCurrency)}`).join("、")}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
+              ) : (
+                <div
+                  style={{
+                    padding: "14px 18px",
+                    borderRadius: 10,
+                    background: "rgba(255, 255, 255, 0.03)",
+                    border: "1px solid rgba(255, 255, 255, 0.08)",
+                    color: "var(--muted)",
+                    fontSize: 13,
+                    marginBottom: 16,
+                  }}
+                >
+                  {selectedMonth} 尚無信用卡消費紀錄。
+                </div>
+              )}
 
-                <div style={{ padding: "14px 18px", borderRadius: 10, background: "rgba(59, 130, 246, 0.12)", border: "1px solid rgba(59, 130, 246, 0.25)" }}>
-                  <div style={{ fontSize: 12, color: "#bfdbfe" }}><span style={{ color: "#60a5fa" }}>●</span> 台北富邦商業銀行</div>
-                  <div style={{ fontSize: 22, fontWeight: 800, color: "#60a5fa", fontFamily: "monospace", margin: "4px 0" }}>
-                    $ 30,354
-                  </div>
-                  <div style={{ fontSize: 11, color: "var(--muted)" }}>
-                    富邦人壽保費 $29,067 + 電話費 $1,287
+              {/* Dynamic Installment Payoff Alert Box */}
+              {finalInstallmentsSummary.items.length > 0 && (
+                <div style={{ padding: "12px 16px", borderRadius: 8, background: "rgba(16, 185, 129, 0.1)", border: "1px solid rgba(16, 185, 129, 0.25)", marginBottom: 16, display: "flex", alignItems: "center", gap: 10 }}>
+                  <span style={{ color: "#10b981", fontSize: 14 }}>●</span>
+                  <div style={{ fontSize: 12, color: "var(--fg)", lineHeight: 1.5 }}>
+                    <strong>
+                      好消息：{selectedMonth} 有 {finalInstallmentsSummary.items.length} 筆分期付款迎來最後一期！
+                    </strong>
+                    <br />
+                    {finalInstallmentsSummary.items
+                      .map((item) => `${item.label} (${fmt(item.baseMinor, baseCurrency)}, ${item.progressText})`)
+                      .join("、")}
+                    {" 於本期結清，"}
+                    <strong>
+                      下個月起固定信用卡負擔預計可減輕 {fmt(finalInstallmentsSummary.totalBaseMinor, baseCurrency)}
+                    </strong>
+                    。
                   </div>
                 </div>
-              </div>
-
-              {/* Installment Payoff Alert Box */}
-              <div style={{ padding: "12px 16px", borderRadius: 8, background: "rgba(16, 185, 129, 0.1)", border: "1px solid rgba(16, 185, 129, 0.25)", marginBottom: 16, display: "flex", alignItems: "center", gap: 10 }}>
-                <span style={{ color: "#10b981", fontSize: 14 }}>●</span>
-                <div style={{ fontSize: 12, color: "var(--fg)", lineHeight: 1.5 }}>
-                  <strong>好消息：9 月份有多筆分期付款迎來最後一期（06/06 結清）！</strong>
-                  <br />
-                  日立冰箱 ($8,083)、升降書桌 ($3,174)、今網寬頻 ($1,483) 於本期全數結清，<strong>下個月（10 月）起固定信用卡負擔將直接減輕 $12,740</strong>！
-                </div>
-              </div>
+              )}
 
               {/* Transactions List Filter */}
               <div style={{ marginBottom: 12 }}>
@@ -1390,9 +1480,12 @@ export function DashboardStatDetailModal({
                 </div>
 
                 <div style={{ marginTop: 16, fontSize: 12, color: "var(--muted)", lineHeight: 1.6 }}>
-                  • <strong>目前已實現淨額（收 - 支）</strong>：<span style={{ color: "#ef4444", fontWeight: 700 }}>{fmt(actualNetChange, baseCurrency)}</span>
+                  • <strong>目前已實現淨額（收 - 支）</strong>：<span style={{ color: actualNetChange >= 0n ? "#34d399" : "#ef4444", fontWeight: 700 }}>{fmt(actualNetChange, baseCurrency)}</span>
                   <br />
-                  • 說明：由於 9 月份薪資預計於 9/25 發薪日入帳，在尚未到帳前，系統暫時反映已支出開銷之淨變動；待 9/25 薪資入帳後，全月實現淨額將迅速回升轉為正盈餘！
+                  • 說明：{currentMonthNum} 月份發薪日設定為每月 {paydayDay} 號；
+                  {expectedIncomeMinor > 0n
+                    ? `尚有 ${fmt(expectedIncomeMinor, baseCurrency)} 預期收入待入帳，入帳後實現淨額將隨之更新。`
+                    : "已計入本月已實現與預期收支項目。"}
                 </div>
               </div>
             </div>
@@ -1683,7 +1776,8 @@ function TransactionListTable({
               {isForeign && (() => {
                 const rate = fxRates?.get(t.currency.toUpperCase());
                 if (!rate) return null;
-                const twdVal = Math.round((Number(t.amountMinor) / 100) * rate);
+                const exp = currencyExponent(t.currency);
+                const twdVal = Math.round((Number(t.amountMinor) / 10 ** exp) * rate);
                 return (
                   <div style={{ fontSize: 11, color: "var(--muted)", fontFamily: "monospace", marginTop: 2 }}>
                     ≈ NT$ {twdVal.toLocaleString()}

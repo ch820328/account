@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./schema": "./src/schema.ts",
+    "./constants": "./src/constants.ts",
     "./env": "./src/repo-root.ts"
   },
   "scripts": {

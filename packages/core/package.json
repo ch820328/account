@@ -17,7 +17,8 @@
     "./loan-math": "./src/loan-math.ts",
     "./einvoice": "./src/einvoice.ts",
     "./stress-test": "./src/stress-test.ts",
-    "./rules-and-export": "./src/rules-and-export.ts"
+    "./rules-and-export": "./src/rules-and-export.ts",
+    "./accounting-ledger": "./src/accounting-ledger.ts"
   },
   "scripts": {
     "test": "vitest run",

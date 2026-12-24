@@ -1,5 +1,16 @@
 import { apiTokens, auditLog, jobRuns, user } from "@acc/db";
-import { collectUserFinancialRadarAlerts } from "@acc/core";
+import {
+  collectAllUsersFinancialRadar,
+  collectUserFinancialRadarAlerts,
+  generateDueDcaInvestments,
+  generateDueLoanPayments,
+  generateDuePayrolls,
+  processDueRsuVests,
+  recordJobRun,
+  refreshFxRates,
+  refreshPrices,
+  snapshotAllUsersNetWorth,
+} from "@acc/core";
 import { TRPCError } from "@trpc/server";
 import { createHash, randomBytes } from "crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
@@ -46,6 +57,67 @@ export const securityRouter = router({
     return ctx.db.select().from(jobRuns).orderBy(desc(jobRuns.ranAt));
   }),
 
+  /** Manually trigger a supported background job immediately from Settings. */
+  runJobNow: protectedProcedure
+    .input(
+      z.object({
+        name: z.enum([
+          "fx-refresh",
+          "price-refresh",
+          "net-worth-snapshot",
+          "recurring-generate",
+          "financial-radar",
+        ]),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      try {
+        let message = "";
+        switch (input.name) {
+          case "fx-refresh": {
+            const { written } = await refreshFxRates(ctx.db);
+            message = `${written} 筆匯率更新（手動重跑）`;
+            break;
+          }
+          case "price-refresh": {
+            const { updated, failed } = await refreshPrices(ctx.db);
+            message = `${updated} 檔更新, ${failed} 檔失敗（手動重跑）`;
+            break;
+          }
+          case "net-worth-snapshot": {
+            const { users } = await snapshotAllUsersNetWorth(ctx.db);
+            message = `${users} 位使用者（手動重跑）`;
+            break;
+          }
+          case "recurring-generate": {
+            const payroll = await generateDuePayrolls(ctx.db);
+            const rsu = await processDueRsuVests(ctx.db);
+            const loans = await generateDueLoanPayments(ctx.db);
+            const dca = await generateDueDcaInvestments(ctx.db);
+            message = `薪資=${payroll.created}, GSU=${rsu.vested}, 貸款=${loans.created}, 定投=${dca.created}（手動重跑）`;
+            break;
+          }
+          case "financial-radar": {
+            const res = await collectAllUsersFinancialRadar(ctx.db);
+            message = `掃描 ${res.userCount} 位使用者，偵測 ${res.alertCount} 則提醒（手動重跑）`;
+            break;
+          }
+        }
+        await recordJobRun(ctx.db, input.name, "success", message);
+        await ctx.db.insert(auditLog).values({
+          userId: ctx.user.id,
+          action: "run_job",
+          entity: "job_run",
+          summary: `手動重跑排程 ${input.name}：${message}`,
+        });
+        return { ok: true, message };
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : "排程執行失敗";
+        await recordJobRun(ctx.db, input.name, "error", errMsg).catch(() => {});
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: errMsg });
+      }
+    }),
+
   auditLog: protectedProcedure.query(async ({ ctx }) => {
     return ctx.db
       .select()
@@ -61,7 +133,8 @@ export const securityRouter = router({
   }),
 
   listTokens: protectedProcedure.query(async ({ ctx }) => {
-    return ctx.db
+    const ttlDays = Math.max(1, Number(process.env.API_TOKEN_TTL_DAYS ?? 365) || 365);
+    const rows = await ctx.db
       .select({
         id: apiTokens.id,
         name: apiTokens.name,
@@ -73,6 +146,16 @@ export const securityRouter = router({
       .from(apiTokens)
       .where(and(eq(apiTokens.userId, ctx.user.id), isNull(apiTokens.revokedAt)))
       .orderBy(desc(apiTokens.createdAt));
+
+    const nowMs = Date.now();
+    return rows.map((r) => {
+      const expiresAt = new Date(new Date(r.createdAt).getTime() + ttlDays * 24 * 60 * 60 * 1000);
+      return {
+        ...r,
+        expiresAt,
+        isExpired: nowMs > expiresAt.getTime(),
+      };
+    });
   }),
 
   createToken: protectedProcedure

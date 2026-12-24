@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { db, transactions } from "@acc/db";
+import { accounts, db, transactions } from "@acc/db";
+import { eq } from "drizzle-orm";
 import { generateDuePayrolls } from "@acc/core";
 import {
   createIsolatedTestUser,
@@ -53,11 +54,26 @@ describe("Integration: Accounts, Transactions, CSV Dedup, Refunds, Audit, Trash 
     expect(afterProd).toEqual(beforeProd);
   });
 
-  it("supports quick reference balance override via accounts.setBalance", async () => {
+  it("supports quick reference balance override via accounts.setBalance without mutating openingBalanceMinor", async () => {
     await ctx.caller.accounts.setBalance({ id: bankId, balance: "123456" });
     const list = await ctx.caller.accounts.listWithBalances();
     const b = list.find((a) => a.accountId === bankId);
     expect(b?.balanceMinor).toBe(12345600n);
+
+    // T3-5: openingBalanceMinor must remain untouched (100,000.00 -> 10000000n) while adjustment is recorded as [LEDGER_ADJ] reconciliation tx
+    const [acctRow] = await db.select().from(accounts).where(eq(accounts.id, bankId)).limit(1);
+    expect(acctRow?.openingBalanceMinor).toBe(10000000n);
+
+    const adjRows = await db.select().from(transactions).where(eq(transactions.accountId, bankId));
+    const adjTx = adjRows.find((r) => r.source === "reconciliation" && r.note?.startsWith("[LEDGER_ADJ]"));
+    expect(adjTx).toBeDefined();
+    expect(adjTx?.type).toBe("income");
+    expect(adjTx?.amountMinor).toBe(2345600n);
+
+    // Direct overwrite of openingBalanceMinor via accounts.update must be blocked once transactions exist
+    await expect(
+      ctx.caller.accounts.update({ id: bankId, openingBalance: "999999" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("imports credit CSV, preserves user note on re-import dedup, and offsets refunds without inflating income", async () => {
@@ -191,12 +207,16 @@ describe("Integration: Accounts, Transactions, CSV Dedup, Refunds, Audit, Trash 
     });
     expect(upd.updatedCount).toBe(2);
 
-    // Export CSV & JSON
+    // Export CSV & schemaVersion 2 full ledger JSON bundle (T5-6)
     const exported = await ctx.caller.transactions.exportData({ month: "2026-10" });
     expect(exported.count).toBe(2);
     expect(exported.csv.startsWith("\uFEFF日期,")).toBe(true);
     expect(exported.csv).toContain("測試便當A");
-    expect(JSON.parse(exported.json)).toHaveLength(2);
+    const parsedExport = JSON.parse(exported.json);
+    expect(parsedExport.schemaVersion).toBe(2);
+    expect(parsedExport.transactions).toHaveLength(2);
+    expect(parsedExport.accounts.length).toBeGreaterThanOrEqual(2);
+    expect(Array.isArray(parsedExport.categories)).toBe(true);
 
     // Soft-delete t1 -> vanishes from list, appears in trash -> restore -> back in list -> permanent delete
     await ctx.caller.transactions.delete({ id: t1!.id });
@@ -220,14 +240,59 @@ describe("Integration: Accounts, Transactions, CSV Dedup, Refunds, Audit, Trash 
     expect(trashAfterPerm.some((x) => x.id === t1!.id)).toBe(false);
   });
 
-  it("toggles monthly reconciliation confirmations", async () => {
-    const res1 = await ctx.caller.transactions.toggleMonthConfirmation({ month: "2026-11", confirmed: true });
+  it("toggles monthly reconciliation confirmations and enforces server-side month lock (T5-1)", async () => {
+    const sampleTx = await ctx.caller.transactions.create({
+      accountId: bankId,
+      categoryId: foodCatId,
+      type: "expense",
+      amount: "350",
+      occurredAt: new Date("2026-09-10T12:00:00+08:00"),
+      note: "鎖帳測試交易",
+    });
+
+    const res1 = await ctx.caller.transactions.toggleMonthConfirmation({ month: "2026-09", confirmed: true });
     expect(res1?.confirmed).toBe(true);
     const list1 = await ctx.caller.transactions.getMonthConfirmations();
-    expect(list1.some((c) => c.month === "2026-11" && c.confirmed)).toBe(true);
+    expect(list1.some((c) => c.month === "2026-09" && c.confirmed)).toBe(true);
 
-    const res2 = await ctx.caller.transactions.toggleMonthConfirmation({ month: "2026-11", confirmed: false });
+    // Locked month must reject create, update, delete, batchUpdate, batchDelete
+    await expect(
+      ctx.caller.transactions.create({
+        accountId: bankId,
+        type: "expense",
+        amount: "100",
+        occurredAt: new Date("2026-09-12T12:00:00+08:00"),
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    await expect(
+      ctx.caller.transactions.update({ id: sampleTx!.id, note: "試圖竄改已鎖帳月份" }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    await expect(
+      ctx.caller.transactions.delete({ id: sampleTx!.id }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    await expect(
+      ctx.caller.transactions.batchUpdate({ ids: [sampleTx!.id], categoryId: utilCatId }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    await expect(
+      ctx.caller.transactions.batchDelete({ ids: [sampleTx!.id] }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    // Unlocking allows delete, re-locking blocks restore, final unlock allows restore
+    const res2 = await ctx.caller.transactions.toggleMonthConfirmation({ month: "2026-09", confirmed: false });
     expect(res2?.confirmed).toBe(false);
+    await ctx.caller.transactions.delete({ id: sampleTx!.id });
+
+    await ctx.caller.transactions.toggleMonthConfirmation({ month: "2026-09", confirmed: true });
+    await expect(
+      ctx.caller.transactions.restore({ id: sampleTx!.id }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    await ctx.caller.transactions.toggleMonthConfirmation({ month: "2026-09", confirmed: false });
+    await ctx.caller.transactions.restore({ id: sampleTx!.id });
   });
 
   it("links reimbursement settlement to an existing payroll transaction without double-counting income", async () => {

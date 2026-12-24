@@ -8,7 +8,7 @@ interface AnnualTransitionChecklistProps {
   targetYear: number;
   paydayDay: number;
   onSelectYear: (year: number) => void;
-  onSelectTab: (tab: "allocation" | "categories" | "matrix" | "funds" | "stress") => void;
+  onSelectTab: (tab: "allocation" | "envelopes" | "matrix" | "funds" | "stress") => void;
   onOpenAddModal: () => void;
 }
 
@@ -239,7 +239,7 @@ export function AnnualTransitionChecklist({
               marginBottom: 4,
             }}
           >
-            {hasCategories ? "✓" : "○"} 2. 大類滾動預算（category_budgets）
+            {hasCategories ? "✓" : "○"} 2. 大類滾動預算設定
           </div>
           <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
             {hasCategories
@@ -250,7 +250,7 @@ export function AnnualTransitionChecklist({
             <button
               type="button"
               className="btn ghost"
-              onClick={() => onSelectTab("categories")}
+              onClick={() => onSelectTab("envelopes")}
               style={{ fontSize: 11.5, padding: "3px 8px" }}
             >
               {hasCategories ? "微調大類預算" : "前往設定"}
@@ -293,7 +293,7 @@ export function AnnualTransitionChecklist({
               marginBottom: 4,
             }}
           >
-            {hasAnnuals ? "✓" : "○"} 3. 年度固定開銷（annual_budgets）
+            {hasAnnuals ? "✓" : "○"} 3. 年度固定開銷排程
           </div>
           <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
             {hasAnnuals

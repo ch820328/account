@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { keepPreviousData } from "@tanstack/react-query";
 import {
   calculateTaiwanTax,
@@ -21,13 +22,34 @@ import {
 import { trpc } from "@/lib/trpc";
 import { useAuthGuard } from "@/lib/use-auth-guard";
 import { fmt, minorToTwdStr, twdStrToMinor } from "@/lib/format";
-import { InlineFetchingBadge, SkeletonBudgetsPage } from "@/components/Skeleton";
-import { PropertyAndVehicleTaxPanel } from "@/components/tax/PropertyAndVehicleTaxPanel";
-import { TaxRulesEditorPanel } from "@/components/tax/TaxRulesEditorPanel";
-import { TaxMultiYearTable } from "@/components/tax/TaxMultiYearTable";
-import { TaxDeductionsSection } from "@/components/tax/TaxDeductionsSection";
-import { TaxResultDashboard } from "@/components/tax/TaxResultDashboard";
+import { InlineFetchingBadge, SkeletonBudgetsPage, SkeletonTabPanel } from "@/components/Skeleton";
+import { niceToast } from "@/lib/confirm";
 import { WaterfallHoverRow } from "@/components/tax/TaxHoverComponents";
+
+const PropertyAndVehicleTaxPanel = dynamic(
+  () => import("@/components/tax/PropertyAndVehicleTaxPanel").then((m) => m.PropertyAndVehicleTaxPanel),
+  { loading: () => <SkeletonTabPanel rows={4} chartHeight={0} /> },
+);
+const TaxRulesEditorPanel = dynamic(
+  () => import("@/components/tax/TaxRulesEditorPanel").then((m) => m.TaxRulesEditorPanel),
+  { loading: () => <SkeletonTabPanel rows={3} chartHeight={0} /> },
+);
+const TaxMultiYearTable = dynamic(
+  () => import("@/components/tax/TaxMultiYearTable").then((m) => m.TaxMultiYearTable),
+  { loading: () => <SkeletonTabPanel rows={4} chartHeight={0} /> },
+);
+const TaxDeductionsSection = dynamic(
+  () => import("@/components/tax/TaxDeductionsSection").then((m) => m.TaxDeductionsSection),
+  { loading: () => <SkeletonTabPanel rows={5} chartHeight={0} /> },
+);
+const TaiwanAdvancedTaxPanel = dynamic(
+  () => import("@/components/tax/TaiwanAdvancedTaxPanel").then((m) => m.TaiwanAdvancedTaxPanel),
+  { loading: () => <SkeletonTabPanel rows={3} chartHeight={0} /> },
+);
+const TaxResultDashboard = dynamic(
+  () => import("@/components/tax/TaxResultDashboard").then((m) => m.TaxResultDashboard),
+  { loading: () => <SkeletonTabPanel rows={3} chartHeight={160} /> },
+);
 
 
 export default function TaxCalculatorPage() {
@@ -73,16 +95,16 @@ export default function TaxCalculatorPage() {
     [scheduledExpenses],
   );
 
-  // Editable form state synced from saved taxEstimate
-  const [marriedFilingJointly, setMarriedFilingJointly] = useState<boolean>(true);
+  // Editable form state synced from saved taxEstimate (neutral defaults before DB hydration)
+  const [marriedFilingJointly, setMarriedFilingJointly] = useState<boolean>(false);
   const [spouseSalaryStr, setSpouseSalaryStr] = useState<string>("0");
-  const [dependentsCount, setDependentsCount] = useState<number>(4);
+  const [dependentsCount, setDependentsCount] = useState<number>(1);
   const [elderlyDependentsCount, setElderlyDependentsCount] = useState<number>(0);
-  const [youngChildrenCount, setYoungChildrenCount] = useState<number>(1);
+  const [youngChildrenCount, setYoungChildrenCount] = useState<number>(0);
   const [installmentCount, setInstallmentCount] = useState<number>(1);
   const [otherIncomeStr, setOtherIncomeStr] = useState<string>("0");
   const [deductionConfig, setDeductionConfig] = useState<TaiwanTaxDeductionConfig>(() =>
-    createDefaultDeductionConfig(4, true, 1),
+    createDefaultDeductionConfig(1, false, 0),
   );
   const [isDirty, setIsDirty] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
@@ -445,6 +467,9 @@ export default function TaxCalculatorPage() {
       setActionMsg("已儲存設定並同步更新預算管理中的動態所得稅項目");
       setTimeout(() => setActionMsg(null), 3500);
     },
+    onError: (err) => {
+      void niceToast(`儲存稅務設定失敗：${err.message}`, "error");
+    },
   });
 
   const applyBudgetMutation = trpc.annualBudgets.applyTaxToCashflow.useMutation({
@@ -461,6 +486,9 @@ export default function TaxCalculatorPage() {
       );
       setTimeout(() => setActionMsg(null), 4000);
     },
+    onError: (err) => {
+      void niceToast(`同步所得稅預算失敗：${err.message}`, "error");
+    },
   });
 
   const otherTaxesConfig: TaiwanOtherTaxesConfig =
@@ -475,6 +503,9 @@ export default function TaxCalculatorPage() {
       ]);
       setActionMsg(`已同步「${res.synced.join("、")}」至 ${targetYear} 年預算`);
       setTimeout(() => setActionMsg(null), 4000);
+    },
+    onError: (err) => {
+      void niceToast(`同步房屋／牌照稅失敗：${err.message}`, "error");
     },
   });
 
@@ -1517,6 +1548,19 @@ export default function TaxCalculatorPage() {
             fillAllInsuranceMax={fillAllInsuranceMax}
             showAdvancedSpecial={showAdvancedSpecial}
             onToggleAdvancedSpecial={() => setShowAdvancedSpecial((v) => !v)}
+          />
+
+          {/* Section 3B: Taiwan Dividend Optimization, AMT NT$7.5M & 2nd-Gen NHI (T4-4) */}
+          <TaiwanAdvancedTaxPanel
+            currency={currency}
+            regularNetTaxableMinor={liveCalc.netTaxableIncomeMinor}
+            regularTaxMinor={liveCalc.calculatedTaxMinor}
+            annualBonusMinor={effectiveBonusMinor}
+            brackets={rules.brackets}
+            currentNhiExtraTwd={deductionConfig.nhiExtraTwd}
+            onApplyNhiExtraTwd={(twd) => {
+              updateDeduction({ nhiExtraTwd: twd });
+            }}
           />
 
           {/* Section 4: Multi-Year Tax Projection */}

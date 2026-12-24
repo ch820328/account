@@ -1,13 +1,15 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { AmountInput } from "@/components/AmountInput";
 import { AccountOptions } from "@/components/AccountOptions";
 import { CategoryOptions } from "@/components/CategoryOptions";
+import { ModalDialog } from "@/components/ModalDialog";
 import { MonthSelector, parseMonthsList } from "./MonthSelector";
 import { trpc } from "@/lib/trpc";
-import { niceConfirm } from "@/lib/confirm";
+import { niceConfirm, niceToast } from "@/lib/confirm";
 import { COMMON_ICONS } from "@/lib/labels";
+import { currencyExponent } from "@acc/money";
 import type { BudgetItem, ForecastAccount } from "./types";
 
 interface CategoryItem {
@@ -82,11 +84,27 @@ export function BudgetModal({
   const allCurrencies = Array.from(new Set([...defaultCurrencies, ...accountCurrencies, ...rateCurrencies]));
   const otherCurrencies = allCurrencies.filter((c) => !defaultCurrencies.includes(c));
 
+  // Guard hydration so background liveFxRates / accounts refetches never wipe unsaved user edits (T7-1)
+  const hydratedSessionKeyRef = useRef<string | null>(null);
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
+  const liveFxRatesRef = useRef(liveFxRates);
+  liveFxRatesRef.current = liveFxRates;
+
   useEffect(() => {
+    if (!isOpen) {
+      hydratedSessionKeyRef.current = null;
+      return;
+    }
+    const sessionKey = editingItem ? `edit:${editingItem.id}` : "new";
+    if (hydratedSessionKeyRef.current === sessionKey) return;
+    hydratedSessionKeyRef.current = sessionKey;
+
     if (editingItem) {
       setName(editingItem.name);
       setIcon(editingItem.icon || "");
-      const twdAnnual = String(Number(editingItem.annualAmountMinor) / 100);
+      const baseExp = currencyExponent((editingItem.currency || "TWD").toUpperCase());
+      const twdAnnual = String(Number(editingItem.annualAmountMinor) / 10 ** baseExp);
       const isFixed = editingItem.allocationType === "fixed_months";
       setAllocationType(isFixed ? "fixed_months" : "rolling");
       setFundingSource(
@@ -100,7 +118,9 @@ export function BudgetModal({
       setTargetMonths(months);
 
       // Check if note contains original foreign currency memo [原幣: USD 6,000 @ 匯率 31.47]
-      const acc = accounts.find((a) => a.id === editingItem.accountId);
+      const currentAccounts = accountsRef.current;
+      const currentRates = liveFxRatesRef.current;
+      const acc = currentAccounts.find((a) => a.id === editingItem.accountId);
       const noteMatch = editingItem.note?.match(/\[原幣:\s*([A-Z]{3})\s*([\d,.]+)(?:\s*@\s*匯率\s*([\d.]+))?\]/);
 
       let itemCurrency = editingItem.currency || "TWD";
@@ -109,11 +129,9 @@ export function BudgetModal({
       let cleanNote = editingItem.note || "";
 
       if (editingItem.currency && editingItem.currency.toUpperCase() !== "TWD") {
-        // For foreign-currency scheduled budgets, always display the latest live FX rate
-        // so future estimates consistently reflect current market rates instead of stale note memos.
         itemCurrency = editingItem.currency.toUpperCase();
         itemAnnual = twdAnnual;
-        const foundRate = liveFxRates.find((r) => r.currency === itemCurrency)?.rate || editingItem.fxRate;
+        const foundRate = currentRates.find((r) => r.currency === itemCurrency)?.rate || editingItem.fxRate;
         if (foundRate) {
           itemRate = String(Math.round(foundRate * 10000) / 10000);
         }
@@ -123,7 +141,7 @@ export function BudgetModal({
       } else if (noteMatch && noteMatch[1] && noteMatch[2]) {
         itemCurrency = noteMatch[1];
         itemAnnual = noteMatch[2].replace(/,/g, "");
-        const foundRate = liveFxRates.find((r) => r.currency === itemCurrency)?.rate;
+        const foundRate = currentRates.find((r) => r.currency === itemCurrency)?.rate;
         if (foundRate) {
           itemRate = String(Math.round(foundRate * 10000) / 10000);
         } else if (noteMatch[3]) {
@@ -132,7 +150,7 @@ export function BudgetModal({
         cleanNote = cleanNote.replace(/\[原幣:[^\]]+\]/g, "").trim();
       } else if (acc?.currency && acc.currency.toUpperCase() !== "TWD") {
         itemCurrency = acc.currency.toUpperCase();
-        const foundRate = liveFxRates.find((r) => r.currency === itemCurrency)?.rate;
+        const foundRate = currentRates.find((r) => r.currency === itemCurrency)?.rate;
         if (foundRate) {
           const roundedRate = Math.round(foundRate * 10000) / 10000;
           itemRate = String(roundedRate);
@@ -172,7 +190,7 @@ export function BudgetModal({
       setNote("");
       setFormError(null);
     }
-  }, [editingItem, isOpen, accounts, liveFxRates]);
+  }, [editingItem, isOpen]);
 
   if (!isOpen) return null;
 
@@ -244,22 +262,12 @@ export function BudgetModal({
   const liveMarketRate = rawLiveRate ? Math.round(rawLiveRate * 10000) / 10000 : null;
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        backgroundColor: "rgba(0, 0, 0, 0.78)",
-        backdropFilter: "blur(6px)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 9999,
-        padding: 16,
-      }}
-      onClick={onClose}
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      disableDismiss={isSubmitting || isDeleting}
+      ariaLabel={editingItem ? "編輯固定開銷 / 預算項目" : "新增固定開銷 / 預算項目"}
+      backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.78)" }}
     >
       <div
         className="ff3-card"
@@ -348,8 +356,9 @@ export function BudgetModal({
               setFormError("固定月份扣款請至少點亮勾選一個扣款月份（例如 2, 5, 8, 11 月）");
               return;
             }
-            if (!annualAmount || Number(annualAmount) <= 0) {
-              setFormError("請填寫每期金額或全年度預算總額");
+            const parsedAnnual = Number(annualAmount.trim());
+            if (!annualAmount.trim() || !Number.isFinite(parsedAnnual) || parsedAnnual <= 0) {
+              setFormError("請填寫大於 0 的有效每期金額或全年度預算總額");
               return;
             }
 
@@ -640,8 +649,8 @@ export function BudgetModal({
             )}
           </div>
 
-          {/* Account & Category */}
-          <div className="grid cols-2" style={{ gap: 12, marginBottom: 12 }}>
+          {/* Account, Category & Funding Source Pool */}
+          <div className="grid cols-3" style={{ gap: 12, marginBottom: 12 }}>
             <div>
               <label style={{ fontSize: 12, color: "var(--muted)", display: "block", marginBottom: 4 }}>
                 付款方式 / 扣款帳戶 (預估帳戶金流增減)
@@ -671,6 +680,20 @@ export function BudgetModal({
               <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
                 <option value="">(未指定分類)</option>
                 <CategoryOptions categories={categories} kind="expense" />
+              </select>
+            </div>
+
+            <div>
+              <label style={{ fontSize: 12, color: "var(--muted)", display: "block", marginBottom: 4 }}>
+                資金來源池 (三池歸屬)
+              </label>
+              <select
+                value={fundingSource}
+                onChange={(e) => setFundingSource(e.target.value as "salary" | "bonus" | "stock")}
+              >
+                <option value="salary">月薪池 (常態現金流)</option>
+                <option value="bonus">獎金池 (年終 / 績效獎金)</option>
+                <option value="stock">GSU 池 (股票歸屬賣股支應)</option>
               </select>
             </div>
           </div>
@@ -746,6 +769,10 @@ export function BudgetModal({
                     try {
                       await onDelete(editingItem.id);
                       onClose();
+                    } catch (err: unknown) {
+                      const msg = err instanceof Error ? err.message : String(err);
+                      setFormError(`刪除失敗：${msg}`);
+                      void niceToast(`刪除失敗：${msg}`, "error");
                     } finally {
                       setIsDeleting(false);
                     }
@@ -793,6 +820,6 @@ export function BudgetModal({
           </div>
         </form>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

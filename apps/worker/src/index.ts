@@ -138,8 +138,8 @@ function startCronJobs() {
     return `${updated} 檔更新, ${failed} 檔失敗`;
   });
 
-  // Weekly net-worth snapshot at Sunday 23:59 (end of Sunday).
-  schedule("net-worth-snapshot", "59 23 * * 0", async () => {
+  // Daily net-worth snapshot at 23:59 (Asia/Taipei).
+  schedule("net-worth-snapshot", "59 23 * * *", async () => {
     const { users } = await snapshotAllUsersNetWorth(db);
     return `${users} 位使用者`;
   });

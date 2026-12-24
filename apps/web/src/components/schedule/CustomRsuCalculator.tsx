@@ -10,7 +10,7 @@ import {
 } from "@acc/core/rsu-math";
 
 export function CustomRsuCalculator({
-  defaultSymbol = "GOOG",
+  defaultSymbol = "",
   defaultLivePrice = null,
 }: {
   defaultSymbol?: string;
@@ -28,11 +28,11 @@ export function CustomRsuCalculator({
   ]);
 
   const [grantName, setGrantName] = useState(`${nextYear} Refresh GSU (模擬)`);
-  const [stockSymbol, setStockSymbol] = useState(defaultSymbol || "GOOG");
+  const [stockSymbol, setStockSymbol] = useState(defaultSymbol || "");
   const [market, setMarket] = useState<"US" | "TW">("US");
   const [frequency, setFrequency] = useState<"monthly" | "quarterly">("monthly");
   const [startDate, setStartDate] = useState(`${nextYear}-04-25`);
-  const [estimatedPrice, setEstimatedPrice] = useState(defaultLivePrice || "281.75");
+  const [estimatedPrice, setEstimatedPrice] = useState(defaultLivePrice || "");
   const [brokerAccountId, setBrokerAccountId] = useState("");
   const [sellToCoverPct, setSellToCoverPct] = useState("0");
 
@@ -297,7 +297,7 @@ export function CustomRsuCalculator({
             className={builderMode === "manual" ? "active" : ""}
             onClick={() => {
               setBuilderMode("manual");
-              setGrantName(`Google GSU ${new Date().getFullYear()}`);
+              setGrantName(`RSU / GSU ${new Date().getFullYear()}`);
             }}
             style={{ padding: "5px 12px", fontSize: 12.5 }}
           >
@@ -432,7 +432,7 @@ export function CustomRsuCalculator({
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {(
                   [
-                    { label: "Google 38/32/20/10", vals: ["38", "32", "20", "10"] },
+                    { label: "前重 38/32/20/10", vals: ["38", "32", "20", "10"] },
                     { label: "階梯 33/33/22/12", vals: ["33", "33", "22", "12"] },
                     { label: "平均 25/25/25/25", vals: ["25", "25", "25", "25"] },
                   ] as const
@@ -525,8 +525,8 @@ export function CustomRsuCalculator({
             onChange={(e) => {
               const m = e.target.value as "US" | "TW";
               setMarket(m);
-              if (m === "TW" && (stockSymbol === "GOOG" || stockSymbol === "GOOGL")) {
-                setStockSymbol("2330");
+              if (m === "TW" && /^[A-Z]{1,5}$/.test(stockSymbol.trim())) {
+                setStockSymbol("");
               }
             }}
           >
@@ -540,7 +540,7 @@ export function CustomRsuCalculator({
             <input
               value={stockSymbol}
               onChange={(e) => setStockSymbol(e.target.value)}
-              placeholder="GOOG"
+              placeholder="例如 AAPL / MSFT"
             />
             <button
               type="button"

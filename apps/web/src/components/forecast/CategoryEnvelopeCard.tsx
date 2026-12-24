@@ -2,6 +2,7 @@
 
 import React from "react";
 import { fmt, fmtCompact as fmtCompactShared } from "@/lib/format";
+import { currencyExponent } from "@acc/money";
 import {
   getPillarColor,
   parseTargetMonths as coreParseTargetMonths,
@@ -27,6 +28,7 @@ interface CategoryEnvelopeCardProps {
   selectedMonthIdx: number;
   annualPayrollNetMinor: bigint;
   annualBonusMinor: bigint;
+  annualRsuMinor?: bigint;
   editingVal: string | undefined;
   liveTotalBudgetMinor: bigint;
   liveAlloc: LiveCategoryAllocation;
@@ -47,13 +49,14 @@ interface CategoryEnvelopeCardProps {
   onSetFundingSource: (id: string, pool: "salary" | "bonus" | "stock") => void;
 }
 
-export function CategoryEnvelopeCard({
+export const CategoryEnvelopeCard = React.memo(function CategoryEnvelopeCard({
   g,
   currency,
   targetYear,
   selectedMonthIdx,
   annualPayrollNetMinor,
   annualBonusMinor,
+  annualRsuMinor = 0n,
   editingVal,
   liveTotalBudgetMinor,
   liveAlloc,
@@ -74,8 +77,9 @@ export function CategoryEnvelopeCard({
   onSetFundingSource,
 }: CategoryEnvelopeCardProps) {
   const isAutoBudget = Boolean(g.isAutoCalculatedBudget);
+  const divisor = 10 ** currencyExponent(currency);
   const annualInputVal =
-    editingVal !== undefined ? editingVal : String(Math.round(Number(g.annualBudgetMinor) / 100));
+    editingVal !== undefined ? editingVal : String(Math.round(Number(g.annualBudgetMinor) / divisor));
 
   const extFundedMinor = g.externalFundedAnnualMinor ?? 0n;
   const liveSalaryBudgetMinor =
@@ -92,10 +96,10 @@ export function CategoryEnvelopeCard({
     liveSalaryBudgetMinor > 0n
       ? Math.round((Number(liveCommittedMinor) / Number(liveSalaryBudgetMinor)) * 100)
       : 0;
-  const cashCompTotalMinor = annualPayrollNetMinor + annualBonusMinor;
+  const totalCompMinor = annualPayrollNetMinor + annualBonusMinor + annualRsuMinor;
   const incomeSharePct =
-    cashCompTotalMinor > 0n
-      ? (Number(liveTotalBudgetMinor) / Number(cashCompTotalMinor)) * 100
+    totalCompMinor > 0n
+      ? (Number(liveTotalBudgetMinor) / Number(totalCompMinor)) * 100
       : 0;
   const actualPct =
     liveSalaryBudgetMinor > 0n
@@ -175,7 +179,7 @@ export function CategoryEnvelopeCard({
               自動合計
             </span>
           )}
-          {liveTotalBudgetMinor > 0n && cashCompTotalMinor > 0n && (
+          {liveTotalBudgetMinor > 0n && totalCompMinor > 0n && (
             <span
               style={{
                 fontSize: 11,
@@ -185,7 +189,7 @@ export function CategoryEnvelopeCard({
                 color: isOver ? "#fca5a5" : "#6ee7b7",
                 fontFamily: "monospace",
               }}
-              title={`此大類年度總預算 ${fmt(liveTotalBudgetMinor, currency)} ÷ 年度現金總收入（底薪＋獎金 ${fmt(cashCompTotalMinor, currency)}）`}
+              title={`此大類年度總預算 ${fmt(liveTotalBudgetMinor, currency)} ÷ 年度總薪酬（底薪＋獎金＋GSU ${fmt(totalCompMinor, currency)}）`}
             >
               佔比 {incomeSharePct.toFixed(1)}%
             </span>
@@ -235,6 +239,7 @@ export function CategoryEnvelopeCard({
               </span>
               <input
                 type="number"
+                aria-label={`${stripCategoryIcon(g.parentName)} 全年總預算`}
                 value={annualInputVal}
                 title="輸入此大類「全年總預算」（修改後自動儲存；已劃分給獎金／GSU 的金額會自動扣除，剩餘由月薪負擔）"
                 onChange={(e) => onChangeAnnualInput(e.target.value)}
@@ -483,6 +488,7 @@ export function CategoryEnvelopeCard({
         <button
           type="button"
           className="btn ghost"
+          aria-expanded={isExpanded}
           onClick={onToggleExpand}
           style={{
             width: "100%",
@@ -648,6 +654,7 @@ export function CategoryEnvelopeCard({
                           {m}月
                         </span>
                         <select
+                          aria-label={`${stripCategoryIcon(g.parentName)} ${m}月撥入來源`}
                           value={curSrc}
                           onChange={(e) =>
                             onChangeOverrideCell(m, { source: e.target.value as BudgetInflowSource }, true)
@@ -675,6 +682,7 @@ export function CategoryEnvelopeCard({
                         <input
                           type="text"
                           inputMode="numeric"
+                          aria-label={`${stripCategoryIcon(g.parentName)} ${m}月撥入金額`}
                           value={displayVal}
                           placeholder={placeholderStr}
                           onChange={(e) =>
@@ -872,4 +880,4 @@ export function CategoryEnvelopeCard({
       </div>
     </div>
   );
-}
+});

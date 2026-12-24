@@ -7,6 +7,53 @@ export function toMinor(majorVal: number, currency: string): bigint {
   return BigInt(Math.round(majorVal * 10 ** exp));
 }
 
+export interface PieChartIncomeMetrics {
+  hasRecordedIncome: boolean;
+  effectiveIncomeMajor: number;
+  surplusMajor: number;
+  hasSurplus: boolean;
+  deficitMajor: number;
+  /** Percentage of income saved, or null when no income is recorded for the month. */
+  savingsRate: number | null;
+}
+
+/**
+ * Compute honest monthly income, net surplus/deficit, and savings rate without any hardcoded fallback salary.
+ */
+export function computePieChartIncomeMetrics(params: {
+  incomeMinor?: bigint;
+  actualIncomeMinor?: bigint;
+  grandTotal: number;
+  divisor: number;
+}): PieChartIncomeMetrics {
+  const { incomeMinor, actualIncomeMinor, grandTotal, divisor } = params;
+  const rawIncomeMinor =
+    incomeMinor && incomeMinor > 0n
+      ? incomeMinor
+      : actualIncomeMinor && actualIncomeMinor > 0n
+      ? actualIncomeMinor
+      : 0n;
+
+  const hasRecordedIncome = rawIncomeMinor > 0n;
+  const effectiveIncomeMajor = hasRecordedIncome ? Number(rawIncomeMinor) / divisor : 0;
+  const surplusMajor = effectiveIncomeMajor - grandTotal;
+  const hasSurplus = surplusMajor >= 0;
+  const deficitMajor = surplusMajor < 0 ? Math.abs(surplusMajor) : 0;
+  const savingsRate =
+    hasRecordedIncome && effectiveIncomeMajor > 0
+      ? (surplusMajor / effectiveIncomeMajor) * 100
+      : null;
+
+  return {
+    hasRecordedIncome,
+    effectiveIncomeMajor,
+    surplusMajor,
+    hasSurplus,
+    deficitMajor,
+    savingsRate,
+  };
+}
+
 export interface SubCategoryItem {
   name: string;
   value: number | bigint;

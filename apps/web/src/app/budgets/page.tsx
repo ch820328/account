@@ -36,7 +36,8 @@ const StressTestFirePanel = dynamic(
   { loading: () => <SkeletonTabPanel rows={4} chartHeight={220} /> },
 );
 
-const VALID_BUDGET_TABS = ["allocation", "categories", "matrix", "funds", "stress"] as const;
+const VALID_BUDGET_TABS = ["allocation", "envelopes", "matrix", "funds", "stress"] as const;
+const BUDGET_TAB_ALIASES = { categories: "envelopes" } as const;
 type BudgetTab = (typeof VALID_BUDGET_TABS)[number];
 
 export default function BudgetsPage() {
@@ -47,7 +48,10 @@ export default function BudgetsPage() {
   const [activeTab, setActiveTab] = usePersistentTab<BudgetTab>(
     "tab:budgets_view_v4",
     VALID_BUDGET_TABS,
-    "allocation"
+    "allocation",
+    "tab",
+    ready,
+    BUDGET_TAB_ALIASES,
   );
 
   // Modal states
@@ -74,12 +78,12 @@ export default function BudgetsPage() {
     onSuccess: async (_data, vars) => {
       setPaydayError(null);
       await Promise.all([
-        utils.budgets.invalidate(),
-        utils.annualBudgets.invalidate(),
-        utils.transactions.invalidate(),
-        utils.accounts.invalidate(),
-        utils.netWorth.invalidate(),
-        utils.payroll.invalidate(),
+        utils.budgets.list.invalidate(),
+        utils.budgets.getCompensationAssumptions.invalidate(),
+        utils.annualBudgets.list.invalidate(),
+        utils.transactions.monthlyBreakdown.invalidate(),
+        utils.transactions.monthCategories.invalidate(),
+        utils.accounts.listWithBalances.invalidate(),
       ]);
       setPaydaySavedNotice(`已更新為每月 ${vars.paydayDay} 號結算`);
       setTimeout(() => setPaydaySavedNotice(null), 3500);
@@ -359,11 +363,16 @@ export default function BudgetsPage() {
           }}
         >
           {/* Card 1: Daily Amortized Living Cost (Hero Card) */}
-          <div
+          <button
+            type="button"
             className="ff3-card"
             onClick={() => setDailyModalOpen(true)}
             style={{
               cursor: "pointer",
+              textAlign: "left",
+              width: "100%",
+              color: "inherit",
+              border: "1px solid var(--border)",
               padding: "16px 18px",
               borderLeft: "4px solid #f59e0b",
               background: "linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(0,0,0,0.25) 100%)",
@@ -397,7 +406,7 @@ export default function BudgetsPage() {
             <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>
               今年已過 {elapsedDays} 天 · 累計已花 <span style={{ color: "#38bdf8", fontWeight: 700 }}><Amount value={elapsedAmortizedSpentMinor} currency="TWD" /></span>
             </div>
-          </div>
+          </button>
 
           <div
             className="ff3-card"
@@ -427,7 +436,10 @@ export default function BudgetsPage() {
             }}
           >
             <div style={{ fontSize: 12, color: "#60a5fa", fontWeight: 600, marginBottom: 4 }}>
-              <span style={{ color: "#60a5fa" }}>●</span> 已過月份實支 (1~{Math.max(1, currentMonthIdx - 1)}月)
+              <span style={{ color: "#60a5fa" }}>●</span>{" "}
+              {currentMonthIdx <= 1
+                ? "已過月份實支 (尚無)"
+                : `已過月份實支 (1~${currentMonthIdx - 1}月)`}
             </div>
             <div style={{ fontSize: 20, fontWeight: 800, fontFamily: "monospace", color: "#60a5fa" }}>
               <Amount value={BigInt(safeToSpend?.pastSpentMinor || "0")} currency="TWD" />
@@ -504,8 +516,10 @@ export default function BudgetsPage() {
           onOpenAddModal={handleStartAdd}
         />
 
-        {/* View Switcher Tabs (4 Equal-Width Annual Tabs) */}
+        {/* View Switcher Tabs (5 Equal-Width Annual Tabs) */}
         <div
+          role="tablist"
+          aria-label="年度預算管理分頁"
           style={{
             display: "grid",
             gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
@@ -516,7 +530,7 @@ export default function BudgetsPage() {
           {(
             [
               { id: "allocation", label: "年度預算分配" },
-              { id: "categories", label: "年度大類預算設定" },
+              { id: "envelopes", label: "年度大類預算設定" },
               { id: "matrix", label: `年度固定開銷總表 (${budgetItems.length})` },
               { id: "funds", label: "儲蓄罐 / 專款目標" },
               { id: "stress", label: "10年壓力測試 / FIRE" },
@@ -525,6 +539,8 @@ export default function BudgetsPage() {
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
               className={`chip${activeTab === tab.id ? " chip-on" : ""}`}
               onClick={() => setActiveTab(tab.id)}
               style={{
@@ -554,8 +570,8 @@ export default function BudgetsPage() {
           />
         )}
 
-        {/* Tab 2: Annual Major Category Budgets & Dynamic Allocation */}
-        {activeTab === "categories" && (
+        {/* Tab 2: Annual Major Category Envelopes & Dynamic Allocation */}
+        {activeTab === "envelopes" && (
           <MajorCategoryBudgetsManager
             targetYear={targetYear}
             onSelectYear={setTargetYear}

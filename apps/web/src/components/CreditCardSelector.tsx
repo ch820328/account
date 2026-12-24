@@ -242,19 +242,23 @@ export function CreditCardSelector({
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div
+            aria-hidden="true"
             style={{
               width: 32,
               height: 32,
               borderRadius: 8,
               background: "rgba(239, 68, 68, 0.15)",
+              color: "#fca5a5",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              fontSize: 16,
               flexShrink: 0,
             }}
           >
-            
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="2" y="5" width="20" height="14" rx="2" />
+              <line x1="2" y1="10" x2="22" y2="10" />
+            </svg>
           </div>
           <div>
             <div

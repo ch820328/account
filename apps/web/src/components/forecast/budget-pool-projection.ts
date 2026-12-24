@@ -27,6 +27,17 @@ export function resolveGroupInputAmount(
   return Math.max(0, Math.round(Number(valStr.replace(/,/g, "")) || 0));
 }
 
+export function splitMinorAcrossMonths(totalMinor: bigint, months: number[]): Array<{ month: number; amountMinor: bigint }> {
+  if (months.length === 0 || totalMinor <= 0n) return [];
+  const count = BigInt(months.length);
+  const base = totalMinor / count;
+  const remainder = totalMinor - base * count;
+  return months.map((month, idx) => ({
+    month,
+    amountMinor: idx === months.length - 1 ? base + remainder : base,
+  }));
+}
+
 export function resolveCategoryOverrides(
   g: BudgetEnvelopeGroup,
   bonusMonth: number,
@@ -45,14 +56,21 @@ export function resolveCategoryOverrides(
   for (const si of g.stockFundedItems ?? []) {
     if (si.annualBaseMinor <= 0n) continue;
     const mos = coreParseTargetMonths(si.targetMonths, { fallbackAllMonths: false });
-    const perMo = mos.length > 0 ? si.annualBaseMinor / BigInt(mos.length) : si.annualBaseMinor;
     const targetMos = mos.length > 0 ? mos : [Math.max(1, Math.min(12, firstVestMonth))];
-    for (const mo of targetMos) {
+    for (const { month: mo, amountMinor: perMo } of splitMinorAcrossMonths(si.annualBaseMinor, targetMos)) {
       const prev = baseOverrides[mo];
-      baseOverrides[mo] = {
-        source: "stock",
-        amountMinor: (prev?.source === "stock" ? (prev.amountMinor ?? 0n) : 0n) + perMo,
-      };
+      // Preserve existing bonus entry when stock falls on the same month by summing into amountMinor without clobbering bonus
+      if (prev && prev.source === "bonus") {
+        baseOverrides[mo] = {
+          source: "bonus",
+          amountMinor: (prev.amountMinor ?? 0n) + perMo,
+        };
+      } else {
+        baseOverrides[mo] = {
+          source: "stock",
+          amountMinor: (prev?.source === "stock" ? (prev.amountMinor ?? 0n) : 0n) + perMo,
+        };
+      }
     }
   }
 
@@ -133,8 +151,7 @@ export function getFullMonthlySchedule(g: BudgetEnvelopeGroup) {
     for (const it of items ?? []) {
       if (it.annualBaseMinor <= 0n) continue;
       const mos = coreParseTargetMonths(it.targetMonths, { fallbackAllMonths: true });
-      const perMo = it.annualBaseMinor / BigInt(mos.length);
-      for (const mo of mos) {
+      for (const { month: mo, amountMinor: perMo } of splitMinorAcrossMonths(it.annualBaseMinor, mos)) {
         const cur = extraByMonth.get(mo) ?? { minor: 0n, items: [] };
         cur.minor += perMo;
         cur.items.push({ name: it.name, amountMinor: perMo });
@@ -230,9 +247,10 @@ export function buildMonthlyPoolPoints(params: {
     }
   }
 
-  const usesPriorMonthPaycheck = targetYear >= 2027;
   const buckets = Array.from({ length: 12 }, (_, idx) => {
     const m = idx + 1;
+    // Align 2026-12 payday cycle boundary consistently with Home / Sankey (T3-2 / BC-02)
+    const usesPriorMonthPaycheck = targetYear >= 2027 || (targetYear === 2026 && m >= 12);
     const payM = usesPriorMonthPaycheck ? (m === 1 ? 12 : m - 1) : m;
     const payIsPrevYear = usesPriorMonthPaycheck && m === 1;
     const salIn =
@@ -266,25 +284,23 @@ export function buildMonthlyPoolPoints(params: {
     const salaryBudgetTotal = liveTotalMinor > bonusM + stockM ? liveTotalMinor - bonusM - stockM : 0n;
     const salaryKnown = g.knownAnnualMinor ?? 0n;
     const salaryFlexAnnual = salaryBudgetTotal > salaryKnown ? salaryBudgetTotal - salaryKnown : 0n;
-    const salaryFlexPerMonth = salaryFlexAnnual / 12n;
-
-    if (salaryFlexPerMonth > 0n) {
-      for (const b of buckets) {
-        b.categoryFlexItems.push({
-          id: g.parentId,
-          name: g.parentName,
-          color,
-          monthMinor: salaryFlexPerMonth,
-        });
-        b.salaryOutMinor += salaryFlexPerMonth;
-      }
+    const flexSplits = splitMinorAcrossMonths(salaryFlexAnnual, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    for (const { month: mo, amountMinor: flexAmt } of flexSplits) {
+      if (flexAmt <= 0n) continue;
+      const b = buckets[mo - 1]!;
+      b.categoryFlexItems.push({
+        id: g.parentId,
+        name: g.parentName,
+        color,
+        monthMinor: flexAmt,
+      });
+      b.salaryOutMinor += flexAmt;
     }
 
     for (const ki of g.knownItemsSummary ?? []) {
       if (ki.annualBaseMinor <= 0n) continue;
       const mos = parseTargetMonths(ki.targetMonths);
-      const perMo = ki.annualBaseMinor / BigInt(mos.length);
-      for (const mo of mos) {
+      for (const { month: mo, amountMinor: perMo } of splitMinorAcrossMonths(ki.annualBaseMinor, mos)) {
         const b = buckets[mo - 1]!;
         b.scheduledBills.push({
           id: `sal_${ki.id}_${mo}`,
@@ -301,8 +317,7 @@ export function buildMonthlyPoolPoints(params: {
     for (const bi of g.bonusFundedItems ?? []) {
       if (bi.annualBaseMinor <= 0n) continue;
       const mos = parseTargetMonths(bi.targetMonths);
-      const perMo = bi.annualBaseMinor / BigInt(mos.length);
-      for (const mo of mos) {
+      for (const { month: mo, amountMinor: perMo } of splitMinorAcrossMonths(bi.annualBaseMinor, mos)) {
         const b = buckets[mo - 1]!;
         b.scheduledBills.push({
           id: `bon_${bi.id}_${mo}`,
@@ -319,8 +334,7 @@ export function buildMonthlyPoolPoints(params: {
     for (const si of g.stockFundedItems ?? []) {
       if (si.annualBaseMinor <= 0n) continue;
       const mos = parseTargetMonths(si.targetMonths);
-      const perMo = si.annualBaseMinor / BigInt(mos.length);
-      for (const mo of mos) {
+      for (const { month: mo, amountMinor: perMo } of splitMinorAcrossMonths(si.annualBaseMinor, mos)) {
         const b = buckets[mo - 1]!;
         b.scheduledBills.push({
           id: `stk_${si.id}_${mo}`,
@@ -420,7 +434,8 @@ export function buildMasterBudgetPoints(params: {
     const bonusAllocMinor = bonAllocSums[idx]!;
     const stockAllocMinor = stkAllocSums[idx]!;
     const totalScheduledOutMinor = outSums[idx]!;
-    runningBal += salaryAllocMinor + bonusAllocMinor + stockAllocMinor - totalScheduledOutMinor;
+    // Cumulative cashflow waterline tracks actual income inflow minus outflow (T3-2 / BC-02)
+    runningBal += salaryInMinor + bonusInMinor + stockInMinor - totalScheduledOutMinor;
     return {
       month: m,
       salaryInMinor,

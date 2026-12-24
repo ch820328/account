@@ -11,7 +11,7 @@ import { RefreshRsuAmountInput } from "./RefreshRsuAmountInput";
 
 export function RecurringRefreshRsuCard({
   grants = [],
-  defaultSymbol = "GOOG",
+  defaultSymbol = "",
   defaultLivePrice = null,
 }: {
   grants?: RsuGrantRow[];
@@ -32,7 +32,7 @@ export function RecurringRefreshRsuCard({
   const hireDate = assumptionsQuery.data?.hireDate ?? null;
   const perfCutoffMmdd = assumptionsQuery.data?.perfCutoffMmdd ?? "12-31";
 
-  const livePriceNum = Number(defaultLivePrice) || 281.75;
+  const livePriceNum = Number(defaultLivePrice) || 0;
   const sharesPerGrant =
     usdNum > 0 && livePriceNum > 0 ? Math.max(1, Math.round(usdNum / livePriceNum)) : 0;
   const firstYearProration = useMemo(
@@ -61,6 +61,11 @@ export function RecurringRefreshRsuCard({
     return map;
   }, [grants]);
 
+  // Apply the same sell-to-cover tax withholding rate from formal grants to simulated Refresh shares
+  // so real net shares and simulated refresh shares are summed on a consistent post-STC basis (T4-3).
+  const primaryFormalGrant = grants.find((g) => g.active && !g.isDummy) ?? grants.find((g) => g.active);
+  const effectiveRefreshStcPct = Math.min(100, Math.max(0, Number(primaryFormalGrant?.sellToCoverPct || 0)));
+
   const previewYears = useMemo(() => {
     const firstYr = Math.min(currentYear, startYear);
     const yrs = [firstYr, firstYr + 1, firstYr + 2, firstYr + 3, firstYr + 4, firstYr + 5];
@@ -78,9 +83,12 @@ export function RecurringRefreshRsuCard({
         vestDay: 25,
         frequency: "monthly",
       });
-      const totalShares = Math.round((realShares + refresh.totalRefreshShares) * 100) / 100;
+      const netRefreshShares =
+        Math.round(refresh.totalRefreshShares * (1 - effectiveRefreshStcPct / 100) * 100) / 100;
+      const totalShares = Math.round((realShares + netRefreshShares) * 100) / 100;
       return {
         ...refresh,
+        totalRefreshShares: netRefreshShares,
         realShares,
         totalShares,
       };
@@ -95,6 +103,7 @@ export function RecurringRefreshRsuCard({
     hireDate,
     perfCutoffMmdd,
     firstVestMonth,
+    effectiveRefreshStcPct,
   ]);
 
   return (
@@ -145,7 +154,14 @@ export function RecurringRefreshRsuCard({
           }}
         >
           <span>
-            即時股價：<strong style={{ color: "#7dd3fc" }}>{defaultSymbol} US${livePriceNum.toFixed(2)}</strong>
+            即時股價：
+            {livePriceNum > 0 ? (
+              <strong style={{ color: "#7dd3fc" }}>
+                {defaultSymbol ? `${defaultSymbol} ` : ""}US${livePriceNum.toFixed(2)}
+              </strong>
+            ) : (
+              <strong style={{ color: "var(--muted)" }}>尚無報價（請先新增正式 GSU）</strong>
+            )}
           </span>
           <span style={{ opacity: 0.3 }}>|</span>
           {usdNum > 0 ? (

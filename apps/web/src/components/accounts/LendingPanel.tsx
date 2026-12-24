@@ -16,7 +16,7 @@ import {
 } from "@/lib/labels";
 import { minorToDecimalInput } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { niceConfirm } from "@/lib/confirm";
 import { usePersistentTab } from "@/lib/use-persistent-tab";
 
@@ -56,7 +56,19 @@ export function LendingPanel({ embedded = false }: { embedded?: boolean }) {
   const [currency, setCurrency] = useState("");
   const [date, setDate] = useState(todayIso());
   const [accountId, setAccountId] = useState("");
+  const defaultAccountAppliedRef = useRef(false);
   const [note, setNote] = useState("");
+
+  useEffect(() => {
+    if (defaultAccountAppliedRef.current || accountId) return;
+    const list = accounts.data ?? [];
+    if (list.length === 0) return;
+    const preferred = list.find((a) => a.type === "bank" || a.type === "cash") ?? list[0];
+    if (preferred) {
+      setAccountId(preferred.id);
+      defaultAccountAppliedRef.current = true;
+    }
+  }, [accounts.data, accountId]);
   const [error, setError] = useState<string | null>(null);
   const [openPerson, setOpenPerson] = useState<string | null>(null);
 
@@ -197,7 +209,7 @@ export function LendingPanel({ embedded = false }: { embedded?: boolean }) {
               <label>
                 連動帳戶
                 <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                  <option value="">(無)</option>
+                  <option value="">不連動帳戶（僅備忘，不入現金流）</option>
                   <AccountOptions accounts={accounts.data ?? []} />
                 </select>
               </label>
@@ -222,6 +234,13 @@ export function LendingPanel({ embedded = false }: { embedded?: boolean }) {
               {summary.data.map((p) => {
                 const owesMe = p.netMinor > 0n;
                 const settled = p.netMinor === 0n;
+                const agingDays = (() => {
+                  if (settled || !p.lastDate) return 0;
+                  const [y, m, d] = p.lastDate.split("-").map(Number);
+                  if (!y || !m || !d) return 0;
+                  const diffMs = Date.now() - Date.UTC(y, m - 1, d);
+                  return Math.max(0, Math.floor(diffMs / 86_400_000));
+                })();
                 return (
                   <div className={`list-item${openPerson === p.counterparty ? " editing" : ""}`} key={p.counterparty}>
                     <div
@@ -240,6 +259,11 @@ export function LendingPanel({ embedded = false }: { embedded?: boolean }) {
                               ? "對方欠我"
                               : "我欠對方"}{" "}
                           · {p.entryCount} 筆 · 最後 {p.lastDate}
+                          {!settled && agingDays > 0 && (
+                            <span style={{ color: agingDays >= 90 ? "var(--expense)" : "var(--muted)" }}>
+                              {" "}· 帳齡 {agingDays} 天{agingDays >= 90 ? "（逾 90 天提醒）" : ""}
+                            </span>
+                          )}
                         </span>
                       </div>
                       <Amount

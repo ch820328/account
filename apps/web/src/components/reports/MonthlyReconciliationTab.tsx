@@ -22,6 +22,7 @@ import {
   type ReconTypeFilter,
 } from "./ReconHelpers";
 import { ReconKpiGrid } from "./ReconKpiGrid";
+import { MonthlyIdentityAuditCard } from "./MonthlyIdentityAuditCard";
 
 interface MonthlyReconciliationTabProps {
   selectedMonth: string; // YYYY-MM
@@ -61,7 +62,7 @@ export function MonthlyReconciliationTab({
   // Queries
   const txsQuery = trpc.transactions.list.useQuery({
     month: selectedMonth,
-    limit: 500,
+    limit: 5000,
   });
 
   const breakdownQuery = trpc.transactions.monthlyBreakdown.useQuery({
@@ -183,9 +184,17 @@ export function MonthlyReconciliationTab({
     const loanExpenses = rawItems.filter((t) => t.source === "loan" && t.type === "expense");
 
     for (const exp of loanExpenses) {
-      const matchedTransfer = loanTransfers.find(
-        (tr) => !transferIds.has(tr.id) && tr.transferAccountId === exp.accountId,
-      );
+      const matchedTransfer =
+        (exp.loanPaymentScheduleId
+          ? loanTransfers.find(
+              (tr) =>
+                !transferIds.has(tr.id) &&
+                tr.loanPaymentScheduleId === exp.loanPaymentScheduleId,
+            )
+          : undefined) ??
+        loanTransfers.find(
+          (tr) => !transferIds.has(tr.id) && tr.transferAccountId === exp.accountId,
+        );
       if (matchedTransfer) {
         transferIds.add(matchedTransfer.id);
         const totalPaymentMinor = BigInt(matchedTransfer.amountMinor);
@@ -603,6 +612,23 @@ export function MonthlyReconciliationTab({
             );
           })}
         </div>
+        {/* Truncation Guardrail Banner (T5-3) */}
+        {txsQuery.data?.hasMore && (
+          <div
+            role="alert"
+            style={{
+              marginTop: 8,
+              padding: "8px 12px",
+              borderRadius: 8,
+              background: "rgba(245, 158, 11, 0.14)",
+              border: "1px solid rgba(245, 158, 11, 0.4)",
+              color: "#fde68a",
+              fontSize: 12,
+            }}
+          >
+            注意：本月交易超過單頁顯示上限（5,000 筆），部分明細未完整載入；統計小計仍以後端月報聚合為準，完整明細請前往交易明細頁分頁檢視。
+          </div>
+        )}
         {/* Reconciliation Lock Shield Banner */}
         {isCurrentMonthConfirmed && (
           <div
@@ -640,6 +666,14 @@ export function MonthlyReconciliationTab({
         refundedPairCount={refundedPairs.length}
         typeFilter={typeFilter}
         onToggleFilter={(next) => setTypeFilter((f) => (f === next ? "all" : next))}
+      />
+
+      {/* Monthly Net Worth Identity Audit (T5-2 / T5-4) */}
+      <MonthlyIdentityAuditCard
+        selectedMonth={selectedMonth}
+        baseCurrency={base}
+        netSavingsMinor={netMinor}
+        paydayDay={paydayDay}
       />
 
       {/* Unified Monthly Cashflow Sankey (matching Dashboard, considering Actual Total vs Monthly Budget) */}

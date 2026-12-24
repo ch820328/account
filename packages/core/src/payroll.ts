@@ -319,7 +319,7 @@ export interface RaiseAdjustedPayrollResult {
  * - In `baseYear` (or when raisePct <= 0): returns exact current payslip totals.
  * - For each subsequent year y = baseYear+1 .. targetYear:
  *   - Effective raise for year y = `annualRaisePct * computeHireDateProration(hireDateIso, y).factor`
- *     (e.g. hired 2026-07-20 -> 2027 first raise is 3% × 165/365 = 1.356%; 2028+ are full 3%).
+ *     (e.g. hired mid-year -> first raise is prorated by days worked / 365; subsequent years are full raise).
  *   - Months 1..(raiseMonth - 1) stay at previous cumulative factor; Months raiseMonth..12 use new factor.
  *   - Only `monthlyBaseSalaryMinor` (基本薪資) scales; fixed allowances stay flat.
  *   - Incremental salary raise applies statutory 5% tax withholding estimate; labor/health/pension stay at ceiling.
@@ -727,16 +727,18 @@ export async function getAnnualTotalCompensation(
 
   // Resolve primary US GSU live price for recurring annual Refresh GSU simulation (even if real grant finished vesting)
   const primaryUsGrant = grants.find((g) => !g.isDummy && g.market === "US") ?? grants.find((g) => g.market === "US");
-  const refreshSymbol = (primaryUsGrant?.symbol || "GOOG").toUpperCase();
+  const refreshSymbol = (primaryUsGrant?.symbol || "").toUpperCase();
   let refreshLivePriceUsd =
-    rsuBreakdown.find((r) => r.symbol === refreshSymbol && r.unitPrice > 0)?.unitPrice ??
+    (refreshSymbol
+      ? rsuBreakdown.find((r) => r.symbol === refreshSymbol && r.unitPrice > 0)?.unitPrice
+      : undefined) ??
     Number(primaryUsGrant?.estimatedPrice || 0);
   let refreshPriceAsOf: string | null =
-    rsuBreakdown.find((r) => r.symbol === refreshSymbol)?.priceAsOf ?? null;
+    (refreshSymbol ? rsuBreakdown.find((r) => r.symbol === refreshSymbol)?.priceAsOf : null) ?? null;
   let refreshPriceSource =
-    rsuBreakdown.find((r) => r.symbol === refreshSymbol)?.priceSource ?? "yahoo";
+    (refreshSymbol ? rsuBreakdown.find((r) => r.symbol === refreshSymbol)?.priceSource : null) ?? "yahoo";
 
-  if (refreshLivePriceUsd <= 0 || !refreshPriceAsOf) {
+  if (refreshSymbol && (refreshLivePriceUsd <= 0 || !refreshPriceAsOf)) {
     const [inst] = await db
       .select({ id: instruments.id })
       .from(instruments)

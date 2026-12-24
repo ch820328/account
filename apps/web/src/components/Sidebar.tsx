@@ -45,12 +45,12 @@ export function Sidebar() {
     });
   };
 
-  const SETTINGS_SUB_ROUTES = ["/categories"];
   const navGroups = [
     {
       title: "日常記帳",
       items: [
         { label: "收支看板", href: "/", icon: "📊" },
+        { label: "快速記帳", href: "/entry", icon: "⚡" },
         { label: "交易紀錄", href: "/transactions", icon: "💸" },
         { label: "個人明細", href: "/allowance", icon: "👛" },
         { label: "單據管理", href: "/einvoices", icon: "🧾" },
@@ -68,7 +68,8 @@ export function Sidebar() {
       title: "帳戶與報表",
       items: [
         { label: "帳戶資產", href: "/accounts", icon: "🏦" },
-        { label: "報表查帳", href: "/reports", icon: "📋" },
+        { label: "報表查帳", href: "/reports", icon: "📑" },
+        { label: "分類規則", href: "/categories", icon: "🏷️" },
         { label: "系統設定", href: "/settings", icon: "⚙️" },
       ],
     },
@@ -79,7 +80,7 @@ export function Sidebar() {
       <div className="sidebar-brand">
         {!isCollapsed && (
           <div className="sidebar-brand-content">
-            <div className="brand-logo">🔥</div>
+            <div className="brand-logo" aria-hidden="true">🔥</div>
             <div>
               <div className="brand-title">Accounting</div>
               <div className="brand-subtitle">個人財務系統</div>
@@ -88,7 +89,7 @@ export function Sidebar() {
         )}
 
         {isCollapsed && (
-          <div className="brand-logo" style={{ margin: "0 auto" }}>
+          <div className="brand-logo" aria-hidden="true" style={{ margin: "0 auto" }}>
             🔥
           </div>
         )}
@@ -114,7 +115,7 @@ export function Sidebar() {
             style={{ justifyContent: isCollapsed ? "center" : "space-between" }}
           >
             <span className="sidebar-cmd-btn-left">
-              <span className="sidebar-icon">🔎</span>
+              <span className="sidebar-icon" aria-hidden="true">⌘</span>
               {!isCollapsed && <span className="sidebar-label">快速跳轉</span>}
             </span>
             {!isCollapsed && <kbd className="sidebar-kbd">⌘K</kbd>}
@@ -124,13 +125,9 @@ export function Sidebar() {
           <div key={group.title} style={{ marginTop: gIdx === 0 ? 0 : 10 }}>
             {!isCollapsed && <div className="sidebar-group-title">{group.title}</div>}
             {group.items.map((item) => {
-              const isSettingsSub =
-                item.href === "/settings" &&
-                SETTINGS_SUB_ROUTES.some((r) => pathname.startsWith(r));
               const isActive =
                 pathname === item.href ||
-                (item.href !== "/" && pathname.startsWith(`${item.href}`)) ||
-                isSettingsSub;
+                (item.href !== "/" && pathname.startsWith(`${item.href}`));
               return (
                 <Link
                   key={item.href}
@@ -140,7 +137,7 @@ export function Sidebar() {
                   className={`sidebar-link ${isActive ? "active" : ""}`}
                   title={isCollapsed ? item.label : undefined}
                 >
-                  <span className="sidebar-icon">{item.icon}</span>
+                  <span className="sidebar-icon" aria-hidden="true">{item.icon}</span>
                   {!isCollapsed && <span className="sidebar-label">{item.label}</span>}
                 </Link>
               );
@@ -172,7 +169,7 @@ export function Sidebar() {
               router.refresh();
             }}
           >
-            <span className="sidebar-icon">🚪</span>
+            <span className="sidebar-icon" aria-hidden="true">🚪</span>
             {!isCollapsed && <span className="sidebar-label">登出</span>}
           </button>
         )}

@@ -78,7 +78,7 @@ export function MatrixFooterTotals({
             ${Math.round(monthlyFixedTotals[m] ?? 0).toLocaleString()}
           </td>
         ))}
-        {hasEditAction && <td />}
+        <td />
       </tr>
 
       {/* Row 2: Rolling Living Budget Subtotal */}
@@ -111,7 +111,7 @@ export function MatrixFooterTotals({
             ${Math.round(monthlyRollingTotals[m] ?? 0).toLocaleString()}
           </td>
         ))}
-        {hasEditAction && <td />}
+        <td />
       </tr>
 
       {/* Row 3: Grand Total Budget Per Month (Dynamic: Past Actual + Future Budget) */}
@@ -153,7 +153,7 @@ export function MatrixFooterTotals({
             ${Math.round(monthlyGrandTotals[m] ?? 0).toLocaleString()}
           </td>
         ))}
-        {hasEditAction && <td />}
+        <td />
       </tr>
 
       {/* Row 4: Pure Planned / Expected Budget Per Month (Original Schedule Baseline) */}
@@ -197,7 +197,7 @@ export function MatrixFooterTotals({
               ${Math.round(monthlyPlannedTotals[m] ?? 0).toLocaleString()}
             </td>
           ))}
-          {hasEditAction && <td />}
+          <td />
         </tr>
       )}
     </tfoot>

@@ -429,25 +429,26 @@ export const accountsRouter = router({
           }
 
           const diffMinor = newBalMinor - expectedMinor;
-          if (input.autoAdjust && diffMinor !== 0n) {
+          if (diffMinor !== 0n) {
             adjustedCount += 1;
+            const absDiff = diffMinor > 0n ? diffMinor : -diffMinor;
             await tx.insert(transactions).values({
               userId: ctx.user.id,
               type: diffMinor > 0n ? "income" : "expense",
-              amountMinor: diffMinor > 0n ? diffMinor : -diffMinor,
+              amountMinor: absDiff,
               currency: acct.currency,
               accountId: acct.id,
               categoryId: null,
               occurredAt: now,
               source: "reconciliation",
-              note: `餘額對帳自動補正（${diffMinor > 0n ? "+" : "−"}${toDecimalString({ amount: diffMinor > 0n ? diffMinor : -diffMinor, currency: acct.currency })} ${acct.currency}，不計入預算與所得稅）`,
+              note: `[LEDGER_ADJ] 月結餘額對帳校正（${diffMinor > 0n ? "+" : "−"}${toDecimalString({ amount: absDiff, currency: acct.currency })} ${acct.currency}，不計入預算與所得稅）`,
             });
           }
 
+          // Preserve immutable openingBalanceMinor; only refresh balanceUpdatedAt timestamp (T3-5)
           await tx
             .update(accounts)
             .set({
-              openingBalanceMinor: newBalMinor,
               balanceUpdatedAt: now,
             })
             .where(eq(accounts.id, acct.id));
@@ -596,6 +597,20 @@ export const accountsRouter = router({
           ? fromDecimal(input.openingBalance, existing.currency).amount
           : existing.openingBalanceMinor;
 
+      if (openingBalanceMinor !== existing.openingBalanceMinor) {
+        const [hasTx] = await ctx.db
+          .select({ id: transactions.id })
+          .from(transactions)
+          .where(and(eq(transactions.accountId, existing.id), isNull(transactions.deletedAt)))
+          .limit(1);
+        if (hasTx) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "此帳戶已有交易紀錄，禁止直接覆寫期初餘額；請改用「對帳校正餘額」留存校正分錄。",
+          });
+        }
+      }
+
       const [updated] = await ctx.db
         .update(accounts)
         .set({
@@ -635,13 +650,14 @@ export const accountsRouter = router({
       return updated;
     }),
 
-  /** Reconcile: set an account's *current* balance directly (adjusts opening). */
+  /** Reconcile: adjust an account's current balance via an immutable reconciliation entry (never overwrites openingBalanceMinor). */
   setBalance: protectedProcedure
     .input(
       z.object({
         id: z.string().uuid(),
         balance: signedDecimal,
         prevBalance: signedDecimal.optional(),
+        reason: z.string().max(200).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -669,11 +685,36 @@ export const accountsRouter = router({
         }
 
         const targetMinor = fromDecimal(input.balance, existing.currency).amount;
+        const deltaMinor = targetMinor - currentMinor;
+        const now = new Date();
+        const reason = input.reason?.trim() || "網銀餘額對帳校正";
 
-        // Confirmed/manual balance is stored directly in openingBalanceMinor (no daily auto-deduction).
+        if (deltaMinor !== 0n) {
+          const absDelta = deltaMinor > 0n ? deltaMinor : -deltaMinor;
+          const deltaStr = `${deltaMinor > 0n ? "+" : "−"}${toDecimalString({ amount: absDelta, currency: existing.currency })} ${existing.currency}`;
+          await dbTx.insert(transactions).values({
+            userId: ctx.user.id,
+            type: deltaMinor > 0n ? "income" : "expense",
+            amountMinor: absDelta,
+            currency: existing.currency,
+            accountId: existing.id,
+            categoryId: null,
+            occurredAt: now,
+            source: "reconciliation",
+            note: `[LEDGER_ADJ] ${reason}（${deltaStr}，不計入預算與所得稅）`,
+          });
+
+          await dbTx.insert(auditLog).values({
+            userId: ctx.user.id,
+            action: "reconcile_balance",
+            entity: "account",
+            summary: `${existing.name} 餘額校正 ${deltaStr}（${reason}）`,
+          });
+        }
+
         const [updated] = await dbTx
           .update(accounts)
-          .set({ openingBalanceMinor: targetMinor, balanceUpdatedAt: new Date() })
+          .set({ balanceUpdatedAt: now })
           .where(eq(accounts.id, input.id))
           .returning();
         return updated;

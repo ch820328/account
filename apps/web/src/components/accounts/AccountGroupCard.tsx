@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Amount } from "@/components/Amount";
 import { AmountInput } from "@/components/AmountInput";
+import { minorToDecimalInput } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
 import Link from "next/link";
 import {
@@ -227,7 +228,7 @@ export function AccountGroupCard({
                         setEditBillingDay(a.billingDay ? String(a.billingDay) : "");
                         setEditRepaymentDay(a.repaymentDay ? String(a.repaymentDay) : "");
                         setEditType(a.type);
-                        setBalanceDraft(String(Number(a.balanceMinor) / 100));
+                        setBalanceDraft(minorToDecimalInput(a.balanceMinor, a.currency));
                       }}
                       style={{ padding: "6px 8px", display: "inline-flex", alignItems: "center", whiteSpace: "nowrap" }}
                     >
@@ -558,7 +559,7 @@ export function AccountGroupCard({
                         onClick={() => {
                           if (a.type === "rsu") return;
                           setQuickBalId(a.accountId);
-                          setQuickBalVal(String(Number(a.balanceMinor) / 100));
+                          setQuickBalVal(minorToDecimalInput(a.balanceMinor, a.currency));
                         }}
                         style={{
                           display: "flex",
@@ -622,7 +623,7 @@ export function AccountGroupCard({
                               setEditRepaymentDay(a.repaymentDay ? String(a.repaymentDay) : "");
                               setEditType(a.type);
                               setEditParentId(a.parentId ?? "");
-                              setBalanceDraft(String(Number(a.balanceMinor) / 100));
+                              setBalanceDraft(minorToDecimalInput(a.balanceMinor, a.currency));
                             }}
                             style={{ padding: "6px 8px", display: "inline-flex", alignItems: "center" }}
                           >

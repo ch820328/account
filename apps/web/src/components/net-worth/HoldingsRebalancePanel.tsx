@@ -4,7 +4,9 @@ import { Amount } from "@/components/Amount";
 import { niceConfirm } from "@/lib/confirm";
 import { fmt, toMajor } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+
+const REBALANCE_TARGETS_KEY = "acc:rebalance-targets-v1";
 
 interface NetWorthAssetBuckets {
   baseCurrency: string;
@@ -19,6 +21,14 @@ interface NetWorthAssetBuckets {
 export function HoldingsRebalancePanel({ buckets }: { buckets: NetWorthAssetBuckets }) {
   const utils = trpc.useUtils();
   const holdingsQuery = trpc.holdings.list.useQuery();
+  const fxRatesQuery = trpc.accounts.activeFxRates.useQuery(undefined, { staleTime: 5 * 60_000 });
+  const fxRateMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of fxRatesQuery.data?.rates ?? []) {
+      map.set(r.currency.toUpperCase(), r.rate);
+    }
+    return map;
+  }, [fxRatesQuery.data?.rates]);
   const saveManual = trpc.holdings.saveManual.useMutation({
     onSuccess: () => {
       utils.holdings.list.invalidate();
@@ -45,11 +55,48 @@ export function HoldingsRebalancePanel({ buckets }: { buckets: NetWorthAssetBuck
   const [price, setPrice] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Target allocation sliders (%) — sum checked dynamically
-  const [targetTwStockPct, setTargetTwStockPct] = useState(35);
-  const [targetUsStockPct, setTargetUsStockPct] = useState(35);
-  const [targetTwdCashPct, setTargetTwdCashPct] = useState(20);
-  const [targetFxCashPct, setTargetFxCashPct] = useState(10);
+  // Target allocation sliders (%) — persisted in localStorage so reload doesn't reset (T4-3)
+  const [targetTwStockPct, setTargetTwStockPct] = useState(30);
+  const [targetUsStockPct, setTargetUsStockPct] = useState(30);
+  const [targetGsuPct, setTargetGsuPct] = useState(15);
+  const [targetBondPct, setTargetBondPct] = useState(5);
+  const [targetTwdCashPct, setTargetTwdCashPct] = useState(15);
+  const [targetFxCashPct, setTargetFxCashPct] = useState(5);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(REBALANCE_TARGETS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<Record<string, number>>;
+        if (typeof parsed.tw === "number") setTargetTwStockPct(parsed.tw);
+        if (typeof parsed.us === "number") setTargetUsStockPct(parsed.us);
+        if (typeof parsed.gsu === "number") setTargetGsuPct(parsed.gsu);
+        if (typeof parsed.bond === "number") setTargetBondPct(parsed.bond);
+        if (typeof parsed.twd === "number") setTargetTwdCashPct(parsed.twd);
+        if (typeof parsed.fx === "number") setTargetFxCashPct(parsed.fx);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        REBALANCE_TARGETS_KEY,
+        JSON.stringify({
+          tw: targetTwStockPct,
+          us: targetUsStockPct,
+          gsu: targetGsuPct,
+          bond: targetBondPct,
+          twd: targetTwdCashPct,
+          fx: targetFxCashPct,
+        }),
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [targetTwStockPct, targetUsStockPct, targetGsuPct, targetBondPct, targetTwdCashPct, targetFxCashPct]);
 
   const base = buckets.baseCurrency;
   const rows = useMemo(() => holdingsQuery.data ?? [], [holdingsQuery.data]);
@@ -82,9 +129,10 @@ export function HoldingsRebalancePanel({ buckets }: { buckets: NetWorthAssetBuck
 
     for (const h of rows) {
       if (h.marketValueMinor == null) continue;
-      // Approximate base value (exact for TWD, USD uses ratio from total if available)
+      // Convert using live FX rates (no hardcoded FX=32 — T4-3)
       const rawMajor = toMajor(h.marketValueMinor, h.currency);
-      const estBaseMajor = h.currency === base ? rawMajor : rawMajor * 32;
+      const liveRate = h.currency.toUpperCase() === base.toUpperCase() ? 1 : (fxRateMap.get(h.currency.toUpperCase()) ?? 1);
+      const estBaseMajor = rawMajor * liveRate;
       const pct = (estBaseMajor / totalAssetsMajor) * 100;
       if (pct >= 20) {
         items.push({
@@ -96,16 +144,28 @@ export function HoldingsRebalancePanel({ buckets }: { buckets: NetWorthAssetBuck
       }
     }
     return items;
-  }, [rows, buckets.rsuAccountMinor, totalAssetsMajor, base]);
+  }, [rows, buckets.rsuAccountMinor, totalAssetsMajor, base, fxRateMap]);
 
-  const targetSum = targetTwStockPct + targetUsStockPct + targetTwdCashPct + targetFxCashPct;
+  const targetSum =
+    targetTwStockPct + targetUsStockPct + targetGsuPct + targetBondPct + targetTwdCashPct + targetFxCashPct;
 
   const rebalanceRows = useMemo(() => {
+    // Separate diversified US ETFs vs single-company GSU, add Bonds bucket, and stop double-counting / deducting GSU from foreignCash (T4-3)
+    const bondActualMajor = rows
+      .filter((h) => /bond|債|tlt|bnd|agg|ief|shy|00679b|00687b/i.test(`${h.symbol} ${h.name}`))
+      .reduce((sum, h) => {
+        if (h.marketValueMinor == null) return sum;
+        const raw = toMajor(h.marketValueMinor, h.currency);
+        const rate = h.currency.toUpperCase() === base.toUpperCase() ? 1 : (fxRateMap.get(h.currency.toUpperCase()) ?? 1);
+        return sum + raw * rate;
+      }, 0);
     const actuals = [
       { key: "tw", label: "台股部位", color: "var(--income)", actual: toMajor(buckets.twStocksMinor, base), targetPct: targetTwStockPct },
-      { key: "us", label: "美股 / GSU 部位", color: "#b18cff", actual: toMajor(buckets.usStocksMinor + buckets.rsuAccountMinor, base), targetPct: targetUsStockPct },
+      { key: "us", label: "美股 ETF 部位", color: "#a78bfa", actual: Math.max(0, toMajor(buckets.usStocksMinor, base) - bondActualMajor), targetPct: targetUsStockPct },
+      { key: "gsu", label: "GSU 單股部位", color: "#f59e0b", actual: toMajor(buckets.rsuAccountMinor, base), targetPct: targetGsuPct },
+      { key: "bond", label: "債券部位 (Bonds)", color: "#2dd4bf", actual: bondActualMajor, targetPct: targetBondPct },
       { key: "twd", label: `${base} 現金／活存`, color: "var(--accent)", actual: toMajor(buckets.twdCashMinor, base), targetPct: targetTwdCashPct },
-      { key: "fx", label: "外幣現金（不含 GSU）", color: "#60b4ff", actual: Math.max(0, toMajor(buckets.foreignCashMinor - buckets.rsuAccountMinor, base)), targetPct: targetFxCashPct },
+      { key: "fx", label: "外幣現金", color: "#60b4ff", actual: Math.max(0, toMajor(buckets.foreignCashMinor, base)), targetPct: targetFxCashPct },
     ];
     const total = actuals.reduce((s, a) => s + a.actual, 0);
     return actuals.map((a) => {
@@ -115,7 +175,7 @@ export function HoldingsRebalancePanel({ buckets }: { buckets: NetWorthAssetBuck
       const diff = targetValue - a.actual;
       return { ...a, actualPct, normalizedTargetPct, targetValue, diff };
     });
-  }, [buckets, base, targetTwStockPct, targetUsStockPct, targetTwdCashPct, targetFxCashPct, targetSum]);
+  }, [buckets, base, rows, fxRateMap, targetTwStockPct, targetUsStockPct, targetGsuPct, targetBondPct, targetTwdCashPct, targetFxCashPct, targetSum]);
 
   function handleEdit(h: (typeof rows)[number]) {
     setSymbol(h.symbol);
@@ -222,7 +282,7 @@ export function HoldingsRebalancePanel({ buckets }: { buckets: NetWorthAssetBuck
               <input
                 value={symbol}
                 onChange={(e) => setSymbol(e.target.value)}
-                placeholder={market === "TW" ? "例如 0050 / 2330" : "例如 VOO / GOOG"}
+                placeholder={market === "TW" ? "例如 0050 / 2330" : "例如 VOO / VTI"}
                 required
               />
             </label>

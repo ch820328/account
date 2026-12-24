@@ -104,9 +104,10 @@ export function CategoryMonthlyStepChart({
     return { W, H, padL, padR, padT, padB, plotW, plotH, step, xs, vals, outVals, maxOut, maxBarH, baseY, yOf, linePath, areaPath, ticks };
   }, [points]);
 
+  const rawUid = React.useId();
   if (!activePoint || points.length === 0) return null;
 
-  const gradId = `catStepGrad_${color.replace("#", "")}`;
+  const gradId = `catStepGrad_${rawUid.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   return (
     <div

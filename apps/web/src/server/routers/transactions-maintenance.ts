@@ -1,8 +1,15 @@
 import {
   accounts,
+  annualBudgets,
   auditLog,
   categories,
+  categoryBudgets,
+  einvoices,
+  loanPaymentSchedules,
+  monthConfirmations,
+  rsuGrants,
   tags,
+  taxEstimates,
   transactions,
   transactionSplits,
   transactionTags,
@@ -16,11 +23,12 @@ import {
   importAccountTransactions,
   validateSplitsTotal,
 } from "@acc/core";
-import { fromDecimal } from "@acc/money";
+import { fromDecimal, toDecimalString } from "@acc/money";
 import { TRPCError } from "@trpc/server";
 import { type SQL, and, asc, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure } from "../trpc";
+import { assertMonthNotLocked } from "./month-lock";
 import { decimalSchema as decimal } from "./shared";
 
 /**
@@ -53,6 +61,14 @@ export const transactionsMaintenanceProcedures = {
   restore: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
+      const [candidate] = await ctx.db
+        .select({ occurredAt: transactions.occurredAt, statementMonth: transactions.statementMonth })
+        .from(transactions)
+        .where(and(eq(transactions.id, input.id), eq(transactions.userId, ctx.user.id)))
+        .limit(1);
+      if (!candidate) throw new TRPCError({ code: "NOT_FOUND", message: "找不到可還原的交易" });
+      await assertMonthNotLocked(ctx.db, ctx.user.id, candidate.occurredAt, candidate.statementMonth);
+
       const [restored] = await ctx.db
         .update(transactions)
         .set({ deletedAt: null })
@@ -63,7 +79,7 @@ export const transactionsMaintenanceProcedures = {
         userId: ctx.user.id,
         action: "restore",
         entity: "transaction",
-        summary: `還原交易 ${Math.round(Number(restored.amountMinor) / 100).toLocaleString()} ${restored.currency}${restored.note ? ` · ${restored.note}` : ""}`,
+        summary: `還原交易 ${toDecimalString({ amount: restored.amountMinor, currency: restored.currency })} ${restored.currency}${restored.note ? ` · ${restored.note}` : ""}`,
       });
       return restored;
     }),
@@ -114,6 +130,24 @@ export const transactionsMaintenanceProcedures = {
           .limit(1);
         if (!tagRow) throw new TRPCError({ code: "NOT_FOUND", message: "找不到標籤" });
       }
+      const targetRows = await ctx.db
+        .select({ occurredAt: transactions.occurredAt, statementMonth: transactions.statementMonth })
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.userId, ctx.user.id),
+            inArray(transactions.id, input.ids),
+            isNull(transactions.deletedAt),
+          ),
+        );
+      const checkedKeys = new Set<string>();
+      for (const row of targetRows) {
+        const key = `${row.statementMonth ?? ""}|${row.occurredAt.toISOString().slice(0, 10)}`;
+        if (checkedKeys.has(key)) continue;
+        checkedKeys.add(key);
+        await assertMonthNotLocked(ctx.db, ctx.user.id, row.occurredAt, row.statementMonth);
+      }
+
       const updatedCount = await ctx.db.transaction(async (dbTx) => {
         const patch: Partial<typeof transactions.$inferInsert> = {};
         if (input.categoryId !== undefined) patch.categoryId = input.categoryId;
@@ -170,6 +204,24 @@ export const transactionsMaintenanceProcedures = {
   batchDelete: protectedProcedure
     .input(z.object({ ids: z.array(z.string().uuid()).min(1).max(500) }))
     .mutation(async ({ ctx, input }) => {
+      const targetRows = await ctx.db
+        .select({ occurredAt: transactions.occurredAt, statementMonth: transactions.statementMonth })
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.userId, ctx.user.id),
+            inArray(transactions.id, input.ids),
+            isNull(transactions.deletedAt),
+          ),
+        );
+      const checkedKeys = new Set<string>();
+      for (const row of targetRows) {
+        const key = `${row.statementMonth ?? ""}|${row.occurredAt.toISOString().slice(0, 10)}`;
+        if (checkedKeys.has(key)) continue;
+        checkedKeys.add(key);
+        await assertMonthNotLocked(ctx.db, ctx.user.id, row.occurredAt, row.statementMonth);
+      }
+
       const deleted = await ctx.db
         .update(transactions)
         .set({ deletedAt: new Date() })
@@ -363,9 +415,58 @@ export const transactionsMaintenanceProcedures = {
       }));
 
       const csv = buildTransactionsCsv(exportRows);
+      // Full auditable ledger backup bundle (accounts, categories, splits, budgets, loans, einvoices, locks, RSU, tax — T5-6)
+      const [
+        allAccounts,
+        allCategories,
+        allSplits,
+        allAnnualBudgets,
+        allCategoryBudgets,
+        allLoans,
+        allEinvoices,
+        allConfirmations,
+        allRsuGrants,
+        allTaxEstimates,
+      ] = await Promise.all([
+        ctx.db.select().from(accounts).where(eq(accounts.userId, ctx.user.id)),
+        ctx.db.select().from(categories).where(eq(categories.userId, ctx.user.id)),
+        ctx.db
+          .select({
+            id: transactionSplits.id,
+            transactionId: transactionSplits.transactionId,
+            categoryId: transactionSplits.categoryId,
+            amountMinor: transactionSplits.amountMinor,
+            note: transactionSplits.note,
+          })
+          .from(transactionSplits)
+          .innerJoin(transactions, eq(transactionSplits.transactionId, transactions.id))
+          .where(eq(transactions.userId, ctx.user.id)),
+        ctx.db.select().from(annualBudgets).where(eq(annualBudgets.userId, ctx.user.id)),
+        ctx.db.select().from(categoryBudgets).where(eq(categoryBudgets.userId, ctx.user.id)),
+        ctx.db.select().from(loanPaymentSchedules).where(eq(loanPaymentSchedules.userId, ctx.user.id)),
+        ctx.db.select().from(einvoices).where(eq(einvoices.userId, ctx.user.id)),
+        ctx.db.select().from(monthConfirmations).where(eq(monthConfirmations.userId, ctx.user.id)),
+        ctx.db.select().from(rsuGrants).where(eq(rsuGrants.userId, ctx.user.id)),
+        ctx.db.select().from(taxEstimates).where(eq(taxEstimates.userId, ctx.user.id)),
+      ]);
+      const bigintReplacer = (_k: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v);
       const json = JSON.stringify(
-        exportRows.map((r) => ({ ...r, amountMinor: r.amountMinor.toString() })),
-        null,
+        {
+          schemaVersion: 2,
+          exportedAt: new Date().toISOString(),
+          transactions: exportRows,
+          accounts: allAccounts,
+          categories: allCategories,
+          transactionSplits: allSplits,
+          annualBudgets: allAnnualBudgets,
+          categoryBudgets: allCategoryBudgets,
+          loanPaymentSchedules: allLoans,
+          einvoices: allEinvoices,
+          monthConfirmations: allConfirmations,
+          rsuGrants: allRsuGrants,
+          taxEstimates: allTaxEstimates,
+        },
+        bigintReplacer,
         2,
       );
       return { count: exportRows.length, csv, json };

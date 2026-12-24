@@ -577,7 +577,7 @@ export async function monthlyHistory(
   for (const key of order) {
     while (ti < txs.length && getAccountingMonthKey(txs[ti]!.occurredAt, paydayDay) <= key) {
       const t = txs[ti]!;
-      const amt = toBase(t.amountMinor, t.currency);
+      const amt = toBase(t.amountMinor, t.currency, t.fxRateToBase);
       running += cashDelta({
         type: t.type,
         amtBase: amt,

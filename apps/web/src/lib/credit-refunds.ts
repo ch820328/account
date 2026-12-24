@@ -79,8 +79,12 @@ export function partitionRefundedCreditPairs<T extends RefundMatchableTx>(
       return expNorm === refNorm || expNorm.includes(refNorm) || refNorm.includes(expNorm);
     });
 
-    if (!matched) {
+    // Strict fallback (T5-4): only match within 24h when BOTH sides lack merchant text;
+    // never blindly cancel two different merchants that happen to share the same amount within 24h.
+    if (!matched && !refNorm) {
       matched = candidates.find((exp) => {
+        const expNorm = normalizeMerchant(exp.statementSummary ?? exp.note);
+        if (expNorm) return false;
         const expTs = new Date(exp.occurredAt).getTime();
         return Math.abs(refTs - expTs) <= 24 * 3600 * 1000;
       });

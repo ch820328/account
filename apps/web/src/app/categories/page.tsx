@@ -47,7 +47,7 @@ export default function CategoriesPage() {
       <div className="container">
         <div className="row-inline" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 20 }}>
           <div>
-            <h2 style={{ margin: 0 }}>分類管理</h2>
+            <h1 style={{ margin: 0 }}>分類管理</h1>
             <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
               支出以核心大類為根架構（含食衣住行育樂、家庭扶養、醫療保險、貸款、稅費與零用金），支援兩層子分類（如：稅費 ➔ 所得稅，或 貸款 ➔ 房貸支出）。
             </p>

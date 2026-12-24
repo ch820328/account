@@ -1,5 +1,5 @@
 import { type Database, accounts, transactions } from "@acc/db";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, like } from "drizzle-orm";
 import { isLiabilityAccount } from "./accounts";
 import { getCreditCardsLiveSummary } from "./credit-billing";
 import { buildMonthTxFilter, getUserPaydayDay } from "./dates";
@@ -67,9 +67,36 @@ export async function getAccountBalances(
   const loanIds = loanAccounts.map((a) => a.id);
 
   const creditBillByAccountId = new Map<string, bigint>();
+  const reconDeltaByAccountId = new Map<string, bigint>();
+  const nonCreditLoanIds = userAccounts
+    .filter((a) => a.type !== "credit" && a.type !== "loan")
+    .map((a) => a.id);
 
   const [, loanOwedMap] = await Promise.all([
     (async () => {
+      if (nonCreditLoanIds.length > 0) {
+        const reconRows = await db
+          .select({
+            accountId: transactions.accountId,
+            type: transactions.type,
+            amountMinor: transactions.amountMinor,
+          })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.userId, userId),
+              inArray(transactions.accountId, nonCreditLoanIds),
+              eq(transactions.source, "reconciliation"),
+              like(transactions.note, "[LEDGER_ADJ]%"),
+              isNull(transactions.deletedAt),
+            ),
+          );
+        for (const r of reconRows) {
+          const cur = reconDeltaByAccountId.get(r.accountId) ?? 0n;
+          const delta = r.type === "income" ? r.amountMinor : r.type === "expense" ? -r.amountMinor : 0n;
+          reconDeltaByAccountId.set(r.accountId, cur + delta);
+        }
+      }
       if (creditIds.length === 0) return;
 
       if (targetMonth) {
@@ -130,6 +157,8 @@ export async function getAccountBalances(
       if (loanOwedMap.has(acct.id)) {
         balance = loanOwedMap.get(acct.id) ?? 0n;
       }
+    } else if (reconDeltaByAccountId.has(acct.id)) {
+      balance += reconDeltaByAccountId.get(acct.id) ?? 0n;
     }
 
     return {

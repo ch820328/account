@@ -55,6 +55,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "無效或已撤銷的 API Token" }, { status: 401 });
   }
 
+  const ttlDays = Math.max(1, Number(process.env.API_TOKEN_TTL_DAYS ?? 365) || 365);
+  const expiresAtMs = new Date(tokenRow.createdAt).getTime() + ttlDays * 24 * 60 * 60 * 1000;
+  if (Date.now() > expiresAtMs) {
+    return NextResponse.json({ error: "API Token 已超過有效期限，請於設定頁重新建立" }, { status: 401 });
+  }
+
   const rateCheck = checkQuickEntryRateLimit(tokenHash);
   if (!rateCheck.allowed) {
     return NextResponse.json(

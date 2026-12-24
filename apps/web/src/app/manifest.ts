@@ -12,6 +12,18 @@ export default function manifest(): MetadataRoute.Manifest {
     lang: "zh-TW",
     icons: [
       {
+        src: "/icons/icon-192.png",
+        sizes: "192x192",
+        type: "image/png",
+        purpose: "any",
+      },
+      {
+        src: "/icons/icon-512.png",
+        sizes: "512x512",
+        type: "image/png",
+        purpose: "maskable",
+      },
+      {
         src: "/icons/icon-192.svg",
         sizes: "192x192",
         type: "image/svg+xml",
@@ -38,7 +50,7 @@ export default function manifest(): MetadataRoute.Manifest {
       {
         name: "淨資產與持倉",
         short_name: "淨資產",
-        url: "/net-worth",
+        url: "/accounts?tab=networth",
       },
     ],
   };

@@ -39,4 +39,28 @@ describe("simulateTenYearScenarios", () => {
     });
     expect(stressed.finalInvestedNetWorthTwd).toBeLessThan(base.finalInvestedNetWorthTwd);
   });
+
+  it("subtracts remaining mortgage principal from FIRE check and models SORR early crash", () => {
+    // 25M investable assets vs 15M mortgage = 10M net investable; 25 * 1M = 25M FIRE target -> NOT reached!
+    const withMortgage = simulateTenYearScenarios({
+      ...baseInput,
+      years: 1,
+      startingInvestableTwd: 25_000_000,
+      startingMortgagePrincipalTwd: 15_000_000,
+      annualCashSalaryTwd: 1_200_000,
+      annualGsuUsd: 0,
+      annualLivingExpenseTwd: 1_000_000,
+      investReturnPct: 5,
+    });
+    expect(withMortgage.points[0]!.fireReached).toBe(false);
+
+    // Same geometric-ish average return, but early crash (SORR) ends lower than smooth return
+    const smooth = simulateTenYearScenarios({ ...baseInput, investReturnPct: 6 });
+    const sorr = simulateTenYearScenarios({
+      ...baseInput,
+      investReturnPct: 6,
+      annualReturnOverrides: [-25, -10, 12, 12, 12, 12, 12, 12, 12, 12],
+    });
+    expect(sorr.points[1]!.investedNetWorthTwd).toBeLessThan(smooth.points[1]!.investedNetWorthTwd);
+  });
 });

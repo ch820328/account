@@ -22,8 +22,8 @@ interface PieChartMetricsHeaderProps {
   budgetUsagePct: number;
   surplusMajor: number;
   hasSurplus: boolean;
-  isFallbackIncome: boolean;
-  savingsRate: number;
+  hasRecordedIncome: boolean;
+  savingsRate: number | null;
   centerTitle?: string;
   subtitle?: string;
 }
@@ -35,7 +35,7 @@ export function PieChartMetricsHeader({
   budgetUsagePct,
   surplusMajor,
   hasSurplus,
-  isFallbackIncome,
+  hasRecordedIncome,
   savingsRate,
   centerTitle,
   subtitle,
@@ -121,8 +121,11 @@ export function PieChartMetricsHeader({
           {fmt(toMinor(Math.abs(surplusMajor), currency), currency)}
         </div>
         <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
-          {hasSurplus ? "當月結餘" : "當月超支"}
-          {isFallbackIncome ? " (依常態月薪 $170,200)" : ""}
+          {!hasRecordedIncome
+            ? "當月淨流出 (尚無收入紀錄)"
+            : hasSurplus
+            ? "當月結餘"
+            : "當月超支"}
         </div>
       </div>
 
@@ -132,14 +135,19 @@ export function PieChartMetricsHeader({
           style={{
             fontSize: "clamp(18px, 2.2vw, 24px)",
             fontWeight: 700,
-            color: savingsRate >= 0 ? "#22c55e" : "#f43f5e",
+            color:
+              savingsRate === null
+                ? "var(--muted)"
+                : savingsRate >= 0
+                ? "#22c55e"
+                : "#f43f5e",
             fontFamily: "var(--font-mono, monospace)",
           }}
         >
-          {savingsRate.toFixed(0)}%
+          {savingsRate === null ? "—" : `${savingsRate.toFixed(0)}%`}
         </div>
         <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
-          Savings rate (儲蓄率)
+          {savingsRate === null ? "Savings rate (尚無收入)" : "Savings rate (儲蓄率)"}
         </div>
       </div>
     </div>

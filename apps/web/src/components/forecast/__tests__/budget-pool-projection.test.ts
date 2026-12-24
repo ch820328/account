@@ -6,6 +6,7 @@ import {
   getLiveCategoryAllocation,
   resolveCategoryOverrides,
   resolveGroupInputAmount,
+  splitMinorAcrossMonths,
   type BudgetEnvelopeGroup,
 } from "../budget-pool-projection";
 
@@ -179,5 +180,31 @@ describe("budget-pool-projection helpers", () => {
     expect(getLiveCategoryAllocation(g, 12_000_000n, { bonusMonth: 3, firstVestMonth: 4 }).poolAlloc.bonusMonths[2]).toBe(
       5_000_000n,
     );
+  });
+
+  it("distributes BigInt division remainder into the last month (plug) and preserves same-month bonus+stock", () => {
+    const splits = splitMinorAcrossMonths(100n, [1, 2, 3]);
+    expect(splits.map((s) => s.amountMinor)).toEqual([33n, 33n, 34n]);
+    expect(splits.reduce((s, x) => s + x.amountMinor, 0n)).toBe(100n);
+
+    // Same month (month 3) has both bonus and stock items — neither is lost
+    const g = makeGroupFixture({
+      bonusFundedKnownAnnualMinor: 4_000_000n,
+      stockFundedKnownAnnualMinor: 6_000_000n,
+      stockFundedItems: [
+        {
+          id: "stk-same-mo",
+          name: "股票稅金",
+          icon: null,
+          annualBaseMinor: 6_000_000n,
+          actualBaseMinor: 0n,
+          targetMonths: "3",
+          fundingSource: "stock",
+          isAutoTax: false,
+        },
+      ],
+    });
+    const resolved = resolveCategoryOverrides(g, 3, 3);
+    expect(resolved.saved[3]?.amountMinor).toBe(10_000_000n);
   });
 });

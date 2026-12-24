@@ -2,6 +2,9 @@
 
 import React, { useState } from "react";
 import { Amount } from "@/components/Amount";
+import { ModalDialog } from "@/components/ModalDialog";
+import { stripCategoryIcon } from "@acc/core/pillars";
+import { currencyExponent } from "@acc/money";
 import type { BudgetItem, MajorCategoryEnvelope } from "./types";
 
 export interface DailyAmortizedSummaryData {
@@ -69,10 +72,17 @@ export function DailyAmortizedExpenseModal({
   const hourlyBudgetMinor = dailyBudgetMinor / 24n;
   const monthlyEquivalentMinor = (dailyBudgetMinor * 365n) / 12n;
 
-  // Process all items for ranking
+  // Process all items for ranking (convert foreign currency to TWD minor units before ranking — T3-4)
   const sortedItems = [...budgetItems]
     .map((item) => {
-      const itemDailyMinor = item.annualAmountMinor / BigInt(daysInYear);
+      const itemCur = (item.currency || "TWD").toUpperCase();
+      const itemExp = currencyExponent(itemCur);
+      const isForeign = itemCur !== "TWD";
+      const rate = isForeign ? (item.fxRate && item.fxRate > 0 ? item.fxRate : 1) : 1;
+      const annualBaseMinor = isForeign
+        ? BigInt(Math.round((Number(item.annualAmountMinor) / 10 ** itemExp) * rate * 100))
+        : item.annualAmountMinor;
+      const itemDailyMinor = annualBaseMinor / BigInt(daysInYear);
       const itemElapsedMinor = itemDailyMinor * BigInt(elapsedDays);
       const sharePct =
         dailyBudgetMinor > 0n
@@ -80,6 +90,7 @@ export function DailyAmortizedExpenseModal({
           : 0;
       return {
         ...item,
+        annualBaseMinor,
         dailyMinor: itemDailyMinor,
         elapsedMinor: itemElapsedMinor,
         sharePct,
@@ -88,23 +99,10 @@ export function DailyAmortizedExpenseModal({
     .sort((a, b) => (b.dailyMinor > a.dailyMinor ? 1 : b.dailyMinor < a.dailyMinor ? -1 : 0));
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      style={{
-        position: "fixed",
-        inset: 0,
-        backgroundColor: "rgba(0, 0, 0, 0.75)",
-        backdropFilter: "blur(6px)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 9999,
-        padding: 16,
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel={`${targetYear} 年度每日生活成本統計`}
     >
       <div
         className="ff3-card"
@@ -330,10 +328,11 @@ export function DailyAmortizedExpenseModal({
 
                 const isExpanded = expandedCatKey === env.key;
 
+                const envClean = stripCategoryIcon(env.name);
                 const matchedItems = sortedItems.filter((b) => {
-                  const p = b.parentCategoryName || "";
-                  const c = b.categoryName || "";
-                  return p.includes(env.name) || c.includes(env.name);
+                  const p = stripCategoryIcon(b.parentCategoryName || "");
+                  const c = stripCategoryIcon(b.categoryName || "");
+                  return p === envClean || c === envClean;
                 });
 
                 return (
@@ -350,9 +349,16 @@ export function DailyAmortizedExpenseModal({
                     }}
                   >
                     {/* Category Summary Row */}
-                    <div
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
                       onClick={() => setExpandedCatKey(isExpanded ? null : env.key)}
                       style={{
+                        width: "100%",
+                        background: "transparent",
+                        border: "none",
+                        color: "inherit",
+                        textAlign: "left",
                         padding: "14px 18px",
                         cursor: "pointer",
                         display: "flex",
@@ -423,7 +429,7 @@ export function DailyAmortizedExpenseModal({
                           ▼
                         </span>
                       </div>
-                    </div>
+                    </button>
 
                     {/* Category Share Bar */}
                     <div style={{ padding: "0 18px 10px" }}>
@@ -522,7 +528,10 @@ export function DailyAmortizedExpenseModal({
                                 {onStartEdit && (
                                   <button
                                     type="button"
-                                    onClick={() => onStartEdit(item)}
+                                    onClick={() => {
+                                      onClose();
+                                      onStartEdit(item);
+                                    }}
                                     className="btn ghost"
                                     style={{ fontSize: 11, padding: "4px 8px" }}
                                   >
@@ -551,7 +560,9 @@ export function DailyAmortizedExpenseModal({
               {sortedItems.map((item, idx) => {
                 const rank = idx + 1;
                 const isTop3 = rank <= 3;
-                const medal = rank === 1 ? "" : rank === 2 ? "" : rank === 3 ? "" : `#${rank}`;
+                const medal = `#${rank}`;
+                const rankColor =
+                  rank === 1 ? "#fbbf24" : rank === 2 ? "#e2e8f0" : rank === 3 ? "#f59e0b" : "var(--muted)";
 
                 return (
                   <div
@@ -571,11 +582,11 @@ export function DailyAmortizedExpenseModal({
                     <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                       <span
                         style={{
-                          fontSize: isTop3 ? 20 : 12,
+                          fontSize: isTop3 ? 15 : 12,
                           fontWeight: 800,
                           width: 32,
                           textAlign: "center",
-                          color: isTop3 ? "#fbbf24" : "var(--muted)",
+                          color: rankColor,
                         }}
                       >
                         {medal}
@@ -618,7 +629,10 @@ export function DailyAmortizedExpenseModal({
                       {onStartEdit && (
                         <button
                           type="button"
-                          onClick={() => onStartEdit(item)}
+                          onClick={() => {
+                            onClose();
+                            onStartEdit(item);
+                          }}
                           className="btn ghost"
                           style={{ fontSize: 11, padding: "4px 8px" }}
                         >
@@ -657,6 +671,6 @@ export function DailyAmortizedExpenseModal({
           </button>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

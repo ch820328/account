@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   amountForPeriod,
   calculateLoanPaymentByPeriod,
+  computeEffectiveMortgageRate,
   computeEqualPmt,
   totalAdjustmentForPeriod,
 } from "./loan-math";
@@ -96,5 +97,36 @@ describe("loan-math pure amortization helpers", () => {
       period: 6,
     });
     expect(tieredRes.interestMinor).toBe(2_000_000n);
+  });
+
+  it("re-amortizes PMT from remaining principal on mid-loan rate hike and computes tax-shield effective rate", () => {
+    const baseCommon = {
+      amortizationMethod: "equal_principal_interest",
+      amountMinor: 0n,
+      rateMargin: "0",
+      totalPeriods: 360,
+      tiers: [],
+      initialPrincipalMinor: 10_000_000_00n,
+      baseRate: 2.0,
+    };
+    const noHikeP61 = calculateLoanPaymentByPeriod({ ...baseCommon, adjustments: [], period: 61 });
+    const hikedP61 = calculateLoanPaymentByPeriod({
+      ...baseCommon,
+      adjustments: [{ fromPeriod: 61, toPeriod: null, adjustmentRate: "1.0" }],
+      period: 61,
+    });
+    // Rate jumps from 2% to 3% at period 61 -> payment increases, and is LOWER than a loan that was 3% from period 1
+    // because periods 1..60 amortized more principal at 2% than at 3%
+    const always3PctP61 = calculateLoanPaymentByPeriod({
+      ...baseCommon,
+      baseRate: 3.0,
+      adjustments: [],
+      period: 61,
+    });
+    expect(hikedP61.amountMinor).toBeGreaterThan(noHikeP61.amountMinor);
+    expect(hikedP61.amountMinor).toBeLessThan(always3PctP61.amountMinor);
+
+    // 2.2% mortgage at 30% marginal tax bracket -> 1.54% effective rate
+    expect(computeEffectiveMortgageRate(2.2, 30)).toBeCloseTo(1.54, 4);
   });
 });

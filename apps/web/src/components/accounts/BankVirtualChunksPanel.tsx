@@ -33,10 +33,10 @@ export function BankVirtualChunksPanel() {
     const budgetData = budgetsQuery.data;
     if (!flowData || !budgetData) return [];
 
-    const hireDateStr = budgetData.hireDate ?? "2026-07-20";
-    const [hireY, hireM] = hireDateStr.split("-").map(Number);
+    const hireDateStr = budgetData.hireDate ?? null;
+    const [hireY, hireM] = hireDateStr ? hireDateStr.split("-").map(Number) : [0, 0];
     const isHireYear = Boolean(hireY && hireM && targetYear === hireY);
-    const rolloverStartMonth = isHireYear ? Math.min(8, targetMonth) : 1;
+    const rolloverStartMonth = isHireYear ? Math.min(Math.min(12, hireM! + 1), targetMonth) : 1;
     const bonusMonth = budgetData.compensation?.bonusMonth ?? 3;
     const stockFirstVestMonth = Math.max(
       1,

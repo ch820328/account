@@ -27,6 +27,19 @@ export interface LoanPeriodPaymentResult {
   period: number;
 }
 
+/**
+ * Compute after-tax effective mortgage interest rate accounting for Taiwan's 300k TWD
+ * mortgage interest itemized deduction tax shield (T4-2).
+ */
+export function computeEffectiveMortgageRate(
+  nominalRatePct: number,
+  marginalTaxRatePct: number,
+): number {
+  const rate = Math.max(0, nominalRatePct);
+  const tax = Math.min(45, Math.max(0, marginalTaxRatePct));
+  return Number((rate * (1 - tax / 100)).toFixed(4));
+}
+
 /** Standard level-payment (本息平均攤還) monthly payment formula. */
 export function computeEqualPmt(principal: number, monthlyRate: number, periods: number): number {
   if (principal <= 0 || periods <= 0) return 0;
@@ -145,18 +158,57 @@ export function calculateLoanPaymentByPeriod(params: {
   const amortPeriod = Math.max(1, period - graceUntilPeriod);
 
   if (amortizationMethod === "equal_principal_interest") {
-    if (r <= 0) {
-      const pmt = Math.round(initialPrincipal / remainingN);
-      return { amountMinor: BigInt(pmt) * 100n, interestMinor: 0n, isGrace: false, period };
+    // Step period-by-period so any mid-loan rate adjustment / subsidy expiry re-amortizes
+    // accurately on the ACTUAL remaining principal and remaining periods (T4-2).
+    const rateForPeriod = (p: number): { monthlyRate: number; isGraceP: boolean } => {
+      const tierP = activeTierForPeriod(p, tiers);
+      const isGraceP = tierP?.isGracePeriod ?? p <= graceUntilPeriod;
+      const effMargin =
+        tierP?.rateMargin && Number(tierP.rateMargin) !== 0 ? tierP.rateMargin : rateMargin;
+      const annualR = Number(baseRate) + (Number(effMargin) || 0) + totalAdjustmentForPeriod(p, adjustments);
+      return { monthlyRate: Math.max(0, annualR) / 100 / 12, isGraceP };
+    };
+
+    let remPrincipal = initialPrincipal;
+    let currentPmt = 0;
+    let lastAmortRate = -1;
+    let outPmt = 0;
+    let outInterest = 0;
+
+    for (let k = 1; k <= period; k++) {
+      const { monthlyRate: rk, isGraceP } = rateForPeriod(k);
+      if (isGraceP) {
+        const interestK = Math.max(0, remPrincipal * rk);
+        outPmt = interestK;
+        outInterest = interestK;
+        lastAmortRate = -1;
+        continue;
+      }
+
+      const remPeriodsAtK = totalN - k + 1;
+      if (remPeriodsAtK <= 0 || remPrincipal <= 0) {
+        outPmt = 0;
+        outInterest = 0;
+        break;
+      }
+
+      if (lastAmortRate !== rk) {
+        currentPmt = computeEqualPmt(remPrincipal, rk, remPeriodsAtK);
+        lastAmortRate = rk;
+      }
+
+      const interestK = Math.max(0, remPrincipal * rk);
+      const paymentK = k === totalN ? remPrincipal + interestK : Math.min(remPrincipal + interestK, currentPmt);
+      const principalK = Math.max(0, paymentK - interestK);
+
+      outPmt = paymentK;
+      outInterest = interestK;
+      remPrincipal = Math.max(0, remPrincipal - principalK);
     }
-    const compound = Math.pow(1 + r, remainingN);
-    const pmt = Math.round(computeEqualPmt(initialPrincipal, r, remainingN));
-    const remPrincipal =
-      (initialPrincipal * (compound - Math.pow(1 + r, amortPeriod - 1))) / (compound - 1);
-    const monthlyInterest = Math.max(0, Math.round(remPrincipal * r));
+
     return {
-      amountMinor: BigInt(pmt) * 100n,
-      interestMinor: BigInt(monthlyInterest) * 100n,
+      amountMinor: BigInt(Math.round(outPmt)) * 100n,
+      interestMinor: BigInt(Math.round(outInterest)) * 100n,
       isGrace: false,
       period,
     };

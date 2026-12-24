@@ -4,6 +4,9 @@ import {
   calculatePropertyTaxItem,
   calculateTaiwanTax,
   calculateVehicleTaxItem,
+  computeOptimalTaiwanDividendTax,
+  computeSecondGenNhiPremium,
+  computeTaiwanAmtTax,
   createDefaultDeductionConfig,
   createDefaultPropertyTaxItem,
   createDefaultVehicleTaxItem,
@@ -452,5 +455,60 @@ describe("calculateTaiwanTax", () => {
     });
     expect(hh2028.totalMembers).toBe(3);
     expect(hh2028.youngChildrenCount).toBe(1);
+  });
+
+  it("uses neutral single-filer defaults in createDefaultDeductionConfig()", () => {
+    const cfg = createDefaultDeductionConfig();
+    expect(cfg.insuranceMembers).toHaveLength(1);
+    expect(cfg.insuranceMembers[0]?.relation).toBe("self");
+  });
+
+  it("computes Taiwan dividend 8.5% vs 28% optimization, overseas AMT 7.5M, and 2.11% 2nd-gen NHI", () => {
+    const rules = resolveTaxRulesForYear(2026);
+    // High earner in 40% bracket -> 28% separate tax beats 40% consolidated
+    const highDiv = computeOptimalTaiwanDividendTax({
+      regularNetTaxableTwd: 6_000_000,
+      dividendTwd: 500_000,
+      brackets: rules.brackets,
+    });
+    expect(highDiv.optimalMethod).toBe("separate_28pct");
+    expect(highDiv.savingsTwd).toBeGreaterThan(0);
+
+    // Lower earner in 12% bracket -> 8.5% credit consolidated beats 28%
+    const lowDiv = computeOptimalTaiwanDividendTax({
+      regularNetTaxableTwd: 600_000,
+      dividendTwd: 200_000,
+      brackets: rules.brackets,
+    });
+    expect(lowDiv.optimalMethod).toBe("consolidated_8.5pct");
+
+    // AMT: overseas 5M (>= 1M included) + net taxable 4M = 9M -> (9M - 7.5M) * 20% = 300k
+    const amt = computeTaiwanAmtTax({
+      regularTaxTwd: 200_000,
+      netTaxableIncomeTwd: 4_000_000,
+      overseasIncomeTwd: 5_000_000,
+    });
+    expect(amt.amtTaxTwd).toBe(300_000);
+    expect(amt.amtAdditionalTaxTwd).toBe(100_000);
+    expect(amt.finalTaxTwd).toBe(300_000);
+
+    // Overseas under 1M is exempt from AMT
+    const amtExempt = computeTaiwanAmtTax({
+      regularTaxTwd: 200_000,
+      netTaxableIncomeTwd: 8_000_000,
+      overseasIncomeTwd: 999_999,
+    });
+    expect(amtExempt.includedOverseasIncomeTwd).toBe(0);
+
+    // 2nd-gen NHI 2.11%: bonus 1,000,000 vs 4 * 150,000 = 600,000 -> 400,000 * 2.11% = 8,440
+    // + single dividend 100,000 * 2.11% = 2,110 -> total 10,550
+    const nhi = computeSecondGenNhiPremium({
+      annualBonusTwd: 1_000_000,
+      insuredSalaryTwd: 150_000,
+      singleDividendOrInterestItemsTwd: [100_000, 15_000],
+    });
+    expect(nhi.bonusPremiumTwd).toBe(8_440);
+    expect(nhi.dividendInterestPremiumTwd).toBe(2_110);
+    expect(nhi.totalSupplementaryNhiTwd).toBe(10_550);
   });
 });

@@ -11,13 +11,24 @@ import dynamic from "next/dynamic";
 import { TransactionList } from "@/components/TransactionList";
 import { CreditTransactionGroupedList } from "@/components/CreditTransactionGroupedList";
 import { CreditCardSelector } from "@/components/CreditCardSelector";
-import { InlineFetchingBadge, SkeletonDashboard } from "@/components/Skeleton";
+import { InlineFetchingBadge, SkeletonDashboard, SkeletonTabPanel } from "@/components/Skeleton";
 import { DashboardStats } from "@/components/dashboard/DashboardStats";
-import { DashboardAccountOverview } from "@/components/dashboard/DashboardAccountOverview";
-import { DashboardPendingExpenses } from "@/components/dashboard/DashboardPendingExpenses";
-import { DashboardPendingReimbursements } from "@/components/dashboard/DashboardPendingReimbursements";
-import { ThreePoolCarryoverSankey } from "@/components/ThreePoolCarryoverSankey";
 import { fmt } from "@/lib/format";
+
+const DashboardAccountOverview = dynamic(
+  () => import("@/components/dashboard/DashboardAccountOverview").then((m) => m.DashboardAccountOverview),
+  { loading: () => <SkeletonTabPanel rows={3} chartHeight={0} /> },
+);
+const DashboardPendingExpenses = dynamic(
+  () => import("@/components/dashboard/DashboardPendingExpenses").then((m) => m.DashboardPendingExpenses),
+);
+const DashboardPendingReimbursements = dynamic(
+  () => import("@/components/dashboard/DashboardPendingReimbursements").then((m) => m.DashboardPendingReimbursements),
+);
+const ThreePoolCarryoverSankey = dynamic(
+  () => import("@/components/ThreePoolCarryoverSankey").then((m) => m.ThreePoolCarryoverSankey),
+  { loading: () => <SkeletonTabPanel rows={2} chartHeight={220} /> },
+);
 
 const QuickEntry = dynamic(
   () => import("@/components/QuickEntry").then((mod) => mod.QuickEntry),
@@ -144,7 +155,7 @@ export default function HomePage() {
   // All credit expenses & refunds across all cards for the month (single query reused for selected card & grand total)
   const allCreditExpenses = trpc.transactions.list.useQuery(
     {
-      limit: 1000,
+      limit: 5000,
       accountTypes: ["credit"],
       month: selectedMonth,
     },
@@ -383,9 +394,9 @@ export default function HomePage() {
         >
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>
+              <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>
                 收支看板
-              </h2>
+              </h1>
               {isMonthRefreshing && <InlineFetchingBadge label="更新資料中…" />}
             </div>
             <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>

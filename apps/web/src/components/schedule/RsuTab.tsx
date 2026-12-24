@@ -47,7 +47,7 @@ export function RsuTab() {
       {/* Single-setting Recurring Annual Refresh GSU Simulator (auto-stacks every year starting April) */}
       <RecurringRefreshRsuCard
         grants={grantList}
-        defaultSymbol={primaryGrant?.symbol || "GOOG"}
+        defaultSymbol={primaryGrant?.symbol || ""}
         defaultLivePrice={primaryGrant?.currentPrice ?? null}
       />
 
@@ -66,7 +66,7 @@ export function RsuTab() {
 
       {showManualBuilder && (
         <CustomRsuCalculator
-          defaultSymbol={primaryGrant?.symbol || "GOOG"}
+          defaultSymbol={primaryGrant?.symbol || ""}
           defaultLivePrice={primaryGrant?.currentPrice ?? null}
         />
       )}

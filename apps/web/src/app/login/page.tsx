@@ -2,6 +2,7 @@
 
 import { signIn } from "@/lib/auth-client";
 import { normalizeUsername } from "@/lib/auth-credentials";
+import { sanitizeReturnTo } from "@/lib/auth-redirect";
 import { useEffect, useState } from "react";
 
 const REMEMBER_ME_KEY = "acc:login-remember-me";
@@ -64,7 +65,11 @@ export default function LoginPage() {
         }
       }
 
-      window.location.href = "/";
+      const rawReturnTo =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("returnTo")
+          : null;
+      window.location.href = sanitizeReturnTo(rawReturnTo);
     } catch (err) {
       setError(err instanceof Error ? err.message : "發生錯誤");
     } finally {
@@ -75,9 +80,9 @@ export default function LoginPage() {
   return (
     <div className="container center">
       <form className="card auth-card" method="post" action="/login" onSubmit={submit}>
-        <div className="brand" style={{ marginBottom: 16, textAlign: "center" }}>
+        <h1 className="brand" style={{ margin: "0 0 16px", textAlign: "center", fontSize: 22 }}>
           登入
-        </div>
+        </h1>
 
         <label htmlFor="login-username">
           帳號
@@ -92,7 +97,7 @@ export default function LoginPage() {
             spellCheck={false}
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            placeholder="sepan"
+            placeholder="請輸入帳號"
             pattern="[a-zA-Z0-9_-]{3,32}"
             title="3–32 字元，僅限英文、數字、底線、連字號"
           />

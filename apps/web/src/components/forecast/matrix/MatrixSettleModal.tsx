@@ -1,5 +1,6 @@
 import React from "react";
 import { AccountOptions } from "@/components/AccountOptions";
+import { ModalDialog } from "@/components/ModalDialog";
 
 export interface SettleModalItem {
   budgetId: string;
@@ -40,17 +41,12 @@ export function MatrixSettleModal({
   const numAmount = parseFloat(settleModalItem.amount.replace(/,/g, "")) || 0;
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(0,0,0,0.7)",
-        zIndex: 1000,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 16,
-      }}
+    <ModalDialog
+      isOpen={true}
+      onClose={onClose}
+      disableDismiss={isPending}
+      ariaLabel={`直接扣款入帳：${settleModalItem.name}`}
+      backdropStyle={{ backgroundColor: "rgba(0,0,0,0.7)", zIndex: 1000 }}
     >
       <div
         className="ff3-card"
@@ -100,6 +96,7 @@ export function MatrixSettleModal({
             </label>
             <input
               type="number"
+              min="0"
               step="any"
               required
               value={settleModalItem.amount}
@@ -147,6 +144,7 @@ export function MatrixSettleModal({
               扣款帳戶 (銀行活存、信用卡或現金) *
             </label>
             <select
+              required
               value={settleModalItem.accountId}
               onChange={(e) =>
                 onChange({ ...settleModalItem, accountId: e.target.value })
@@ -161,6 +159,7 @@ export function MatrixSettleModal({
                 fontSize: 14,
               }}
             >
+              <option value="">請選擇扣款帳戶</option>
               <AccountOptions accounts={accounts} />
             </select>
           </div>
@@ -190,6 +189,6 @@ export function MatrixSettleModal({
           </div>
         </form>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

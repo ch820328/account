@@ -32,12 +32,13 @@ import {
   toBaseMinor,
   upcomingScheduled,
 } from "@acc/core";
-import { fromDecimal } from "@acc/money";
+import { fromDecimal, toDecimalString } from "@acc/money";
 import { TRPCError } from "@trpc/server";
 import { type SQL, and, asc, desc, eq, gte, ilike, lt, lte, or, inArray, notInArray, ne, sql, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 
+import { assertMonthNotLocked } from "./month-lock";
 import { decimalSchema as decimal, monthKeySchema } from "./shared";
 import { computeAccountFlowSummary } from "./transactions-flow";
 import { transactionsMaintenanceProcedures } from "./transactions-maintenance";
@@ -50,7 +51,7 @@ export const transactionsRouter = router({
     .input(
       z
         .object({
-          limit: z.number().int().min(1).max(1000).default(50),
+          limit: z.number().int().min(1).max(5000).default(50),
           /**
            * Cursor-based pagination (preferred over offset for large datasets).
            * Pass the `nextCursor` from the previous response to fetch the next page.
@@ -217,6 +218,7 @@ export const transactionsRouter = router({
           isReimbursement: transactions.isReimbursement,
           expenseScope: transactions.expenseScope,
           statementMonth: transactions.statementMonth,
+          loanPaymentScheduleId: transactions.loanPaymentScheduleId,
         })
         .from(transactions)
         .innerJoin(accounts, eq(transactions.accountId, accounts.id))
@@ -457,6 +459,7 @@ export const transactionsRouter = router({
           : null;
 
       const occurredAt = input.occurredAt ?? new Date();
+      await assertMonthNotLocked(ctx.db, ctx.user.id, occurredAt, input.statementMonth ?? null);
       const baseCurrency = getBaseCurrency().toUpperCase();
       let snapshotFxRate: string | null = null;
       if (currency !== baseCurrency) {
@@ -512,6 +515,18 @@ export const transactionsRouter = router({
         .where(and(eq(transactions.id, input.id), eq(transactions.userId, ctx.user.id)))
         .limit(1);
       if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "找不到交易" });
+
+      // Enforce server-side monthly reconciliation lock on both source and target months (T5-1)
+      await assertMonthNotLocked(ctx.db, ctx.user.id, existing.occurredAt, existing.statementMonth);
+      const targetOccurredAt = input.occurredAt ?? existing.occurredAt;
+      const targetStatementMonth =
+        input.statementMonth !== undefined ? input.statementMonth : existing.statementMonth;
+      if (
+        targetOccurredAt.getTime() !== existing.occurredAt.getTime() ||
+        targetStatementMonth !== existing.statementMonth
+      ) {
+        await assertMonthNotLocked(ctx.db, ctx.user.id, targetOccurredAt, targetStatementMonth);
+      }
 
       if (input.accountId && input.accountId !== existing.accountId) {
         const [acct] = await ctx.db
@@ -636,6 +651,20 @@ export const transactionsRouter = router({
   delete: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
+      const [candidate] = await ctx.db
+        .select({ occurredAt: transactions.occurredAt, statementMonth: transactions.statementMonth })
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.id, input.id),
+            eq(transactions.userId, ctx.user.id),
+            isNull(transactions.deletedAt),
+          ),
+        )
+        .limit(1);
+      if (!candidate) throw new TRPCError({ code: "NOT_FOUND", message: "找不到交易" });
+      await assertMonthNotLocked(ctx.db, ctx.user.id, candidate.occurredAt, candidate.statementMonth);
+
       const [deleted] = await ctx.db
         .update(transactions)
         .set({ deletedAt: new Date() })
@@ -649,7 +678,7 @@ export const transactionsRouter = router({
         .returning();
       if (!deleted) throw new TRPCError({ code: "NOT_FOUND", message: "找不到交易" });
 
-      const amount = Math.round(Number(deleted.amountMinor) / 100).toLocaleString();
+      const amount = toDecimalString({ amount: deleted.amountMinor, currency: deleted.currency });
       await ctx.db.insert(auditLog).values({
         userId: ctx.user.id,
         action: "delete",

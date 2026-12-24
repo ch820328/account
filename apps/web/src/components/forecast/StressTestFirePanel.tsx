@@ -9,24 +9,34 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
   const netWorthQuery = trpc.netWorth.summary.useQuery();
   const budgetsQuery = trpc.annualBudgets.list.useQuery({ year: targetYear });
 
-  // Derive realistic starting baselines from user's live DB
+  // Derive realistic starting baselines from user's live DB (liquid investable only, excluding mortgage from living expense — T4-1)
+  const hasLoadError = netWorthQuery.isError || budgetsQuery.isError;
+  const isBaselineReady = Boolean(netWorthQuery.data && budgetsQuery.data);
+
   const defaults = useMemo(() => {
     const nw = netWorthQuery.data;
-    const investable = nw ? Math.max(500_000, Math.round(Number(nw.assetsMinor) / 100)) : 3_000_000;
-    const mortgage = nw ? Math.max(0, Math.round(Number(nw.liabilitiesMinor) / 100)) : 12_000_000;
-    const annualBudget = budgetsQuery.data?.safeToSpendSummary?.totalAnnualBudgetMinor
+    const investable = nw ? Math.max(0, Math.round(Number(nw.investmentsMinor) / 100)) : 0;
+    const mortgage = nw ? Math.max(0, Math.round(Number(nw.liabilitiesMinor) / 100)) : 0;
+    const totalAnnualBudget = budgetsQuery.data?.safeToSpendSummary?.totalAnnualBudgetMinor
       ? Math.round(Number(BigInt(budgetsQuery.data.safeToSpendSummary.totalAnnualBudgetMinor)) / 100)
-      : 1_200_000;
-    return { investable, mortgage, annualBudget };
+      : 0;
+    const annualLoanItemsTwd = (budgetsQuery.data?.items ?? [])
+      .filter((it) => it.isAutoLoan)
+      .reduce((sum, it) => sum + Math.round(Number(it.annualAmountMinor) / 100), 0);
+    const livingExMortgage = Math.max(0, totalAnnualBudget - annualLoanItemsTwd);
+    return { investable, mortgage, annualBudget: livingExMortgage };
   }, [netWorthQuery.data, budgetsQuery.data]);
 
   const [annualCashSalary, setAnnualCashSalary] = useState(2_200_000);
+  const [cashTaxRatePct, setCashTaxRatePct] = useState(20);
   const [annualGsuUsd, setAnnualGsuUsd] = useState(40_000);
+  const [gsuTaxRatePct, setGsuTaxRatePct] = useState(30);
   const [gsuShockPct, setGsuShockPct] = useState(0);
   const [fxRate, setFxRate] = useState(32);
   const [mortgageRateDelta, setMortgageRateDelta] = useState(0);
   const [inflationPct, setInflationPct] = useState(2.0);
   const [investReturnPct, setInvestReturnPct] = useState(6.5);
+  const [useSorrCrash, setUseSorrCrash] = useState(false);
   const [prepayYear2Wan, setPrepayYear2Wan] = useState(200);
 
   const sim = useMemo(
@@ -39,27 +49,35 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
         baseMortgageRatePct: 2.2,
         mortgageTermYears: 30,
         annualCashSalaryTwd: annualCashSalary,
+        cashSalaryTaxRatePct: cashTaxRatePct,
         annualRaisePct: 3,
         annualGsuUsd,
+        gsuTaxRatePct,
         baseFxRate: 32,
-        annualLivingExpenseTwd: Math.max(600_000, defaults.annualBudget),
+        annualLivingExpenseTwd: Math.max(360_000, defaults.annualBudget),
         gsuPriceShockPct: gsuShockPct,
         fxRateOverride: fxRate,
         mortgageRateDeltaPct: mortgageRateDelta,
         inflationPct,
         investReturnPct,
+        annualReturnOverrides: useSorrCrash
+          ? [-25, -10, 4, investReturnPct, investReturnPct, investReturnPct, investReturnPct, investReturnPct, investReturnPct, investReturnPct]
+          : undefined,
         prepayYear2AmountTwd: prepayYear2Wan * 10_000,
       }),
     [
       targetYear,
       defaults,
       annualCashSalary,
+      cashTaxRatePct,
       annualGsuUsd,
+      gsuTaxRatePct,
       gsuShockPct,
       fxRate,
       mortgageRateDelta,
       inflationPct,
       investReturnPct,
+      useSorrCrash,
       prepayYear2Wan,
     ],
   );
@@ -96,6 +114,11 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {hasLoadError && (
+        <div className="feedback-banner feedback-banner--error" role="alert">
+          無法讀取實盤淨資產或預算基線，目前無法以實盤數據進行試算，請稍後重新整理再試。
+        </div>
+      )}
       {/* Top KPI Cards */}
       <div className="grid cols-4" style={{ gap: 12 }}>
         <div className="ff3-card" style={{ padding: 14, borderLeft: "4px solid #38bdf8" }}>
@@ -149,7 +172,9 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
           <div>
             <h3 style={{ margin: 0 }}>10 年多情境壓力測試拉桿 (Scenario Forking)</h3>
             <div className="muted" style={{ fontSize: 12 }}>
-              起始基線自動帶入你的實盤淨資產（資產 {fmtWan(defaults.investable)} / 負債 {fmtWan(defaults.mortgage)} / 年生活費 {fmtWan(defaults.annualBudget)}）
+              {isBaselineReady
+                ? `起始基線帶入可投資部位（投資資產 ${fmtWan(defaults.investable)} / 房貸餘額 ${fmtWan(defaults.mortgage)} / 不含房貸生活費 ${fmtWan(defaults.annualBudget)}）`
+                : "載入實盤基線中…"}
             </div>
           </div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -163,6 +188,7 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
                 setMortgageRateDelta(0);
                 setInflationPct(2);
                 setInvestReturnPct(6.5);
+                setUseSorrCrash(false);
               }}
             >
               基準情境
@@ -176,10 +202,11 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
                 setFxRate(29);
                 setMortgageRateDelta(1.0);
                 setInflationPct(3.5);
-                setInvestReturnPct(4.5);
+                setInvestReturnPct(5.5);
+                setUseSorrCrash(true);
               }}
             >
-              熊市＋升息＋台幣升值壓力測試
+              熊市 SORR（前兩年 -25%/-10% ＋ 升息）
             </button>
           </div>
         </div>
@@ -187,7 +214,7 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 14 }}>
           <label style={{ margin: 0, fontSize: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between" }}>
-              <span>GOOG / GSU 股價衝擊</span>
+              <span>RSU / GSU 股價衝擊</span>
               <strong>{gsuShockPct >= 0 ? "+" : ""}{gsuShockPct}%</strong>
             </div>
             <input type="range" min={-40} max={40} step={5} value={gsuShockPct} onChange={(e) => setGsuShockPct(Number(e.target.value))} />
@@ -228,13 +255,20 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
             <input type="range" min={0} max={600} step={50} value={prepayYear2Wan} onChange={(e) => setPrepayYear2Wan(Number(e.target.value))} />
           </label>
           <label style={{ margin: 0, fontSize: 12 }}>
-            年現金薪資＋獎金 (TWD)
+            年現金薪資＋獎金稅前 (TWD)
             <input
               type="number"
               step={100000}
               value={annualCashSalary}
               onChange={(e) => setAnnualCashSalary(Math.max(0, Number(e.target.value) || 0))}
             />
+          </label>
+          <label style={{ margin: 0, fontSize: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>現金薪資有效稅率</span>
+              <strong>{cashTaxRatePct}%</strong>
+            </div>
+            <input type="range" min={0} max={40} step={2} value={cashTaxRatePct} onChange={(e) => setCashTaxRatePct(Number(e.target.value))} />
           </label>
           <label style={{ margin: 0, fontSize: 12 }}>
             年 GSU 歸屬基準 (USD)
@@ -244,6 +278,13 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
               value={annualGsuUsd}
               onChange={(e) => setAnnualGsuUsd(Math.max(0, Number(e.target.value) || 0))}
             />
+          </label>
+          <label style={{ margin: 0, fontSize: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>GSU 邊際稅負 (STC/所得稅)</span>
+              <strong>{gsuTaxRatePct}%</strong>
+            </div>
+            <input type="range" min={10} max={45} step={2} value={gsuTaxRatePct} onChange={(e) => setGsuTaxRatePct(Number(e.target.value))} />
           </label>
         </div>
       </div>
@@ -298,7 +339,12 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
               {sim.points.map((p) => (
                 <tr key={p.year} style={{ borderBottom: "1px solid rgba(255,255,255,0.05)", textAlign: "right", fontFamily: "monospace" }}>
                   <td style={{ textAlign: "left", padding: "6px 8px", fontWeight: 700 }}>
-                    {p.year} {p.fireReached ? "" : ""}
+                    {p.year}
+                    {p.fireReached && (
+                      <span className="badge income" style={{ marginLeft: 6 }}>
+                        FIRE 達標
+                      </span>
+                    )}
                   </td>
                   <td style={{ padding: "6px 8px" }}>{fmtWan(p.annualIncomeTwd)}</td>
                   <td style={{ padding: "6px 8px" }}>{fmtWan(p.annualExpenseTwd)}</td>

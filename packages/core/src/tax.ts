@@ -541,7 +541,7 @@ export interface TaiwanTaxDeductionConfig {
   educationTuitionCount: number;
   /** Property (房屋稅 / 地價稅) & Vehicle (牌照稅 / 燃料費) configuration */
   otherTaxes?: TaiwanOtherTaxesConfig;
-  /** Optional mid-year job change adjustment for a specific income year (e.g. 2026 SMCI -> Google) */
+  /** Optional mid-year job change adjustment for a specific income year */
   priorEmployer?: PriorEmployerYearConfig | null;
 }
 
@@ -836,9 +836,9 @@ export function calculateAllOtherTaxes(cfg: TaiwanOtherTaxesConfig | undefined, 
 }
 
 export function createDefaultDeductionConfig(
-  dependentsCount = 4,
-  marriedFilingJointly = true,
-  youngChildrenCount = 1,
+  dependentsCount = 1,
+  marriedFilingJointly = false,
+  youngChildrenCount = 0,
 ): TaiwanTaxDeductionConfig {
   const members: TaxInsuranceMember[] = [
     { id: "self", label: "本人", relation: "self", birthYear: null, commercialTwd: 0 },
@@ -887,9 +887,9 @@ export function createDefaultDeductionConfig(
 
 export function normalizeDeductionConfig(
   raw: unknown,
-  dependentsCount = 4,
-  marriedFilingJointly = true,
-  youngChildrenCount = 1,
+  dependentsCount = 1,
+  marriedFilingJointly = false,
+  youngChildrenCount = 0,
 ): TaiwanTaxDeductionConfig {
   const def = createDefaultDeductionConfig(dependentsCount, marriedFilingJointly, youngChildrenCount);
   if (!raw || typeof raw !== "object") return def;
@@ -1076,6 +1076,136 @@ export interface TaiwanTaxResult {
   refundMinor: bigint;
   installmentAmountMinor: bigint;
   installmentMonths: number[];
+}
+
+export interface TaiwanDividendTaxOptimization {
+  dividendTwd: number;
+  consolidatedTaxTwd: number;
+  consolidatedCreditTwd: number;
+  separate28TaxTwd: number;
+  optimalMethod: "consolidated_8.5pct" | "separate_28pct";
+  optimalDividendIncrementalTaxTwd: number;
+  savingsTwd: number;
+}
+
+/**
+ * Compare Taiwan domestic dividend tax options (T4-4):
+ * - Consolidated (合併計稅): progressive tax on (net + div) minus min(80,000, div * 8.5%)
+ * - Separate 28% (分開計稅): progressive tax on net + div * 28%
+ */
+export function computeOptimalTaiwanDividendTax(params: {
+  regularNetTaxableTwd: number;
+  dividendTwd: number;
+  brackets: readonly TaiwanTaxBracket[];
+}): TaiwanDividendTaxOptimization {
+  const div = Math.max(0, Math.round(params.dividendTwd));
+  const baseNet = Math.max(0, Math.round(params.regularNetTaxableTwd));
+
+  const calcProg = (net: number) => {
+    let m = params.brackets[params.brackets.length - 1]!;
+    for (const b of params.brackets) {
+      if (b.maxNetTwd === null || net <= b.maxNetTwd) {
+        m = b;
+        break;
+      }
+    }
+    return Math.max(0, Math.round(net * (m.ratePercent / 100) - m.progressiveDiffTwd));
+  };
+
+  const baseTax = calcProg(baseNet);
+  const consolidatedCreditTwd = Math.min(80_000, Math.round(div * 0.085));
+  const consolidatedTaxTwd = Math.max(0, calcProg(baseNet + div) - consolidatedCreditTwd);
+  const separate28TaxTwd = baseTax + Math.round(div * 0.28);
+
+  const useSeparate = div > 0 && separate28TaxTwd < consolidatedTaxTwd;
+  const bestTotal = useSeparate ? separate28TaxTwd : consolidatedTaxTwd;
+  const worstTotal = useSeparate ? consolidatedTaxTwd : separate28TaxTwd;
+
+  return {
+    dividendTwd: div,
+    consolidatedTaxTwd,
+    consolidatedCreditTwd,
+    separate28TaxTwd,
+    optimalMethod: useSeparate ? "separate_28pct" : "consolidated_8.5pct",
+    optimalDividendIncrementalTaxTwd: Math.max(0, bestTotal - baseTax),
+    savingsTwd: Math.max(0, worstTotal - bestTotal),
+  };
+}
+
+export interface TaiwanAmtResult {
+  overseasIncomeTwd: number;
+  includedOverseasIncomeTwd: number;
+  amtBasicIncomeTwd: number;
+  amtExemptionTwd: number;
+  amtTaxTwd: number;
+  amtAdditionalTaxTwd: number;
+  finalTaxTwd: number;
+}
+
+/**
+ * Taiwan Alternative Minimum Tax (所得基本稅額條例 AMT) for overseas income (T4-4):
+ * - Overseas income >= NT$1,000,000 is included in full into Basic Income.
+ * - Exemption threshold NT$7,500,000 (113年度/2024+); excess taxed at 20%.
+ */
+export function computeTaiwanAmtTax(params: {
+  regularTaxTwd: number;
+  netTaxableIncomeTwd: number;
+  overseasIncomeTwd: number;
+  amtExemptionTwd?: number;
+}): TaiwanAmtResult {
+  const overseas = Math.max(0, Math.round(params.overseasIncomeTwd));
+  const includedOverseasIncomeTwd = overseas >= 1_000_000 ? overseas : 0;
+  const amtExemptionTwd = params.amtExemptionTwd ?? 7_500_000;
+  const amtBasicIncomeTwd = Math.max(0, Math.round(params.netTaxableIncomeTwd)) + includedOverseasIncomeTwd;
+  const amtTaxTwd = Math.max(0, Math.round((amtBasicIncomeTwd - amtExemptionTwd) * 0.2));
+  const regularTax = Math.max(0, Math.round(params.regularTaxTwd));
+  const amtAdditionalTaxTwd = Math.max(0, amtTaxTwd - regularTax);
+
+  return {
+    overseasIncomeTwd: overseas,
+    includedOverseasIncomeTwd,
+    amtBasicIncomeTwd,
+    amtExemptionTwd,
+    amtTaxTwd,
+    amtAdditionalTaxTwd,
+    finalTaxTwd: Math.max(regularTax, amtTaxTwd),
+  };
+}
+
+export interface SecondGenNhiResult {
+  bonusPremiumTwd: number;
+  dividendInterestPremiumTwd: number;
+  totalSupplementaryNhiTwd: number;
+}
+
+/**
+ * Taiwan 2nd-Generation NHI 2.11% Supplementary Premium (二代健保補充保費, T4-4):
+ * - Bonus exceeding 4x monthly insured salary (capped at NT$10,000,000 base) * 2.11%.
+ * - Single dividend/interest payment >= NT$20,000 (each capped at NT$10,000,000) * 2.11%.
+ */
+export function computeSecondGenNhiPremium(params: {
+  annualBonusTwd: number;
+  insuredSalaryTwd: number;
+  singleDividendOrInterestItemsTwd?: readonly number[];
+  rate?: number;
+}): SecondGenNhiResult {
+  const rate = params.rate ?? 0.0211;
+  const bonusExcess = Math.max(0, params.annualBonusTwd - 4 * Math.max(0, params.insuredSalaryTwd));
+  const bonusBase = Math.min(10_000_000, bonusExcess);
+  const bonusPremiumTwd = Math.round(bonusBase * rate);
+
+  let dividendInterestPremiumTwd = 0;
+  for (const item of params.singleDividendOrInterestItemsTwd ?? []) {
+    if (item >= 20_000) {
+      dividendInterestPremiumTwd += Math.round(Math.min(10_000_000, item) * rate);
+    }
+  }
+
+  return {
+    bonusPremiumTwd,
+    dividendInterestPremiumTwd,
+    totalSupplementaryNhiTwd: bonusPremiumTwd + dividendInterestPremiumTwd,
+  };
 }
 
 export function calculateTaiwanTax(inputs: TaiwanTaxInputs): TaiwanTaxResult {
