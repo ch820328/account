@@ -7,6 +7,7 @@ import {
   computeHireDateProration,
 } from "@acc/core/rsu-math";
 import type { RsuGrantRow } from "./RsuTypes";
+import { RefreshRsuAmountInput } from "./RefreshRsuAmountInput";
 
 export function RecurringRefreshRsuCard({
   grants = [],
@@ -108,19 +109,30 @@ export function RecurringRefreshRsuCard({
       }}
     >
       <div style={{ marginBottom: 10 }}>
-        <h3
+        <div
           style={{
-            margin: 0,
-            fontSize: 15.5,
-            fontWeight: 800,
             display: "flex",
+            justifyContent: "space-between",
             alignItems: "center",
-            gap: 8,
             flexWrap: "wrap",
+            gap: 10,
           }}
         >
-          <span>整年 GSU 總歸屬試算（第一包正式 GSU ＋ 每年模擬 Refresh 疊加）</span>
-        </h3>
+          <h3
+            style={{
+              margin: 0,
+              fontSize: 15.5,
+              fontWeight: 800,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              flexWrap: "wrap",
+            }}
+          >
+            <span>整年 GSU 總歸屬試算（第一包正式 GSU ＋ 每年模擬 Refresh 疊加）</span>
+          </h3>
+          <RefreshRsuAmountInput currentUsd={usdNum} />
+        </div>
         <div
           style={{
             display: "flex",
@@ -139,7 +151,7 @@ export function RecurringRefreshRsuCard({
           {usdNum > 0 ? (
             <>
               <span>
-                年度 Refresh：<strong style={{ color: "#d8b4fe" }}>US${usdNum.toLocaleString()}</strong>（{sharesPerGrant} 股／筆 · 每年 {firstVestMonth} 月發放 · {ratioNums.join("/")}%）
+                每年 GSU 平均金額：<strong style={{ color: "#d8b4fe" }}>US${usdNum.toLocaleString()}</strong>（{sharesPerGrant} 股／筆 · 每年 {firstVestMonth} 月發放 · {ratioNums.join("/")}%）
               </span>
               {firstYearProration.isProrated && (
                 <>
@@ -151,7 +163,7 @@ export function RecurringRefreshRsuCard({
               )}
             </>
           ) : (
-            <span className="muted">年度模擬 Refresh 目前為關閉（$0），僅計算正式 GSU（可於上方 Google SWE 設定調整）</span>
+            <span className="muted">年度模擬 Refresh 目前為關閉（$0），僅計算正式 GSU（可於右側欄位直接輸入金額開啟）</span>
           )}
         </div>
       </div>

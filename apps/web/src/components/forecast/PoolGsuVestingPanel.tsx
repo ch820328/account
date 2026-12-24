@@ -3,6 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { fmt } from "@/lib/format";
+import { RefreshRsuAmountInput } from "@/components/schedule/RefreshRsuAmountInput";
 
 export interface StockPoolFlatItem {
   id: string;
@@ -177,18 +178,18 @@ export function PoolGsuVestingPanel({
           fontSize: 11.5,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontFamily: "monospace" }}>
-          <span style={{ fontWeight: 800, color: "#e9d5ff" }}>每年模擬 Refresh GSU：</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontFamily: "monospace" }}>
+          <RefreshRsuAmountInput currentUsd={curUsd} label="GSU 平均金額 (Refresh)" />
           {curUsd > 0 ? (
             <span style={{ color: "#7dd3fc" }}>
-              US${curUsd.toLocaleString()}（每年 {curFirstVestMonth} 月發放・{curRatios.join("/")}%）
+              （每年 {curFirstVestMonth} 月發放・{curRatios.join("/")}%）
               {firstYearFactor < 1
                 ? ` · ${curStartYear}首筆折算 ${(firstYearFactor * 100).toFixed(1)}% (${firstYearShares}股)，${curStartYear + 1}起 ${sharesPer}股/年`
                 : ` · ≈ ${sharesPer} 股/年`}
               {liveP > 0 ? ` (${sym} $${liveP.toFixed(2)})` : ""}
             </span>
           ) : (
-            <span className="muted">目前關閉（僅計算正式 GSU）</span>
+            <span className="muted">目前為 $0（僅計算正式 GSU）</span>
           )}
         </div>
         <Link

@@ -541,7 +541,7 @@ export default function PayrollPage() {
                     {/* R2-1: Refresh GSU USD + Payout Month */}
                     <div style={tileStyle}>
                       <div style={{ ...labelStyle, color: "#d8b4fe" }}>
-                        <span>每年 Refresh GSU 與發放月</span>
+                        <span>每年 GSU 平均金額 (Refresh) 與發放月</span>
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
                         <span className="muted" style={{ fontSize: 12.5, fontWeight: 700 }}>
