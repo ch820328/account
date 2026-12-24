@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { db, fxRates } from "@acc/db";
+import { eq } from "drizzle-orm";
 import {
   createIsolatedTestUser,
   snapshotRealUsersCounts,
@@ -330,37 +332,59 @@ describe("Integration: Budgets, Annual Budgets, Sinking Funds, Holdings, DCA & N
   });
 
   it("routes credit-card scheduled items to parent bank and converts USD schedules in 12-month projection", async () => {
-    const fx = await ctx.caller.accounts.activeFxRates();
+    let fx = await ctx.caller.accounts.activeFxRates();
+    let seededFxId: string | null = null;
+    if (!fx.rates.some((r) => r.currency === "USD")) {
+      const [inserted] = await db
+        .insert(fxRates)
+        .values({
+          base: "USD",
+          quote: "TWD",
+          rate: "32.0",
+          asOf: "2026-01-01",
+          source: "test-seed",
+        })
+        .onConflictDoNothing()
+        .returning({ id: fxRates.id });
+      seededFxId = inserted?.id ?? null;
+      fx = await ctx.caller.accounts.activeFxRates();
+    }
     const usdRate = fx.rates.find((r) => r.currency === "USD")?.rate ?? 32;
 
-    const card = await ctx.caller.accounts.create({
-      name: "投影扣款信用卡",
-      side: "liability",
-      subtype: "credit",
-      currency: "TWD",
-      parentId: bankId,
-      billingDay: 25,
-      repaymentDay: 10,
-    });
+    try {
+      const card = await ctx.caller.accounts.create({
+        name: "投影扣款信用卡",
+        side: "liability",
+        subtype: "credit",
+        currency: "TWD",
+        parentId: bankId,
+        billingDay: 25,
+        repaymentDay: 10,
+      });
 
-    const usdPolicy = await ctx.caller.annualBudgets.create({
-      year: 2028,
-      name: "測試美金年繳保單",
-      annualAmount: "1000",
-      currency: "USD",
-      allocationType: "fixed_months",
-      fundingSource: "stock",
-      targetMonths: "10",
-      accountId: card!.id,
-      categoryId: foodParentId,
-    });
+      const usdPolicy = await ctx.caller.annualBudgets.create({
+        year: 2028,
+        name: "測試美金年繳保單",
+        annualAmount: "1000",
+        currency: "USD",
+        allocationType: "fixed_months",
+        fundingSource: "stock",
+        targetMonths: "10",
+        accountId: card!.id,
+        categoryId: foodParentId,
+      });
 
-    const proj = await ctx.caller.annualBudgets.cashflowProjection({ year: 2028, accountId: bankId });
-    const oct = proj.forecastMonths.find((m) => m.month === 10)!;
-    const expectedTwdMinor = BigInt(Math.round(1000 * usdRate * 100));
-    expect(oct.budgetOutflowMinor).toBeGreaterThanOrEqual(expectedTwdMinor - 100n);
+      const proj = await ctx.caller.annualBudgets.cashflowProjection({ year: 2028, accountId: bankId });
+      const oct = proj.forecastMonths.find((m) => m.month === 10)!;
+      const expectedTwdMinor = BigInt(Math.round(1000 * usdRate * 100));
+      expect(oct.budgetOutflowMinor).toBeGreaterThanOrEqual(expectedTwdMinor - 100n);
 
-    await ctx.caller.annualBudgets.delete({ id: usdPolicy!.id });
+      await ctx.caller.annualBudgets.delete({ id: usdPolicy!.id });
+    } finally {
+      if (seededFxId) {
+        await db.delete(fxRates).where(eq(fxRates.id, seededFxId));
+      }
+    }
   });
 
   it("aggregates einvoices.monthlyChecklist by calendar month and actual record date", async () => {
