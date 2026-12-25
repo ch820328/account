@@ -1,24 +1,21 @@
+#!/usr/bin/env node
 /**
- * Reusable Post-Deployment Verification Suite for Accounting Production / Staging
+ * Zero-dependency Post-Deployment Verification Suite (Node 20/22+ native fetch)
  *
  * Usage:
- *   BASE_URL=https://account.sepancorp.com pnpm --filter @acc/web post-deploy-check
+ *   BASE_URL=https://account.sepancorp.com node apps/web/scripts/post-deploy-check.mjs
+ *   ./run.sh check
+ *   ./run.sh deploy   (automatically runs this after containers are healthy)
  *
  * Non-destructive checks:
  *   1. /api/health DB status, no-store cache header, failed/stale background jobs
  *   2. /robots.txt crawler disallow rule
  *   3. /manifest.webmanifest JSON validity, PNG icons (192/512/180), updated shortcuts
  *   4. Security headers (HSTS, CSP, X-Content-Type-Options, X-Frame-Options, no X-Powered-By)
- *   5. All 14 routes (13 protected routes -> 307 /login?returnTo=..., /login -> 200)
- *   6. Unauthenticated API boundaries (tRPC + /api/quick-entry reject with 401)
- *   7. Live client JS chunk scan (0 Drizzle/pgTable/PII/hardcoded personal data leaks)
+ *   5. All 13 protected routes -> 307 /login?returnTo=... with private, no-store
+ *   6. /login 200 OK + <h1> + live client JS chunk scan (0 Drizzle/pgTable/PII leaks)
+ *   7. Unauthenticated API boundaries (tRPC + /api/quick-entry reject with 401)
  */
-
-interface CheckResult {
-  name: string;
-  status: "PASS" | "WARN" | "FAIL";
-  detail: string;
-}
 
 const PROTECTED_ROUTES = [
   "/",
@@ -34,7 +31,7 @@ const PROTECTED_ROUTES = [
   "/reports",
   "/categories",
   "/settings",
-] as const;
+];
 
 const FORBIDDEN_MARKERS = [
   "drizzle-orm",
@@ -47,42 +44,35 @@ const FORBIDDEN_MARKERS = [
   "170,200",
   "日立冰箱",
   "升降書桌",
-] as const;
+];
 
 async function main() {
-  const baseUrl = (process.env.BASE_URL ?? "https://account.sepancorp.com").replace(/\/$/, "");
-  const results: CheckResult[] = [];
-  const push = (name: string, status: CheckResult["status"], detail: string) =>
-    results.push({ name, status, detail });
+  const baseUrl = (process.env.BASE_URL || "https://account.sepancorp.com").replace(/\/$/, "");
+  const results = [];
+  const push = (name, status, detail) => results.push({ name, status, detail });
 
   console.log(`\n🔍 Running post-deploy checks against ${baseUrl}\n`);
 
   // 1. /api/health
   try {
     const res = await fetch(`${baseUrl}/api/health`, { redirect: "manual" });
-    const cc = res.headers.get("cache-control") ?? "";
-    const body = (await res.json()) as {
-      status?: string;
-      db?: string;
-      failedJobs?: string[];
-      staleJobs?: string[];
-      jobs?: Record<string, { status: string; ranAt: string }>;
-    };
+    const cc = res.headers.get("cache-control") || "";
+    const body = await res.json();
     const noStoreOk = cc.includes("no-store");
     if (body.db !== "connected") {
       push("Health API (/api/health)", "FAIL", `DB not connected: ${JSON.stringify(body)}`);
     } else if (!noStoreOk) {
       push("Health API (/api/health)", "FAIL", `Missing no-store header: ${cc}`);
     } else if ((body.failedJobs?.length ?? 0) > 0) {
-      push("Health API (/api/health)", "FAIL", `Failed jobs: ${body.failedJobs!.join(", ")}`);
+      push("Health API (/api/health)", "FAIL", `Failed jobs: ${body.failedJobs.join(", ")}`);
     } else if ((body.staleJobs?.length ?? 0) > 0) {
       push(
         "Health API (/api/health)",
         "WARN",
-        `status=${body.status}, db=connected, staleJobs=[${body.staleJobs!.join(", ")}]`,
+        `status=${body.status}, db=connected, staleJobs=[${body.staleJobs.join(", ")}]`,
       );
     } else {
-      const jobCount = Object.keys(body.jobs ?? {}).length;
+      const jobCount = Object.keys(body.jobs || {}).length;
       push("Health API (/api/health)", "PASS", `status=${body.status}, db=connected, ${jobCount} jobs healthy`);
     }
   } catch (err) {
@@ -105,17 +95,14 @@ async function main() {
   // 3. PWA Manifest & PNG Icons
   try {
     const res = await fetch(`${baseUrl}/manifest.webmanifest`);
-    const manifest = (await res.json()) as {
-      icons?: Array<{ src: string; sizes?: string; type?: string }>;
-      shortcuts?: Array<{ url: string }>;
-    };
+    const manifest = await res.json();
     const hasPng192 = manifest.icons?.some((i) => i.src.endsWith("icon-192.png") && i.type === "image/png");
     const hasPng512 = manifest.icons?.some((i) => i.src.endsWith("icon-512.png") && i.type === "image/png");
     const hasOldNetWorthShortcut = manifest.shortcuts?.some((s) => s.url === "/net-worth");
     const iconChecks = await Promise.all(
       ["/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png"].map(async (p) => {
         const r = await fetch(`${baseUrl}${p}`);
-        return { p, status: r.status, ct: r.headers.get("content-type") ?? "" };
+        return { p, status: r.status, ct: r.headers.get("content-type") || "" };
       }),
     );
     const badIcons = iconChecks.filter((c) => c.status !== 200 || !c.ct.includes("image/png"));
@@ -133,13 +120,13 @@ async function main() {
   }
 
   // 4. Security Headers & Protected Route Middleware (13 routes)
-  let headerSample: Headers | null = null;
-  const routeFailures: string[] = [];
+  let headerSample = null;
+  const routeFailures = [];
   for (const route of PROTECTED_ROUTES) {
     const res = await fetch(`${baseUrl}${route}`, { redirect: "manual" });
     if (!headerSample && route === "/budgets") headerSample = res.headers;
-    const loc = res.headers.get("location") ?? "";
-    const cc = res.headers.get("cache-control") ?? "";
+    const loc = res.headers.get("location") || "";
+    const cc = res.headers.get("cache-control") || "";
     if (res.status !== 307 || !loc.startsWith("/login") || !cc.includes("no-store")) {
       routeFailures.push(`${route} -> status=${res.status} loc=${loc} cc=${cc}`);
     }
@@ -151,7 +138,7 @@ async function main() {
   }
 
   if (headerSample) {
-    const missing: string[] = [];
+    const missing = [];
     if (!headerSample.get("strict-transport-security")) missing.push("Strict-Transport-Security");
     if (headerSample.get("x-content-type-options") !== "nosniff") missing.push("X-Content-Type-Options");
     if (headerSample.get("x-frame-options") !== "SAMEORIGIN") missing.push("X-Frame-Options");
@@ -172,7 +159,7 @@ async function main() {
     const chunkUrls = Array.from(
       new Set(Array.from(html.matchAll(/\/_next\/static\/chunks\/[^"'\\]+\.js/g), (m) => m[0])),
     );
-    const leakHits: string[] = [];
+    const leakHits = [];
     for (const pat of FORBIDDEN_MARKERS) {
       if (html.includes(pat)) leakHits.push(`/login HTML matched ${pat}`);
     }
