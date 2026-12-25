@@ -3,6 +3,7 @@ import path from "path";
 import { describe, expect, it } from "vitest";
 import { sanitizeReturnTo } from "../auth-redirect";
 import { evaluateJobHealth } from "../health-sla";
+import { isLiabilityType } from "../labels";
 
 function walkTsFiles(dir: string): string[] {
   const out: string[] = [];
@@ -91,5 +92,17 @@ describe("T1 security hardening", () => {
       const content = fs.readFileSync(path.join(appDir, rel), "utf8");
       expect(content, `Expected <h1> in ${rel}`).toMatch(/<h1[\s>]/);
     }
+  });
+
+  it("preserves @acc/db/constants resolution in next.config.mjs and keeps isLiabilityType working", () => {
+    expect(isLiabilityType("credit")).toBe(true);
+    expect(isLiabilityType("loan")).toBe(true);
+    expect(isLiabilityType("bank")).toBe(false);
+
+    const nextCfg = fs.readFileSync(path.resolve(__dirname, "../../../next.config.mjs"), "utf8");
+    // Exact match `$` prevents shadowing `@acc/db/constants` in client webpack bundles
+    expect(nextCfg).toContain('"@acc/db$": false');
+    expect(nextCfg).toContain('"@acc/db/schema$": false');
+    expect(nextCfg).not.toMatch(/"@acc\/db"\s*:\s*false/);
   });
 });

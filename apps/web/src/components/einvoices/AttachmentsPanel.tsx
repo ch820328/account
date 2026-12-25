@@ -122,9 +122,9 @@ export function AttachmentsPanel({ embedded = false }: { embedded?: boolean }) {
       {/* Header */}
       <div style={{ marginBottom: 24 }}>
         {embedded ? (
-          <h2 style={{ fontSize: 20, fontWeight: 700, margin: "0 0 6px 0" }}>
+          <h1 style={{ fontSize: 20, fontWeight: 700, margin: "0 0 6px 0" }}>
             📎 單據與帳單管理
-          </h2>
+          </h1>
         ) : (
           <h1 style={{ fontSize: 24, fontWeight: 700, margin: "0 0 8px 0" }}>
             單據與帳單管理

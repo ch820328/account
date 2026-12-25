@@ -576,8 +576,7 @@ export function BudgetPoolSankey({
           <svg
             viewBox={`0 0 ${overviewLayout.W} ${overviewLayout.H}`}
             width="100%"
-            height="auto"
-            style={{ display: "block", overflow: "visible", userSelect: "none" }}
+            style={{ display: "block", height: "auto", overflow: "visible", userSelect: "none" }}
             onMouseLeave={() => {
               setHoveredPool(null);
               setHoveredTargetId(null);
@@ -798,8 +797,7 @@ export function BudgetPoolSankey({
           <svg
             viewBox={`0 0 ${singleLayout.W} ${singleLayout.H}`}
             width="100%"
-            height="auto"
-            style={{ display: "block", overflow: "visible", userSelect: "none" }}
+            style={{ display: "block", height: "auto", overflow: "visible", userSelect: "none" }}
             onMouseLeave={() => {
               setHoveredTargetId(null);
               setTooltip(null);

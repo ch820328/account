@@ -14,10 +14,11 @@ const nextConfig = {
   webpack(config, { isServer }) {
     if (!isServer) {
       // Strictly prevent server-only DB schema and drizzle-orm from ever entering client bundles.
+      // Use exact-match `$` on `@acc/db$` so `@acc/db/constants` (client-safe enums) still resolves!
       config.resolve.alias = {
         ...(config.resolve.alias ?? {}),
-        "@acc/db": false,
-        "@acc/db/schema": false,
+        "@acc/db$": false,
+        "@acc/db/schema$": false,
         "drizzle-orm": false,
         "drizzle-orm/pg-core": false,
       };

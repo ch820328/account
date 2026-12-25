@@ -465,8 +465,7 @@ export function HierarchyPieChart({
           <svg
             viewBox={`0 0 ${W} ${H}`}
             width="100%"
-            height="auto"
-            style={{ display: "block", overflow: "visible", userSelect: "none" }}
+            style={{ display: "block", height: "auto", overflow: "visible", userSelect: "none" }}
             onMouseLeave={() => {
               setHoveredGroupIdx(null);
               setHoveredSubKey(null);

@@ -160,8 +160,8 @@ export const CategoryEnvelopeCard = React.memo(function CategoryEnvelopeCard({
       }}
     >
       {/* Header: Category Name + Annual Total Budget Input */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-        <div style={{ fontSize: 16, fontWeight: 800, display: "flex", alignItems: "center", gap: 8, whiteSpace: "nowrap" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+        <div style={{ fontSize: 16, fontWeight: 800, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
           <span>{stripCategoryIcon(g.parentName)}</span>
           {isAutoBudget && (
             <span

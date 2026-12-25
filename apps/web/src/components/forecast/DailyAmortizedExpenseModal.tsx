@@ -521,7 +521,7 @@ export function DailyAmortizedExpenseModal({
                                 <div style={{ minWidth: 120 }}>
                                   <div style={{ fontSize: 11, color: "var(--muted)" }}>全年總預算</div>
                                   <div style={{ fontSize: 14, fontWeight: 700, fontFamily: "monospace", color: "var(--fg)" }}>
-                                    <Amount value={item.annualAmountMinor} currency="TWD" />
+                                    <Amount value={item.annualAmountMinor} currency={item.currency || "TWD"} />
                                   </div>
                                 </div>
 
@@ -622,7 +622,7 @@ export function DailyAmortizedExpenseModal({
                       <div style={{ minWidth: 130 }}>
                         <div style={{ fontSize: 11, color: "var(--muted)" }}>全年總預算</div>
                         <div style={{ fontSize: 15, fontWeight: 700, fontFamily: "monospace", color: "var(--fg)" }}>
-                          <Amount value={item.annualAmountMinor} currency="TWD" />
+                          <Amount value={item.annualAmountMinor} currency={item.currency || "TWD"} />
                         </div>
                       </div>
 

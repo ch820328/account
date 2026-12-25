@@ -8,15 +8,29 @@ import { useMemo, useState } from "react";
 export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
   const netWorthQuery = trpc.netWorth.summary.useQuery();
   const budgetsQuery = trpc.annualBudgets.list.useQuery({ year: targetYear });
+  const accountsQuery = trpc.accounts.listWithBalances.useQuery();
 
-  // Derive realistic starting baselines from user's live DB (liquid investable only, excluding mortgage from living expense — T4-1)
+  // Derive realistic starting baselines from user's live DB (liquid investable only,
+  // actual loan/mortgage accounts even if excluded from net worth, and living expense ex-mortgage)
   const hasLoadError = netWorthQuery.isError || budgetsQuery.isError;
   const isBaselineReady = Boolean(netWorthQuery.data && budgetsQuery.data);
 
   const defaults = useMemo(() => {
     const nw = netWorthQuery.data;
     const investable = nw ? Math.max(0, Math.round(Number(nw.investmentsMinor) / 100)) : 0;
-    const mortgage = nw ? Math.max(0, Math.round(Number(nw.liabilitiesMinor) / 100)) : 0;
+    const loanAccounts = (accountsQuery.data ?? []).filter(
+      (a) => a.type === "loan" || a.type === "mortgage",
+    );
+    const loanPrincipalTwd = loanAccounts.reduce(
+      (sum, a) => sum + Math.round(Math.abs(Number(a.balanceMinor)) / 100),
+      0,
+    );
+    const mortgage =
+      loanPrincipalTwd > 0
+        ? loanPrincipalTwd
+        : nw
+          ? Math.max(0, Math.round(Number(nw.liabilitiesMinor) / 100))
+          : 0;
     const totalAnnualBudget = budgetsQuery.data?.safeToSpendSummary?.totalAnnualBudgetMinor
       ? Math.round(Number(BigInt(budgetsQuery.data.safeToSpendSummary.totalAnnualBudgetMinor)) / 100)
       : 0;
@@ -25,7 +39,7 @@ export function StressTestFirePanel({ targetYear }: { targetYear: number }) {
       .reduce((sum, it) => sum + Math.round(Number(it.annualAmountMinor) / 100), 0);
     const livingExMortgage = Math.max(0, totalAnnualBudget - annualLoanItemsTwd);
     return { investable, mortgage, annualBudget: livingExMortgage };
-  }, [netWorthQuery.data, budgetsQuery.data]);
+  }, [netWorthQuery.data, budgetsQuery.data, accountsQuery.data]);
 
   const [annualCashSalary, setAnnualCashSalary] = useState(2_200_000);
   const [cashTaxRatePct, setCashTaxRatePct] = useState(20);

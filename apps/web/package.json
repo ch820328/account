@@ -9,6 +9,7 @@
     "start": "next start",
     "seed-admin": "tsx --tsconfig tsconfig.json scripts/seed-admin.ts",
     "import-ctbc": "tsx --tsconfig tsconfig.json scripts/import-ctbc.ts",
+    "post-deploy-check": "tsx --tsconfig tsconfig.json scripts/post-deploy-check.ts",
     "lint": "next lint",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

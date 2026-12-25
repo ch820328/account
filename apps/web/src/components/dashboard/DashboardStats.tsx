@@ -99,7 +99,7 @@ export function DashboardStats({
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: isVertical ? "1fr" : "repeat(3, minmax(0, 1fr))",
+          gridTemplateColumns: isVertical ? "1fr" : "repeat(auto-fit, minmax(min(100%, 240px), 1fr))",
           gap: 10,
         }}
       >

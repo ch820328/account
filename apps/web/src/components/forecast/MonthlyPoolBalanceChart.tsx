@@ -335,8 +335,7 @@ export function MonthlyPoolBalanceChart({
         <svg
           viewBox={`0 0 ${layout.W} ${layout.H}`}
           width="100%"
-          height="auto"
-          style={{ display: "block", minWidth: 620, userSelect: "none" }}
+          style={{ display: "block", height: "auto", minWidth: 620, userSelect: "none" }}
           onMouseLeave={() => setHoveredMonth(null)}
         >
           <defs>
